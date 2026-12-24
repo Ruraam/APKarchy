@@ -183,6 +183,19 @@ ln -sfn /usr/lib/systemd/system/multi-user.target "$rootfs/etc/systemd/system/de
 # The installer keeps APKarchy's UML init, hostfs services and multi-user target.
 bash scripts/install-omarchy-guest.sh "$rootfs"
 
+# Pacman package archives are build-time inputs, not runtime dependencies.
+# Keep the installed package database and sync metadata, but discard downloaded
+# archives so the immutable guest release does not carry a second copy of every
+# installed package. Record the impact for CI diagnostics.
+pacman_cache="$rootfs/var/cache/pacman/pkg"
+if [[ -d "$pacman_cache" ]]; then
+  cache_before_mib="$(du -sm "$pacman_cache" | awk '{print $1}')"
+  find "$pacman_cache" -mindepth 1 -maxdepth 1 -type f -delete
+  cache_after_mib="$(du -sm "$pacman_cache" | awk '{print $1}')"
+  printf 'APKARCHY_PACMAN_CACHE_MIB_BEFORE=%s\\n' "$cache_before_mib"
+  printf 'APKARCHY_PACMAN_CACHE_MIB_AFTER=%s\\n' "$cache_after_mib"
+fi
+
 # Keep the initial guest small and independent of board-specific daemons.
 rm -f "$rootfs/etc/systemd/system/multi-user.target.wants/sshd.service" \
       "$rootfs/etc/systemd/system/multi-user.target.wants/haveged.service"
