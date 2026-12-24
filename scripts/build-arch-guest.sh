@@ -81,7 +81,8 @@ if mount -t hostfs hostfs /mnt/apkarchy-hostfs 2>/dev/null; then
   sync
   emit APKARCHY_HOSTFS_READY_WRITTEN
 else
-  emit APKARCHY_HOSTFS_READY_SKIPPED
+  emit APKARCHY_HOSTFS_MOUNT_FAILED
+  exit 1
 fi
 
 if [ -e /root/apkarchy-witness.txt ]; then
