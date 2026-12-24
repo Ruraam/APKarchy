@@ -75,15 +75,14 @@ pid1="$(cat /proc/1/comm 2>/dev/null || true)"
 [ "$pid1" = systemd ] || { emit APKARCHY_SYSTEMD_PID1_FAILED; exit 1; }
 
 mkdir -p /mnt/apkarchy-hostfs
-if mount -t hostfs hostfs /mnt/apkarchy-hostfs 2>/dev/null; then
-  printf 'ready=1\ninit=systemd\nroot_fstype=%s\nroot_options=%s\n' "$root_type" "$root_options" \
-    > /mnt/apkarchy-hostfs/guest-ready.txt
-  sync
-  emit APKARCHY_HOSTFS_READY_WRITTEN
-else
+mount -t hostfs hostfs /mnt/apkarchy-hostfs 2>/dev/null || {
   emit APKARCHY_HOSTFS_MOUNT_FAILED
   exit 1
-fi
+}
+printf 'ready=1\ninit=systemd\nroot_fstype=%s\nroot_options=%s\n' "$root_type" "$root_options" \
+  > /mnt/apkarchy-hostfs/guest-ready.txt
+sync
+emit APKARCHY_HOSTFS_READY_WRITTEN
 
 if [ -e /root/apkarchy-witness.txt ]; then
   emit APKARCHY_WITNESS_PRESENT
