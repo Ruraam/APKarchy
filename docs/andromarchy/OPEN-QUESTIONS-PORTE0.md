@@ -14,41 +14,44 @@
 4. **[À vérifier]** Performance/latence du chemin UML+debai-wl sur S24+ Xclipse 940 (aucune métrique Andromarchy transférable).
 
 ## 2. Stockage Btrfs (Bloquant)
-5. **[Bloquant]** Où réside le volume Btrfs (image fichier, partition, loopback) dans le modèle Android non-root ?
-6. **[Bloquant]** Comment garantir « Btrfs exclusivement, sans ext4 ni solution de repli » sur appareils/versions Android cibles ?
-7. **[Bloquant]** Stratégie de snapshots/rollback Btrfs de base (subvolumes, points de snapshot, rollback bootable) — conception à documenter, **D5 Rom**.
-8. **[Non bloquant]** Taille/placement de l'image, croissance, quotas, récupération espace.
+> Périmètre à distinguer : (1) **système de fichiers du guest UML** — visé par l'exigence Btrfs exclusivement (décision existante) ; (2) **disque virtuel APKarchy** — support bloc/image du guest, non arbitré ; (3) **stockage hôte Android** — contenant images/données, contraint par Android/OEM, non arbitré.
+
+5. **[Bloquant]** Niveau guest UML : architecture Btrfs de la base (subvolumes, montages, options) compatible avec l'exigence « Btrfs exclusivement, sans ext4 ni solution de repli » pour le FS guest.
+6. **[Bloquant]** Niveau disque virtuel APKarchy : forme du support (image fichier/loopback/autre) — point ouvert, à arbitrer sans contredire Btrfs guest.
+7. **[Bloquant]** Niveau stockage hôte Android : emplacement/contraintes (sandbox app, performances, fs hôte Android) — point ouvert, dépendant Android/OEM.
+8. **[Bloquant]** Stratégie de snapshots/rollback Btrfs de base guest (subvolumes, points de snapshot, rollback bootable) — conception à documenter, **D5 Rom**.
+9. **[Non bloquant]** Taille/placement de l'image, croissance, quotas, récupération espace.
 
 ## 3. ULPM / LPK / isolation (Bloquant)
-9. **[Bloquant]** Format LPK, chaîne de signature, clés, vérification offline/online, rotation/révocation.
-10. **[Bloquant]** Définition « isolation réelle à qualifier » : quel niveau requis (bwrap/namespaces/FUSE, uid/gid mapping, réseau, fs) dans le contexte UML ?
-11. **[Bloquant]** Frontière base pacman vs apps ULPM/LPK : qui installe quoi, qui met à jour quoi, qui rollback quoi ?
-12. **[Non bloquant]** Distribution des apps (catalogue, index, delta, offline).
+10. **[Bloquant] LPK-01** (format/signature LPK) : format LPK, chaîne de signature, clés, vérification offline/online, rotation/révocation. *(Identifiant réservé LPK-01 ; ne pas confondre avec Q9, réservé à la licence APKarchy.)*
+11. **[Bloquant]** Définition « isolation réelle à qualifier » : quel niveau requis (bwrap/namespaces/FUSE, uid/gid mapping, réseau, fs) dans le contexte UML ?
+12. **[Bloquant]** Frontière base pacman vs apps ULPM/LPK : qui installe quoi, qui met à jour quoi, qui rollback quoi ?
+13. **[Non bloquant]** Distribution des apps (catalogue, index, delta, offline).
 
 ## 4. GPU / Xclipse 940 (Bloquant pour validation matérielle)
-13. **[Bloquant]** Stack GPU Xclipse 940 sous UML : driver, exposition device, Mesa, Vulkan/OpenGL/EGL, compat Hyprland.
-14. **[À vérifier]** Andromarchy prouve un chemin Adreno/KGSL (Turnip/Freedreno, `EGL_PLATFORM_SURFACELESS_MESA`, no DRM) [Code/Testé auteur] — **non transférable**. Quels équivalents Xclipse 940 ?
-15. **[Non bloquant]** Nécessité d'un chemin software fallback pour bootstrap/debug.
+14. **[Bloquant]** Stack GPU Xclipse 940 sous UML : driver, exposition device, Mesa, Vulkan/OpenGL/EGL, compat Hyprland.
+15. **[À vérifier]** Andromarchy prouve un chemin Adreno/KGSL (Turnip/Freedreno, `EGL_PLATFORM_SURFACELESS_MESA`, no DRM) [Code/Testé auteur] — **non transférable**. Quels équivalents Xclipse 940 ?
+16. **[Non bloquant]** Nécessité d'un chemin software fallback pour bootstrap/debug.
 
 ## 5. Packaging APK / cycle de vie (Non bloquant à court terme, bloquant release)
-16. **[Non bloquant]** Comment l'APK embarque/livre le noyau UML Ruraam-UML (hash épinglé), l'image Btrfs, debai-wl, et les métadonnées de vérification ?
-17. **[Non bloquant]** Cycle de vie service/VM : démarrage, veille, reprise, OOM, ANR, batterie, rotation.
-18. **[À vérifier]** Contraintes Android 14+ (foreground service types, restrictions background, OEM) sur S24+.
+17. **[Non bloquant]** Comment l'APK embarque/livre le noyau UML Ruraam-UML (hash épinglé), l'image Btrfs, debai-wl, et les métadonnées de vérification ?
+18. **[Non bloquant]** Cycle de vie service/VM : démarrage, veille, reprise, OOM, ANR, batterie, rotation.
+19. **[À vérifier]** Contraintes Android 14+ (foreground service types, restrictions background, OEM) sur S24+.
 
 ## 6. Licence / gouvernance (Bloquant avant copie de code)
-19. **[Bloquant]** **Q9 Rom :** licence APKarchy (ouverte). Aucune copie de code Andromarchy avant décision.
-20. **[Bloquant]** Politique de réutilisation composants tiers (SBOM, licences, provenance, patches).
-21. **[Non bloquant]** Faut-il un registre « inspiration conceptuelle » (source citée, réimplémentation indépendante) pour traçabilité ?
+20. **[Bloquant]** **Q9 Rom :** licence APKarchy (ouverte). Aucune copie de code Andromarchy avant décision.
+21. **[Bloquant]** Politique de réutilisation composants tiers (SBOM, licences, provenance, patches).
+22. **[Non bloquant]** Faut-il un registre « inspiration conceptuelle » (source citée, réimplémentation indépendante) pour traçabilité ?
 
 ## 7. Arbitrage rollback / cohérence d'état (Bloquant — D5 Rom)
 
 > D5 reste ouverte et relève de Rom. Les points ci-dessous sont des questions, pas des décisions.
 
-22. **[Bloquant]** Source de vérité rollback base : snapshot Btrfs uniquement ? snapshot + garde-fou pacman ciblé ? autre ?
-23. **[Bloquant]** Ordre d'arbitrage en cas d'échec mise à jour : état Btrfs base / état paquets pacman / état ULPM-LPK / état VM runtime.
-24. **[Bloquant]** Les hooks protect-style Andromarchy (save/restore fichiers) sont-ils admissibles comme garde-fou temporaire de base ? Si oui, comment éviter le double rollback avec Btrfs ?
-25. **[Bloquant]** Un rollback Btrfs de base peut-il désynchroniser ULPM/LPK (métadonnées, clés, apps installées) ? Qui réconcilie ?
-26. **[Non bloquant]** Journalisation/audit des transactions (pacman, LPK, snapshot) pour diagnostic.
+23. **[Bloquant]** Source de vérité rollback base : snapshot Btrfs uniquement ? snapshot + garde-fou pacman ciblé ? autre ?
+24. **[Bloquant]** Ordre d'arbitrage en cas d'échec mise à jour : état Btrfs base / état paquets pacman / état ULPM-LPK / état VM runtime.
+25. **[Bloquant]** Les hooks protect-style Andromarchy (save/restore fichiers) sont-ils admissibles comme garde-fou temporaire de base ? Si oui, comment éviter le double rollback avec Btrfs ?
+26. **[Bloquant]** Un rollback Btrfs de base peut-il désynchroniser ULPM/LPK (métadonnées, clés, apps installées) ? Qui réconcilie ?
+27. **[Non bloquant]** Journalisation/audit des transactions (pacman, LPK, snapshot) pour diagnostic.
 
 ## 8. Preuves à produire sur S24+ Xclipse 940 (non héritées d'Andromarchy)
 

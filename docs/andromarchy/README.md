@@ -30,6 +30,14 @@
 7. Aucune dépendance d'exécution à DebAI Direct ou OmaLauncher.
 8. Cible matérielle de référence : Samsung Galaxy S24+ Xclipse 940.
 
+### Périmètre Btrfs (clarification, sans arbitrage)
+Distinguer explicitement trois niveaux :
+- **Système de fichiers du guest UML** : FS vu par Linux dans la VM UML.
+- **Disque virtuel APKarchy** : image/disque virtuel contenant le guest.
+- **Stockage hôte Android** : stockage applicatif Android contenant les images/données APKarchy.
+
+L'exigence « Btrfs exclusivement, sans ext4 ni solution de repli » s'applique au niveau **système de fichiers du guest UML** (décision existante). Le format/support du disque virtuel et les contraintes du stockage hôte Android sont des points dépendants de l'environnement Android/UML et restent **explicitement ouverts** tant qu'ils ne sont pas arbitrés par Rom. Aucune déduction d'architecture n'est prise ici.
+
 ## Contenu du dossier
 | Fichier | Rôle |
 |---|---|

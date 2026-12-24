@@ -12,11 +12,11 @@
 | Composant observé | Indice de licence | Référence | Statut |
 |---|---|---|---|
 | Dépôt Andromarchy (racine) | GPL-3.0 (texte complet) | `LICENSE` | [Code/Doc] observé |
-| Base app Android anland-termux | GPL-3.0 | `apk/LICENSE-anland-termux`, `apk/UPSTREAM-anland-termux.txt` | [Code/Doc] observé |
-| termux-va (third_party) | Licence GPL présente (texte dans fichier) | `third_party/termux-va/LICENSE` | [Code] observé, version/portée à vérifier précisément |
-| Patches aquamarine/hyprland/xwayland/squeekboard/wtype/fakechroot/fakeroot | Licences des projets amont respectifs ; patches dans arbre Andromarchy | `patches/*` | [À vérifier] individuellement (amont ≠ patch) |
-| bwrap-flatpak.py | Commentaire mentionnant inspiration `selkies-project/proot-bwrap` mode fakechroot, MPL-2.0 | `native/bwrap-flatpak.py` (en-tête) | [À vérifier] nature (inspiration vs dérivé) |
-| Rootfs/build (Arch packages, Omarchy, Mesa binaire lfdevs, etc.) | Multiples licences par paquet/composant | `build/build-rootfs.sh`, `build/build-inside.sh` | [À vérifier] inventaire SBOM/licences |
+| Base app Android anland-termux | GPL-3.0 | [`apk/LICENSE-anland-termux`](https://github.com/lotfibennour/andromarchy/blob/d970bc2ad23d0384bd02da82379a51a12455e8d3/apk/LICENSE-anland-termux), [`apk/UPSTREAM-anland-termux.txt`](https://github.com/lotfibennour/andromarchy/blob/d970bc2ad23d0384bd02da82379a51a12455e8d3/apk/UPSTREAM-anland-termux.txt) | [Code/Doc] observé |
+| termux-va (third_party) | Licence GPL présente (texte dans fichier) | [`third_party/termux-va/LICENSE`](https://github.com/lotfibennour/andromarchy/blob/d970bc2ad23d0384bd02da82379a51a12455e8d3/third_party/termux-va/LICENSE) | [Code] observé, version/portée à vérifier précisément |
+| Patches aquamarine/hyprland/xwayland/squeekboard/wtype/fakechroot/fakeroot | Licences des projets amont respectifs ; patches dans arbre Andromarchy | [`patches/`](https://github.com/lotfibennour/andromarchy/tree/d970bc2ad23d0384bd02da82379a51a12455e8d3/patches) | [À vérifier] individuellement (amont ≠ patch) |
+| bwrap-flatpak.py | Commentaire mentionnant inspiration `selkies-project/proot-bwrap` mode fakechroot, MPL-2.0 | [`native/bwrap-flatpak.py`](https://github.com/lotfibennour/andromarchy/blob/d970bc2ad23d0384bd02da82379a51a12455e8d3/native/bwrap-flatpak.py) (en-tête) | [À vérifier] nature (inspiration vs dérivé) |
+| Rootfs/build (Arch packages, Omarchy, Mesa binaire lfdevs, etc.) | Multiples licences par paquet/composant | [`build/build-rootfs.sh`](https://github.com/lotfibennour/andromarchy/blob/d970bc2ad23d0384bd02da82379a51a12455e8d3/build/build-rootfs.sh), [`build/build-inside.sh`](https://github.com/lotfibennour/andromarchy/blob/d970bc2ad23d0384bd02da82379a51a12455e8d3/build/build-inside.sh) | [À vérifier] inventaire SBOM/licences |
 
 > La présence d'une licence à la racine ne dispense pas d'inventorier les composants tiers embarqués/patchés.
 
