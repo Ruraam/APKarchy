@@ -176,7 +176,7 @@ Les références de Release actuellement inscrites dans `app/build.gradle.kts` c
 2. Relancer le workflow ARM64 et obtenir un build complet réussi.
 3. Publier la nouvelle image Btrfs Omarchy dans une Release immuable, avec SHA-256 vérifié.
 4. Mettre à jour les références Release et SHA-256 côté APK uniquement après publication validée.
-5. Implémenter le parcours premier lancement et l’installation avec phases de progression et nettoyage/reprise sûr.
+5. Concevoir puis implémenter le parcours premier lancement, incluant le choix des applications optionnelles, l’installation avec phases de progression et le nettoyage/reprise sûr.
 6. Implémenter le démarrage direct aux lancements suivants, sans double instance.
 7. Implémenter la notification persistante et son action **« Arrêter »**, avec retrait à l’arrêt confirmé ou au crash.
 8. Respecter les gates G2/A3 avant de lancer réellement la session graphique ; n’annoncer **« Omarchy démarré »** qu’après `APKARCHY_OMARCHY_SESSION_READY`.
@@ -184,3 +184,67 @@ Les références de Release actuellement inscrites dans `app/build.gradle.kts` c
 ## 10. Règle de traçabilité
 
 Ce document est un relevé des décisions et de l’état connu, pas un rapport de tests réussi. Toute étape technique terminée doit être vérifiée, puis sauvegardée par un commit Git sur la branche concernée et poussée vers GitHub, sauf consigne contraire explicite. Les validations matérielles sur le S24+ doivent être distinguées des validations CI et des validations réalisées uniquement par inspection de code.
+
+## 11. Sélection des applications volumineuses
+
+### 11.1 Objectif produit
+
+Le poids de certaines applications Omarchy ne doit pas conduire à les supprimer arbitrairement ni à imposer leur installation à tous les utilisateurs. APKarchy doit proposer un choix explicite pour les applications volumineuses qui ne sont pas nécessaires au fonctionnement du bureau.
+
+L’objectif est de réduire la taille de l’image de base et le téléchargement initial, tout en préservant l’expérience Omarchy et en laissant chaque utilisateur installer les logiciels dont il a besoin.
+
+### 11.2 Catégories
+
+Le catalogue de sélection est organisé en trois catégories :
+
+- **Essentiel** : composants requis par le système, Omarchy, le fonctionnement UML ou la session graphique. Ils sont toujours présents et ne sont jamais désélectionnables.
+- **Optionnel** : applications utilisateur volumineuses. Elles sont absentes de l’image de base et proposées à l’installation selon le choix de l’utilisateur.
+- **Avancé** : outils spécialisés (développement, conteneurs ou autres usages experts), installables à la demande et clairement identifiés.
+
+`mise` est explicitement classé **Essentiel** pour APKarchy : il doit rester installé, notamment parce qu’il sert aux environnements de développement, aux outils et aux agents IA. Il ne doit jamais apparaître comme option désinstallable dans ce menu.
+
+### 11.3 Interface et parcours
+
+Lors de la première installation, l’écran de configuration présente les applications optionnelles avant leur installation. Pour chaque entrée, l’interface indique :
+
+- le nom et la fonction de l’application ;
+- sa catégorie ;
+- une estimation de l’espace ou du téléchargement supplémentaire requis, lorsque cette donnée est disponible ;
+- son état sélectionné ou non.
+
+L’utilisateur peut conserver les choix proposés ou désélectionner les applications dont il n’a pas besoin. Le bouton de validation déclenche ensuite l’installation de l’image de base, puis l’installation des seuls groupes optionnels sélectionnés depuis les dépôts officiels compatibles ARM64.
+
+Les sélections sont enregistrées dans la configuration privée APKarchy. Un écran de gestion doit ensuite permettre d’ajouter ou de retirer individuellement les applications optionnelles après l’installation initiale.
+
+La progression doit distinguer le téléchargement et la validation de l’image de base de la récupération et de l’installation des applications choisies. Les tailles annoncées sont des estimations issues des métadonnées des dépôts, pas des garanties de taille finale.
+
+### 11.4 Architecture et intégrité des paquets
+
+Pour que ce choix réduise réellement le téléchargement initial, les applications optionnelles ne doivent pas être préinstallées dans l’image de base. Elles sont installées après le déploiement du rootfs, à partir des dépôts officiels Omarchy/Arch ARM64, avec pacman et la résolution normale des dépendances.
+
+Le catalogue doit être défini par une liste explicite et versionnée de groupes de paquets. Il ne doit pas être construit à partir d’une suppression automatique des plus gros fichiers ou d’une simple règle de taille.
+
+Garde-fous obligatoires :
+
+- ne jamais retirer un composant essentiel ou une dépendance requise par Omarchy ;
+- ne jamais supprimer manuellement des fichiers appartenant à des paquets ;
+- utiliser pacman pour installer et désinstaller les groupes optionnels ;
+- vérifier les dépendances partagées avant toute désinstallation et ne retirer que les dépendances devenues réellement inutiles ;
+- ne pas modifier la liste officielle des paquets essentiels sans justification et validation ;
+- conserver les choix de l’utilisateur lors des mises à jour, sans réinstaller silencieusement les applications refusées.
+
+### 11.5 Candidats issus de l’audit
+
+Les applications suivantes sont des candidates à examiner pour le catalogue optionnel, sous réserve de confirmer leur statut dans la liste officielle Omarchy ARM64 et leurs dépendances :
+
+- Google Chrome ;
+- Obsidian ;
+- Docker et ses composants associés, si leur usage n’est pas requis par le profil de base.
+
+Cette liste est indicative et ne constitue pas encore une autorisation de retirer ces paquets du build. Chaque candidat doit faire l’objet d’une vérification de dépendances, de fonction et de cohérence avec l’expérience Omarchy avant d’être classé.
+
+La présence de fichiers volumineux (bibliothèques Qt/WebEngine, LLVM, WebKit, Node.js, firmware, polices, etc.) ne suffit pas à en faire des options : ils peuvent être des dépendances partagées ou des composants nécessaires.
+
+### 11.6 État
+
+**Décision produit validée ; implémentation non commencée.** Le script de génération du rootfs, le catalogue de paquets, l’interface Android, le stockage des préférences et le gestionnaire post-installation devront être adaptés dans un lot technique ultérieur. Cette décision documentaire n’autorise pas à supprimer immédiatement des paquets du rootfs actuel ni à modifier les gates G2/A3.
