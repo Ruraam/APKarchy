@@ -64,9 +64,9 @@ jobs:
         run: |
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
           ../debai-reference/scripts/uml-kernel-variant.sh K3 .
-          scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable DEVPTS_FS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
+          scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
-          for option in STATIC_LINK LD_SCRIPT_STATIC HAVE_PAGE_SIZE_16KB BTRFS_FS BLK_DEV_UBD DEVTMPFS DEVTMPFS_MOUNT PROC_FS SYSFS TMPFS UNIX98_PTYS DEVPTS_FS CGROUPS CGROUP_PIDS MEMCG INOTIFY_USER SIGNALFD TIMERFD EPOLL FHANDLE AUTOFS_FS TMPFS_POSIX_ACL TMPFS_XATTR SMP; do
+          for option in STATIC_LINK LD_SCRIPT_STATIC HAVE_PAGE_SIZE_16KB BTRFS_FS BLK_DEV_UBD DEVTMPFS DEVTMPFS_MOUNT PROC_FS SYSFS TMPFS UNIX98_PTYS CGROUPS CGROUP_PIDS MEMCG INOTIFY_USER SIGNALFD TIMERFD EPOLL FHANDLE AUTOFS_FS TMPFS_POSIX_ACL TMPFS_XATTR SMP; do
             grep -q "^CONFIG_${option}=y" .config || { echo "Required CONFIG_${option} missing"; exit 1; }
           done
           grep -q "^CONFIG_NR_CPUS=4$" .config
