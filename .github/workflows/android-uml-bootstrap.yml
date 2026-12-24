@@ -99,6 +99,8 @@ jobs:
           chmod +x scripts/build-arch-guest.sh
           APKARCHY_GUEST_OUTPUT_DIR=guest ./scripts/build-arch-guest.sh
           mkdir -p app/src/main/assets/uml app/src/main/jniLibs/arm64-v8a
+          cp kernel/linux app/src/main/jniLibs/arm64-v8a/libuml.so
+          cp stub_exe-bionic app/src/main/jniLibs/arm64-v8a/libumlstub.so
           cp guest/rootfs.btrfs app/src/main/assets/uml/rootfs.btrfs
           chmod 755 app/src/main/jniLibs/arm64-v8a/libuml.so app/src/main/jniLibs/arm64-v8a/libumlstub.so
           sha256sum app/src/main/jniLibs/arm64-v8a/* app/src/main/assets/uml/rootfs.btrfs > apkarchy-payload.sha256
