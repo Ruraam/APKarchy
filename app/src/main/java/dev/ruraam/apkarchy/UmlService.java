@@ -96,7 +96,7 @@ public final class UmlService extends Service {
     }
 
     public boolean sendTerminalInterrupt() {
-        return sendTerminalInput("\\u0003");
+        return sendTerminalInput(String.valueOf((char) 3));
     }
 
     private void setTerminalStatus(String value) {
@@ -135,7 +135,7 @@ public final class UmlService extends Service {
     private void startGuestConsole(File log, Process owner) {
         setTerminalStatus("waiting-for-guest-tty1");
         Thread connector = new Thread(() -> {
-            Pattern ptyPattern = Pattern.compile("(?im)^.*(?:console\\\\s+1|tty1).*?(/dev/pts/[0-9]+).*$");
+            Pattern ptyPattern = Pattern.compile("(?im)^.*(?:console\\s+1|tty1).*?(/dev/pts/[0-9]+).*$");
             long deadline = SystemClock.elapsedRealtime() + 60000L;
             while (owner.isAlive() && SystemClock.elapsedRealtime() < deadline) {
                 String output = readLog(log);
