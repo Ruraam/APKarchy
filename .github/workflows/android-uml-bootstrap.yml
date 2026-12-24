@@ -36,13 +36,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch btrfs-progs
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install Android NDK and SDK packages
+      - name: Use preinstalled Android SDK
         run: |
-          yes | sdkmanager --install "ndk;27.0.12077973" "platforms;android-36" "build-tools;36.0.0" >/dev/null
-          echo "NDK=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          yes | "$SDKMANAGER" --install "ndk;27.0.12077973" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          echo "NDK=$SDK_ROOT/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
       - name: Create Android no-PIE compiler wrapper
         run: |
           cat > "$RUNNER_TEMP/clang-no-pie" <<EOF
