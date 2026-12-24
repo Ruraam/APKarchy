@@ -14,13 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-arch-guest:
-    uses: ./.github/workflows/build-arch-guest.yml
-    permissions:
-      contents: write
-
   build-uml-apk:
-    needs: build-arch-guest
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -47,8 +41,7 @@ jobs:
       - name: Install host build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch btrfs-progs
-      - name: Use preinstalled Android SDK
+          sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -110,35 +103,6 @@ jobs:
           cp stub_exe-bionic app/src/main/jniLibs/arm64-v8a/libumlstub.so
           chmod 755 app/src/main/jniLibs/arm64-v8a/*.so
           sha256sum app/src/main/jniLibs/arm64-v8a/*.so > apkarchy-payload.sha256
-      - name: Fetch and pin Arch guest release metadata
-        env:
-          GUEST_RELEASE_TAG: ${{ needs.build-arch-guest.outputs.release_tag }}
-        run: |
-          set -Eeuo pipefail
-          test -n "$GUEST_RELEASE_TAG"
-          base="https://github.com/Ruraam/APKarchy/releases/download/$GUEST_RELEASE_TAG"
-          curl --fail --location --retry 4 "$base/rootfs.btrfs.gz.sha256" --output guest-image.sha256
-          curl --fail --location --retry 4 "$base/release-provenance.txt" --output guest-release-provenance.txt
-          digest="$(awk 'NR == 1 {print $1}' guest-image.sha256)"
-          [[ "$digest" =~ ^[0-9a-fA-F]{64}$ ]]
-          grep -q '^distribution=Arch Linux ARM$' guest-release-provenance.txt
-          grep -q '^architecture=aarch64$' guest-release-provenance.txt
-          grep -q '^filesystem=btrfs$' guest-release-provenance.txt
-          grep -q "^compressed_sha256=$digest$" guest-release-provenance.txt
-          echo "GUEST_RELEASE_TAG=$GUEST_RELEASE_TAG" >> "$GITHUB_ENV"
-          echo "GUEST_IMAGE_SHA256=$digest" >> "$GITHUB_ENV"
-          echo "guest_release_tag=$GUEST_RELEASE_TAG" >> apkarchy-guest-pin.txt
-          echo "guest_image_sha256=$digest" >> apkarchy-guest-pin.txt
-          cat apkarchy-guest-pin.txt
-          {
-            echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_variant=K3"
-            echo "guest_page_size=16KiB"
-            echo "host_abi=arm64-v8a / Android Bionic"
-            cat uml-binaries.sha256
-            cat apkarchy-guest-pin.txt
-            cat apkarchy-payload.sha256
-          } > apkarchy-provenance.txt
       - name: Set up Java and Gradle
         uses: actions/setup-java@v4
         with:
@@ -149,7 +113,7 @@ jobs:
         with:
           gradle-version: "8.13"
       - name: Build APKarchy debug APK
-        run: gradle --no-daemon -PguestReleaseTag="$GUEST_RELEASE_TAG" -PguestImageSha256="$GUEST_IMAGE_SHA256" :app:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and payload
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
