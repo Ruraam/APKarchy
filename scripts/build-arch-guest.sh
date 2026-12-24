@@ -33,7 +33,7 @@ mkdir -m 0700 "$GNUPGHOME"
 gpg --batch --import "$key"
 status="$work/gpg-status"
 gpg --batch --status-fd 1 --verify "$signature" "$archive" >"$status" 2>"$work/gpg-verify.log"
-grep -F "[GNUPG:] VALIDSIG ${SIGNING_FINGERPRINT} " "$status" >/dev/null || {
+awk -v expected="$SIGNING_FINGERPRINT" '$2 == "VALIDSIG" && ($3 == expected || $NF == expected) { ok=1 } END { exit !ok }' "$status" || {
   cat "$work/gpg-verify.log" >&2
   echo "Arch Linux ARM rootfs signature does not match the pinned signing fingerprint" >&2
   exit 1
