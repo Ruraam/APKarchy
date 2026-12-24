@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     outputs:
-      release_tag: ${{ steps.release.outputs.tag_name }}
+      release_tag: arch-rootfs-${{ github.run_id }}
     steps:
       - name: Checkout APKarchy
         uses: actions/checkout@v4
@@ -41,10 +41,11 @@ jobs:
           } > guest/release-provenance.txt
           chmod 755 guest
           chmod 644 guest/rootfs.btrfs.gz guest/rootfs.btrfs.gz.sha256 guest/release-provenance.txt
+          compressed_bytes="$(stat -c %s guest/rootfs.btrfs.gz)"
+          test "$compressed_bytes" -lt 2147483648 || { echo "Compressed image exceeds GitHub Release 2 GiB asset limit"; exit 1; }
           ls -lh guest/rootfs.btrfs.gz*
           cat guest/release-provenance.txt
       - name: Publish immutable Arch guest release
-        id: release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: arch-rootfs-${{ github.run_id }}
