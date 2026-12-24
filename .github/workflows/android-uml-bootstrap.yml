@@ -29,11 +29,12 @@ jobs:
           set -Eeuo pipefail
           mkdir -p app/src/main/jniLibs/arm64-v8a
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${KERNEL_RELEASE_TAG}"
-          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libuml.so" -o app/src/main/jniLibs/arm64-v8a/libuml.so
-          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libumlstub.so" -o app/src/main/jniLibs/arm64-v8a/libumlstub.so
+          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libuml.so" -o libuml.so
+          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libumlstub.so" -o libumlstub.so
           curl --fail --location --retry 5 --retry-all-errors "${BASE}/uml-binaries.sha256" -o uml-binaries.sha256
           sha256sum -c uml-binaries.sha256
-          chmod 755 app/src/main/jniLibs/arm64-v8a/*.so
+          install -m 755 libuml.so app/src/main/jniLibs/arm64-v8a/libuml.so
+          install -m 755 libumlstub.so app/src/main/jniLibs/arm64-v8a/libumlstub.so
           file app/src/main/jniLibs/arm64-v8a/*.so
           sha256sum app/src/main/jniLibs/arm64-v8a/*.so > apkarchy-payload.sha256
       - name: Use preinstalled Android SDK
