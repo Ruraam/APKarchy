@@ -12,6 +12,7 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
@@ -24,21 +25,27 @@ public final class UmlService extends Service {
     private static final String CHANNEL = "apkarchy-uml";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
+    private volatile boolean stopRequested;
 
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
+    @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
-            worker.execute(this::stopGuest);
+            stopRequested = true;
+            Process current = process;
+            if (current != null && current.isAlive()) current.destroy();
+            else {
+                setState("stopped");
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelfResult(startId);
+            }
             return START_NOT_STICKY;
         }
-
+        stopRequested = false;
         startForegroundCompat();
+        setState("starting");
         worker.execute(() -> startGuest(startId));
         return START_NOT_STICKY;
     }
@@ -49,7 +56,7 @@ public final class UmlService extends Service {
                 CHANNEL, "APKarchy UML", NotificationManager.IMPORTANCE_LOW));
         Notification notification = new Notification.Builder(this, CHANNEL)
                 .setContentTitle("APKarchy")
-                .setContentText("Gestion du moteur UML")
+                .setContentText("Moteur UML en cours d'exécution")
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setOngoing(true)
                 .build();
@@ -61,29 +68,27 @@ public final class UmlService extends Service {
     }
 
     private void startGuest(int startId) {
-        if (process != null && process.isAlive()) {
-            Log.i(TAG, "UML already running");
-            return;
-        }
-
-        File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
-        File kernel = new File(nativeDir, "libuml.so");
-        File stub = new File(nativeDir, "libumlstub.so");
-        File guest = new File(getFilesDir(), "guest/rootfs.btrfs");
-        File runtime = new File(getFilesDir(), "uml-runtime");
-        File hostfs = new File(runtime, "hostfs");
-        File tmp = new File(runtime, "tmp");
         File logs = new File(getFilesDir(), "logs");
-
         try {
-            requireFile(kernel, "UML kernel missing from APK native libraries");
-            requireFile(stub, "UML stub missing from APK native libraries");
-            requireFile(guest, "Btrfs guest image missing");
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+            File kernel = new File(nativeDir, "libuml.so");
+            File stub = new File(nativeDir, "libumlstub.so");
+            File guest = ensureGuestImage();
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            File hostfs = new File(runtime, "hostfs");
+            File tmp = new File(runtime, "tmp");
+
+            requireExecutable(kernel, "UML kernel missing or not executable");
+            requireExecutable(stub, "UML stub missing or not executable");
             requireBtrfs(guest);
-            if (!runtime.mkdirs() && !runtime.isDirectory()) throw new IllegalStateException("Cannot create UML runtime directory");
-            if (!hostfs.mkdirs() && !hostfs.isDirectory()) throw new IllegalStateException("Cannot create hostfs");
-            if (!tmp.mkdirs() && !tmp.isDirectory()) throw new IllegalStateException("Cannot create TMPDIR");
-            if (!logs.mkdirs() && !logs.isDirectory()) throw new IllegalStateException("Cannot create log directory");
+            makeDirectory(runtime);
+            makeDirectory(hostfs);
+            makeDirectory(tmp);
+            makeDirectory(logs);
+            if (hostfs.list() == null || hostfs.list().length != 0) {
+                throw new IllegalStateException("UML hostfs must be empty");
+            }
+            if (stopRequested) return;
 
             ProcessBuilder builder = new ProcessBuilder(
                     kernel.getAbsolutePath(),
@@ -91,8 +96,9 @@ public final class UmlService extends Service {
                     "stub_exe=" + stub.getAbsolutePath(),
                     "ubd0=" + guest.getAbsolutePath(),
                     "root=/dev/ubda",
+                    "rootfstype=btrfs",
                     "rw",
-                    "init=/bin/sh",
+                    "init=/init",
                     "con=null",
                     "con0=fd:0,fd:1",
                     "hostfs=" + hostfs.getAbsolutePath()
@@ -103,22 +109,56 @@ public final class UmlService extends Service {
             builder.environment().put("HOME", runtime.getAbsolutePath());
             builder.redirectErrorStream(true);
             builder.redirectOutput(new File(logs, "uml.log"));
-            Log.i(TAG, "Starting native UML process");
+
+            Log.i(TAG, "Starting Android-native UML kernel");
             process = builder.start();
+            if (stopRequested) process.destroy();
+            setState("running");
             int exit = process.waitFor();
-            Log.i(TAG, "UML exited with status " + exit);
+            Log.i(TAG, "UML process exited with status " + exit);
+            appendLog(logs, "UML_PROCESS_EXIT=" + exit);
+            setState(stopRequested ? "stopped" : "exited:" + exit);
         } catch (Exception e) {
             Log.e(TAG, "UML start failed", e);
             appendLog(logs, "START FAILED: " + e);
+            setState("error");
         } finally {
             process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf(startId);
+            stopSelfResult(startId);
         }
     }
 
-    private static void requireFile(File file, String message) {
-        if (!file.isFile() || !file.canRead()) throw new IllegalStateException(message + ": " + file);
+    private File ensureGuestImage() throws Exception {
+        File guestDir = new File(getFilesDir(), "guest");
+        makeDirectory(guestDir);
+        File image = new File(guestDir, "rootfs.btrfs");
+        if (image.isFile() && image.length() > 0) {
+            requireBtrfs(image);
+            return image;
+        }
+        File partial = new File(guestDir, "rootfs.btrfs.part");
+        try (InputStream in = getAssets().open("uml/rootfs.btrfs");
+             FileOutputStream out = new FileOutputStream(partial)) {
+            byte[] buffer = new byte[1024 * 1024];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            out.getFD().sync();
+        }
+        requireBtrfs(partial);
+        if (image.exists() && !image.delete()) throw new IllegalStateException("Cannot replace invalid guest image");
+        if (!partial.renameTo(image)) throw new IllegalStateException("Cannot atomically install guest image");
+        return image;
+    }
+
+    private static void makeDirectory(File dir) {
+        if (!dir.mkdirs() && !dir.isDirectory()) throw new IllegalStateException("Cannot create directory: " + dir);
+    }
+
+    private static void requireExecutable(File file, String message) {
+        if (!file.isFile() || !file.canRead() || !file.canExecute()) {
+            throw new IllegalStateException(message + ": " + file);
+        }
     }
 
     private static void requireBtrfs(File image) throws Exception {
@@ -133,19 +173,8 @@ public final class UmlService extends Service {
         }
     }
 
-    private void stopGuest() {
-        Process current = process;
-        if (current != null && current.isAlive()) {
-            current.destroy();
-            try {
-                if (!current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) current.destroyForcibly();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                current.destroyForcibly();
-            }
-        }
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
+    private void setState(String value) {
+        getSharedPreferences("uml-runtime", MODE_PRIVATE).edit().putString("state", value).apply();
     }
 
     private static void appendLog(File dir, String message) {
@@ -155,14 +184,16 @@ public final class UmlService extends Service {
             try (FileOutputStream out = new FileOutputStream(log, true)) {
                 out.write((message + "\n").getBytes(StandardCharsets.UTF_8));
             }
-        } catch (Exception ignored) {
-            Log.e(TAG, "Could not append UML log", ignored);
+        } catch (Exception e) {
+            Log.e(TAG, "Could not append UML log", e);
         }
     }
 
     @Override
     public void onDestroy() {
-        stopGuest();
+        stopRequested = true;
+        Process current = process;
+        if (current != null && current.isAlive()) current.destroy();
         worker.shutdownNow();
         super.onDestroy();
     }

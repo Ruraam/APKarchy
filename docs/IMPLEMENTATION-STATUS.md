@@ -1,35 +1,28 @@
-# APKarchy implementation bootstrap
+# APKarchy Android UML bootstrap
 
-Status: initial Android application skeleton, not yet built or runtime-qualified.
+## Current implementation
 
-## Reused technical baseline
-
-- UML Android implementation and NDK build workflow are in
-  `Ruraam/DebAI-Launcher`, branch `feat/linux-runtime-experimental`.
-- The later S1 branch contains the Android-side UML runtime, kernel command
-  construction, probe UI and instrumentation test.
-- UML source is pinned in the existing workflow to
+- Standalone Android app with a dedicated foreground service.
+- Android-native UML kernel and stub are built from the pinned source
   `zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750`.
-- APKarchy must remain independent of OmaLauncher and DebAI Launcher.
-- Andromarchy remains an architectural reference only; no code is copied.
+- K3 patch/build recipe is reused from
+  `Ruraam/DebAI-Launcher@06b402588c49eb92d80a82d4ac3ca14d1dd8a5c0`.
+- The build explicitly enables the ARM64 16 KiB UML guest page size and Btrfs.
+- CI creates a minimal ARM64 BusyBox guest image formatted as Btrfs. No ext4
+  root image or PRoot fallback is part of APKarchy.
+- The APK embeds `libuml.so`, `libumlstub.so`, and the Btrfs guest image.
+- The service copies the guest image into private app storage on first launch,
+  checks the Btrfs superblock, and starts the UML kernel as an Android app
+  process. Logs are written to the app-private `files/logs/uml.log`.
 
-## First APK skeleton
+## Qualification boundaries
 
-- Standalone Android application, Java Activity and foreground service.
-- Native UML payload is expected under Android's extracted native library
-  directory: `libuml.so` and `libumlstub.so`.
-- Guest image path is private app storage:
-  `files/guest/rootfs.btrfs`.
-- The service checks the Btrfs superblock magic before launch. It refuses
-  ext4 and does not fall back to PRoot.
-- The service launches UML as an Android app process and writes output to
-  `files/logs/uml.log`.
+The workflow must pass before an APK artifact is claimed. APK compilation does
+not prove Android device execution. Device qualification must separately prove:
+1. Android loads and executes the embedded UML ET_EXEC binary.
+2. UML creates its host-side stub processes.
+3. The 16 KiB guest kernel starts.
+4. The Btrfs root image mounts and `/init` emits `APKARCHY_GUEST_INIT_OK`.
+5. The guest shell remains usable and stops cleanly.
 
-## Explicitly not claimed
-
-- This skeleton has not yet been compiled.
-- No native UML binaries are bundled in this commit.
-- No guest image is bundled.
-- No UML process or guest boot is claimed.
-- Btrfs, initramfs, kernel 16K, SELinux, seccomp, process lifecycle and
-  Android foreground-service behavior still require device qualification.
+No device installation or guest boot is claimed by this source change.

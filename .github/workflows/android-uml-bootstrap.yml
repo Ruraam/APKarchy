@@ -1,0 +1,170 @@
+name: APKarchy Android UML bootstrap
+
+on:
+  push:
+    branches:
+      - feat/android-uml-bootstrap
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-uml-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout APKarchy
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned UML kernel source
+        uses: actions/checkout@v4
+        with:
+          repository: zalexdev/linux-um-arm64
+          ref: 32e5e10b81d8882bdaf77b71e4106a941840c750
+          path: kernel
+
+      - name: Checkout DebAI UML build recipe
+        uses: actions/checkout@v4
+        with:
+          repository: Ruraam/DebAI-Launcher
+          ref: 06b402588c49eb92d80a82d4ac3ca14d1dd8a5c0
+          path: debai-reference
+          sparse-checkout: |
+            scripts/uml-kernel-variant.sh
+            patches/uml/cpu-accounting-k1bis.patch
+          sparse-checkout-cone-mode: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch btrfs-progs
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          echo "NDK=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Create Android no-PIE compiler wrapper
+        run: |
+          cat > "$RUNNER_TEMP/clang-no-pie" <<EOF
+          #!/bin/sh
+          REAL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          for a in "\$@"; do case "\$a" in -c|-E|-S|-M|-MM) exec "\$REAL" "\$@";; esac; done
+          exec "\$REAL" "\$@" -no-pie
+          EOF
+          chmod +x "$RUNNER_TEMP/clang-no-pie"
+
+      - name: Configure K3 UML for Android and Btrfs guest
+        working-directory: kernel
+        run: |
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
+          ../debai-reference/scripts/uml-kernel-variant.sh K3 .
+          scripts/config --enable STATIC_LINK --enable ARM64_16K_PAGES --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
+          for option in STATIC_LINK LD_SCRIPT_STATIC ARM64_16K_PAGES BTRFS_FS BLK_DEV_UBD DEVTMPFS PROC_FS SYSFS TMPFS SMP; do
+            grep -q "^CONFIG_${option}=y" .config || { echo "Required CONFIG_${option} missing"; exit 1; }
+          done
+          grep -q "^CONFIG_NR_CPUS=4$" .config
+
+      - name: Build native Android UML kernel and stub
+        working-directory: kernel
+        run: |
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)"
+          find . -maxdepth 8 -name stub_exe -type f -print -exec cp {} ../stub_exe-bionic \;
+          test -s linux
+          test -s ../stub_exe-bionic
+          llvm-strip linux || true
+          llvm-strip ../stub_exe-bionic || true
+          file linux ../stub_exe-bionic
+          llvm-readelf -h linux | grep -q "Type:.*EXEC"
+          if llvm-readelf -l linux | grep -q INTERP; then echo "UML kernel has PT_INTERP"; exit 1; fi
+          if llvm-readelf -d linux 2>/dev/null | grep -q NEEDED; then echo "UML kernel has dynamic dependencies"; exit 1; fi
+          for binary in linux ../stub_exe-bionic; do
+            for align in $(llvm-readelf -l "$binary" | awk '$1 == "LOAD" { print $NF }'); do
+              [ "$((align))" -ge 16384 ] || { echo "$binary LOAD alignment below 16 KiB: $align"; exit 1; }
+            done
+          done
+          sha256sum linux ../stub_exe-bionic > ../uml-binaries.sha256
+
+      - name: Build minimal ARM64 Btrfs guest image
+        run: |
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          mkdir -p guest/rootfs/bin guest/rootfs/dev guest/rootfs/proc guest/rootfs/sys guest/rootfs/tmp guest/rootfs/root guest/rootfs/run
+          cd guest
+          apt-get download busybox-static:arm64
+          dpkg-deb -x busybox-static*.deb rootfs
+          BB=$(find rootfs -type f -name busybox | head -n 1)
+          test -n "$BB"
+          mkdir -p rootfs/bin
+          cp "$BB" rootfs/bin/busybox
+          ln -sf busybox rootfs/bin/sh
+          ln -sf busybox rootfs/bin/mount
+          cat > rootfs/init <<'EOF'
+          #!/bin/sh
+          mount -t proc proc /proc
+          mount -t sysfs sysfs /sys
+          mount -t devtmpfs devtmpfs /dev
+          echo APKARCHY_GUEST_INIT_OK
+          exec /bin/sh
+          EOF
+          chmod 0755 rootfs/init
+          sudo mknod -m 600 rootfs/dev/console c 5 1 || true
+          sudo mknod -m 666 rootfs/dev/null c 1 3 || true
+          truncate -s 256M rootfs.btrfs
+          mkfs.btrfs -f -r rootfs rootfs.btrfs
+          btrfs check --readonly rootfs.btrfs
+          cd ..
+          mkdir -p app/src/main/assets/uml app/src/main/jniLibs/arm64-v8a
+          cp kernel/linux app/src/main/jniLibs/arm64-v8a/libuml.so
+          cp stub_exe-bionic app/src/main/jniLibs/arm64-v8a/libumlstub.so
+          cp guest/rootfs.btrfs app/src/main/assets/uml/rootfs.btrfs
+          chmod 755 app/src/main/jniLibs/arm64-v8a/libuml.so app/src/main/jniLibs/arm64-v8a/libumlstub.so
+          sha256sum app/src/main/jniLibs/arm64-v8a/* app/src/main/assets/uml/rootfs.btrfs > apkarchy-payload.sha256
+          {
+            echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
+            echo "kernel_variant=K3"
+            echo "guest_page_size=16KiB (CONFIG_ARM64_16K_PAGES)"
+            echo "host_abi=arm64-v8a / Android Bionic"
+            cat uml-binaries.sha256
+            cat apkarchy-payload.sha256
+          } > apkarchy-provenance.txt
+          cat apkarchy-provenance.txt
+
+      - name: Set up Java and Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build APKarchy debug APK
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Verify APK and payload
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='dev.ruraam.apkarchy'"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/libuml(stub)?\.so|assets/uml/rootfs\.btrfs'
+          sha256sum "$APK" | tee apkarchy-debug.apk.sha256
+          sha256sum app/src/main/jniLibs/arm64-v8a/*.so app/src/main/assets/uml/rootfs.btrfs
+
+      - name: Upload APK and build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-android-uml-debug
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            apkarchy-provenance.txt
+            apkarchy-payload.sha256
+            apkarchy-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 30

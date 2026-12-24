@@ -23,7 +23,7 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 32, 32, 32);
 
         TextView title = new TextView(this);
-        title.setText("APKarchy — UML bootstrap");
+        title.setText("APKarchy — UML Android");
         title.setTextSize(22);
         root.addView(title);
 
@@ -35,8 +35,7 @@ public final class MainActivity extends Activity {
         Button start = new Button(this);
         start.setText("Démarrer le guest UML");
         start.setOnClickListener(v -> {
-            Intent intent = new Intent(this, UmlService.class)
-                    .setAction(UmlService.ACTION_START);
+            Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_START);
             startForegroundService(intent);
             refreshStatus();
         });
@@ -45,33 +44,48 @@ public final class MainActivity extends Activity {
         Button stop = new Button(this);
         stop.setText("Arrêter UML");
         stop.setOnClickListener(v -> {
-            Intent intent = new Intent(this, UmlService.class)
-                    .setAction(UmlService.ACTION_STOP);
+            Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_STOP);
             startService(intent);
+            refreshStatus();
         });
         root.addView(stop);
+
+        Button logs = new Button(this);
+        logs.setText("Afficher le journal");
+        logs.setOnClickListener(v -> {
+            File log = new File(getFilesDir(), "logs/uml.log");
+            status.setText(log.isFile() ? readLogTail(log) : "Aucun journal UML.");
+        });
+        root.addView(logs);
 
         setContentView(root);
         refreshStatus();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        refreshStatus();
-    }
+    @Override protected void onResume() { super.onResume(); refreshStatus(); }
 
     private void refreshStatus() {
         File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
         File kernel = new File(nativeDir, "libuml.so");
         File stub = new File(nativeDir, "libumlstub.so");
-        File guest = new File(getFilesDir(), "guest/rootfs.btrfs");
+        String state = getSharedPreferences("uml-runtime", MODE_PRIVATE).getString("state", "stopped");
         status.setText(
-                "ABI: " + android.os.Build.SUPPORTED_ABIS[0] + "\n" +
-                "UML kernel: " + (kernel.isFile() ? "présent" : "absent") + "\n" +
-                "UML stub: " + (stub.isFile() ? "présent" : "absent") + "\n" +
-                "Guest Btrfs: " + (guest.isFile() ? "fichier présent — superbloc à vérifier" : "absent") + "\n\n" +
-                "Aucun fallback ext4/PRoot n'est prévu."
+                "ABI : " + android.os.Build.SUPPORTED_ABIS[0] + "\n" +
+                "Noyau UML : " + (kernel.canExecute() ? "présent" : "absent") + "\n" +
+                "Stub UML : " + (stub.canExecute() ? "présent" : "absent") + "\n" +
+                "État : " + state + "\n" +
+                "Données privées : " + getFilesDir().getAbsolutePath() + "\n" +
+                "Système guest : Btrfs uniquement"
         );
+    }
+
+    private static String readLogTail(File file) {
+        try {
+            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            int start = Math.max(0, bytes.length - 12000);
+            return new String(bytes, start, bytes.length - start, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "Lecture du journal impossible : " + e;
+        }
     }
 }

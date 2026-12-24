@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "dev.ruraam.apkarchy"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.ruraam.apkarchy"
