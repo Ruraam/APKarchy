@@ -39,9 +39,15 @@ awk -v expected="$SIGNING_FINGERPRINT" '$2 == "VALIDSIG" && ($3 == expected || $
   exit 1
 }
 
+archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
+signature_sha256="$(sha256sum "$signature" | awk '{print $1}')"
+
 rootfs="$work/rootfs"
 mkdir -p "$rootfs"
 sudo bsdtar -xpf "$archive" -C "$rootfs"
+# The verified archive hashes are recorded above; discard the large source payload
+# before pacman installs the Omarchy desktop into the extracted rootfs.
+rm -f "$archive" "$signature" "$key"
 test -x "$rootfs/usr/lib/systemd/systemd"
 test -x "$rootfs/usr/bin/pacman"
 grep -Eq '^ID="?arch(arm)?"?$' "$rootfs/etc/os-release" || \
@@ -187,9 +193,6 @@ if [ "$image_mib" -lt "$((used_mib + 256))" ]; then
   echo "Guest image size ${image_mib}MiB is too small for ${used_mib}MiB rootfs" >&2
   exit 1
 fi
-
-archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
-signature_sha256="$(sha256sum "$signature" | awk '{print $1}')"
 
 image="$OUTPUT_DIR/$IMAGE_NAME"
 rm -f "$image"
