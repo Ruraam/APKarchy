@@ -18,6 +18,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.nio.file.Files;
@@ -267,71 +268,99 @@ public final class UmlService extends Service {
         File guestDir = new File(getFilesDir(), "guest");
         makeDirectory(guestDir);
         File image = new File(guestDir, "rootfs.btrfs");
-        File installedDigest = new File(guestDir, "rootfs.sha256");
-
-        String expectedLine;
-        try (InputStream checksum = getAssets().open("uml/rootfs.btrfs.sha256")) {
-            byte[] line = new byte[256];
-            int count = checksum.read(line);
-            if (count <= 0) throw new IllegalStateException("Guest image digest asset is empty");
-            expectedLine = new String(line, 0, count, StandardCharsets.UTF_8).trim();
-        }
-        String[] digestFields = expectedLine.split("\\s+");
-        String expectedDigest = digestFields[0].toLowerCase(Locale.US);
+        File installedDigest = new File(guestDir, "rootfs.release.sha256");
+        String expectedDigest = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
         if (!expectedDigest.matches("[0-9a-f]{64}")) {
-            throw new IllegalStateException("Guest image digest asset is malformed");
+            throw new IllegalStateException("Pinned guest image SHA-256 is malformed");
         }
 
         if (image.isFile() && image.length() > 0) {
-            if (installedDigest.isFile()) {
-                String installed = new String(Files.readAllBytes(installedDigest.toPath()),
-                        StandardCharsets.UTF_8).trim();
-                if (!expectedDigest.equals(installed)) {
-                    throw new IllegalStateException(
-                            "Guest image version changed; refusing destructive replacement of persistent data");
-                }
-                requireBtrfs(image);
-                return image;
+            if (!installedDigest.isFile()) {
+                throw new IllegalStateException(
+                        "Existing unversioned guest image found; refusing to overwrite persistent guest data");
             }
-            // One-time migration from the old unversioned BusyBox qualification image.
-            if (!image.delete()) {
-                throw new IllegalStateException("Cannot replace legacy unversioned guest image");
+            String installed = new String(Files.readAllBytes(installedDigest.toPath()),
+                    StandardCharsets.UTF_8).trim();
+            if (!expectedDigest.equals(installed)) {
+                throw new IllegalStateException(
+                        "A different Arch guest release is already installed; refusing destructive replacement");
             }
+            requireBtrfs(image);
+            return image;
         }
 
+        File compressed = new File(guestDir, "rootfs.btrfs.gz.part");
         File partial = new File(guestDir, "rootfs.btrfs.part");
+        if (compressed.exists() && !compressed.delete()) {
+            throw new IllegalStateException("Cannot remove stale compressed guest image");
+        }
         if (partial.exists() && !partial.delete()) {
-            throw new IllegalStateException("Cannot remove stale partial guest image: " + partial);
+            throw new IllegalStateException("Cannot remove stale partial guest image");
         }
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream in = getAssets().open("uml/rootfs.btrfs");
-             FileOutputStream out = new FileOutputStream(partial)) {
-            byte[] buffer = new byte[1024 * 1024];
-            int count;
-            while ((count = in.read(buffer)) != -1) {
-                out.write(buffer, 0, count);
-                digest.update(buffer, 0, count);
+
+        HttpURLConnection connection = null;
+        try {
+            java.net.URL url = new java.net.URL(BuildConfig.GUEST_IMAGE_URL);
+            if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                throw new IllegalStateException("Guest image URL must use HTTPS");
             }
-            out.getFD().sync();
-        }
-        String actualDigest = toHex(digest.digest());
-        if (!expectedDigest.equals(actualDigest)) {
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setInstanceFollowRedirects(true);
+            connection.setConnectTimeout(30000);
+            connection.setReadTimeout(120000);
+            connection.setRequestProperty("Accept", "application/octet-stream");
+            connection.setRequestProperty("User-Agent", "APKarchy/" + BuildConfig.VERSION_NAME);
+            int response = connection.getResponseCode();
+            if (response != HttpURLConnection.HTTP_OK) {
+                throw new IOException("Guest image download failed with HTTP " + response);
+            }
+            if (!"https".equalsIgnoreCase(connection.getURL().getProtocol())) {
+                throw new IOException("Guest image redirect left HTTPS");
+            }
+
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = connection.getInputStream();
+                 FileOutputStream out = new FileOutputStream(compressed)) {
+                byte[] buffer = new byte[1024 * 1024];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, count);
+                    digest.update(buffer, 0, count);
+                }
+                out.getFD().sync();
+            }
+            String actualDigest = toHex(digest.digest());
+            if (!expectedDigest.equals(actualDigest)) {
+                throw new IOException("Downloaded Arch guest release SHA-256 mismatch");
+            }
+
+            try (InputStream fileIn = new java.util.zip.GZIPInputStream(
+                         new java.io.BufferedInputStream(new java.io.FileInputStream(compressed)));
+                 FileOutputStream out = new FileOutputStream(partial)) {
+                byte[] buffer = new byte[1024 * 1024];
+                int count;
+                while ((count = fileIn.read(buffer)) != -1) {
+                    out.write(buffer, 0, count);
+                }
+                out.getFD().sync();
+            }
+            requireBtrfs(partial);
+            if (!partial.renameTo(image)) {
+                throw new IOException("Cannot atomically install downloaded Arch guest image");
+            }
+            try (FileOutputStream out = new FileOutputStream(installedDigest, false)) {
+                out.write(expectedDigest.getBytes(StandardCharsets.US_ASCII));
+                out.write('\n');
+                out.getFD().sync();
+            }
+            return image;
+        } catch (Exception e) {
+            compressed.delete();
             partial.delete();
-            throw new IllegalStateException("Guest image SHA-256 mismatch; refusing to install payload");
+            throw e;
+        } finally {
+            if (connection != null) connection.disconnect();
         }
-        requireBtrfs(partial);
-        if (image.exists() && !image.delete()) {
-            throw new IllegalStateException("Cannot replace invalid guest image");
-        }
-        if (!partial.renameTo(image)) {
-            throw new IllegalStateException("Cannot atomically install guest image");
-        }
-        try (FileOutputStream out = new FileOutputStream(installedDigest, false)) {
-            out.write(expectedDigest.getBytes(StandardCharsets.US_ASCII));
-            out.write('\n');
-            out.getFD().sync();
-        }
-        return image;
     }
 
     private static String toHex(byte[] bytes) {
