@@ -52,6 +52,14 @@ jobs:
           test "$compressed_bytes" -lt 2147483648 || { echo "Compressed image exceeds GitHub Release 2 GiB asset limit"; exit 1; }
           ls -lh guest/rootfs.btrfs.gz*
           cat guest/release-provenance.txt
+      - name: Preserve package audit for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-package-audit-${{ github.run_id }}
+          path: guest/package-audit.txt
+          if-no-files-found: warn
+          retention-days: 14
       - name: Publish immutable Arch guest release
         uses: softprops/action-gh-release@v2
         with:
