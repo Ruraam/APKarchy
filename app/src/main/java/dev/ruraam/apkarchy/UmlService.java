@@ -66,7 +66,7 @@ public final class UmlService extends Service {
             File request = new File(new File(new File(getFilesDir(), "uml-runtime"), "hostfs"),
                     "apkarchy-shutdown.request");
             try (FileOutputStream out = new FileOutputStream(request, false)) {
-                out.write("poweroff\\n".getBytes(StandardCharsets.UTF_8));
+                out.write("poweroff\n".getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             } catch (IOException e) {
                 appendLogLine(logFile(), "APKARCHY_SHUTDOWN_REQUEST_FAILED=" + e);
