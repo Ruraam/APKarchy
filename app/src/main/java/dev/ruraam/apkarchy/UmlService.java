@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -263,22 +264,57 @@ public final class UmlService extends Service {
         File guestDir = new File(getFilesDir(), "guest");
         makeDirectory(guestDir);
         File image = new File(guestDir, "rootfs.btrfs");
-        if (image.isFile() && image.length() > 0) {
-            requireBtrfs(image);
-            return image;
+        File installedDigest = new File(guestDir, "rootfs.sha256");
+
+        String expectedLine;
+        try (InputStream checksum = getAssets().open("uml/rootfs.btrfs.sha256")) {
+            byte[] line = new byte[256];
+            int count = checksum.read(line);
+            if (count <= 0) throw new IllegalStateException("Guest image digest asset is empty");
+            expectedLine = new String(line, 0, count, StandardCharsets.UTF_8).trim();
         }
+        String[] digestFields = expectedLine.split("\\s+");
+        String expectedDigest = digestFields[0].toLowerCase(Locale.US);
+        if (!expectedDigest.matches("[0-9a-f]{64}")) {
+            throw new IllegalStateException("Guest image digest asset is malformed");
+        }
+
+        if (image.isFile() && image.length() > 0) {
+            if (installedDigest.isFile()) {
+                String installed = new String(Files.readAllBytes(installedDigest.toPath()),
+                        StandardCharsets.UTF_8).trim();
+                if (!expectedDigest.equals(installed)) {
+                    throw new IllegalStateException(
+                            "Guest image version changed; refusing destructive replacement of persistent data");
+                }
+                requireBtrfs(image);
+                return image;
+            }
+            // One-time migration from the old unversioned BusyBox qualification image.
+            if (!image.delete()) {
+                throw new IllegalStateException("Cannot replace legacy unversioned guest image");
+            }
+        }
+
         File partial = new File(guestDir, "rootfs.btrfs.part");
         if (partial.exists() && !partial.delete()) {
             throw new IllegalStateException("Cannot remove stale partial guest image: " + partial);
         }
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (InputStream in = getAssets().open("uml/rootfs.btrfs");
              FileOutputStream out = new FileOutputStream(partial)) {
             byte[] buffer = new byte[1024 * 1024];
             int count;
             while ((count = in.read(buffer)) != -1) {
                 out.write(buffer, 0, count);
+                digest.update(buffer, 0, count);
             }
             out.getFD().sync();
+        }
+        String actualDigest = toHex(digest.digest());
+        if (!expectedDigest.equals(actualDigest)) {
+            partial.delete();
+            throw new IllegalStateException("Guest image SHA-256 mismatch; refusing to install payload");
         }
         requireBtrfs(partial);
         if (image.exists() && !image.delete()) {
@@ -287,7 +323,18 @@ public final class UmlService extends Service {
         if (!partial.renameTo(image)) {
             throw new IllegalStateException("Cannot atomically install guest image");
         }
+        try (FileOutputStream out = new FileOutputStream(installedDigest, false)) {
+            out.write(expectedDigest.getBytes(StandardCharsets.US_ASCII));
+            out.write('\n');
+            out.getFD().sync();
+        }
         return image;
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder value = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) value.append(String.format(Locale.US, "%02x", b & 0xff));
+        return value.toString();
     }
 
     private static void resetHostfs(File runtimeDir) throws IOException {
