@@ -43,7 +43,8 @@ rootfs="$OUTPUT_DIR/rootfs"
 sudo bsdtar -xpf "$archive" -C "$rootfs"
 test -x "$rootfs/usr/lib/systemd/systemd"
 test -x "$rootfs/usr/bin/pacman"
-grep -Eq '^ID="?arch(arm)?"?
+grep -Eq '^ID="?arch(arm)?"?$' "$rootfs/etc/os-release" || \
+  grep -Eq '^NAME="?Arch Linux ARM"?$' "$rootfs/etc/os-release"
 
 # UML supplies the kernel. Keep the upstream ARM64 userspace, but discard
 # board boot artifacts that are not used by APKarchy.
