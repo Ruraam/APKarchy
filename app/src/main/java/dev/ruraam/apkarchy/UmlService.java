@@ -438,16 +438,25 @@ public final class UmlService extends Service {
         }
 
         static GuestMarkers parse(String output) {
-            boolean initStarted = output.contains("APKARCHY_GUEST_INIT_STARTED");
-            boolean btrfsMounted = output.contains("APKARCHY_ROOTFS_BTRFS_MOUNTED");
-            boolean rootRw = output.contains("APKARCHY_ROOTFS_RW_OK");
-            boolean guestReady = output.contains("APKARCHY_GUEST_READY");
+            String session = lastSession(output);
+            boolean initStarted = session.contains("APKARCHY_GUEST_INIT_STARTED");
+            boolean btrfsMounted = session.contains("APKARCHY_ROOTFS_BTRFS_MOUNTED");
+            boolean rootRw = session.contains("APKARCHY_ROOTFS_RW_OK");
+            boolean guestReady = session.contains("APKARCHY_GUEST_READY");
             String witness = "unknown";
-            if (output.contains("APKARCHY_WITNESS_CREATED")) witness = "created";
-            else if (output.contains("APKARCHY_WITNESS_PRESENT")) witness = "present";
-            int cpuCount = parseIntAfter(output, "APKARCHY_CPU_COUNT=");
-            long memTotalKb = parseLongAfter(output, "APKARCHY_MEM_TOTAL_KB=");
+            int created = session.lastIndexOf("APKARCHY_WITNESS_CREATED");
+            int present = session.lastIndexOf("APKARCHY_WITNESS_PRESENT");
+            if (present > created) witness = "present";
+            else if (created >= 0) witness = "created";
+            int cpuCount = parseIntAfter(session, "APKARCHY_CPU_COUNT=");
+            long memTotalKb = parseLongAfter(session, "APKARCHY_MEM_TOTAL_KB=");
             return new GuestMarkers(initStarted, btrfsMounted, rootRw, guestReady, witness, cpuCount, memTotalKb);
+        }
+
+        private static String lastSession(String output) {
+            String marker = "APKARCHY_SESSION_START utc=";
+            int idx = output.lastIndexOf(marker);
+            return idx >= 0 ? output.substring(idx) : output;
         }
 
         private static int parseIntAfter(String text, String key) {
@@ -492,9 +501,10 @@ public final class UmlService extends Service {
         }
 
         static ModeObservation observe(String output, String requested, boolean seccompRequested) {
+            String session = GuestMarkers.lastSession(output);
             // Ignore our own APKARCHY_* lines: they contain "seccomp"/"ptrace" field names.
             StringBuilder kernelOnly = new StringBuilder();
-            for (String line : output.split("\n")) {
+            for (String line : session.split("\n")) {
                 if (line.startsWith("APKARCHY_")) continue;
                 kernelOnly.append(line).append('\n');
             }
