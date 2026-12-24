@@ -176,7 +176,7 @@ Les références de Release actuellement inscrites dans `app/build.gradle.kts` c
 2. Relancer le workflow ARM64 et obtenir un build complet réussi.
 3. Publier la nouvelle image Btrfs Omarchy dans une Release immuable, avec SHA-256 vérifié.
 4. Mettre à jour les références Release et SHA-256 côté APK uniquement après publication validée.
-5. Concevoir puis implémenter le parcours premier lancement, incluant le choix des applications optionnelles, l’installation avec phases de progression et le nettoyage/reprise sûr.
+5. Concevoir puis implémenter le parcours premier lancement et la fenêtre tactile Quickshell/Qt 6 de sélection des applications optionnelles, avec installation en tâche de fond, progression et journal ; conserver la gestion ultérieure des paquets dans les outils natifs Omarchy.
 6. Implémenter le démarrage direct aux lancements suivants, sans double instance.
 7. Implémenter la notification persistante et son action **« Arrêter »**, avec retrait à l’arrêt confirmé ou au crash.
 8. Respecter les gates G2/A3 avant de lancer réellement la session graphique ; n’annoncer **« Omarchy démarré »** qu’après `APKARCHY_OMARCHY_SESSION_READY`.
@@ -203,24 +203,34 @@ Le catalogue de sélection est organisé en trois catégories :
 
 `mise` est explicitement classé **Essentiel** pour APKarchy : il doit rester installé, notamment parce qu’il sert aux environnements de développement, aux outils et aux agents IA. Il ne doit jamais apparaître comme option désinstallable dans ce menu.
 
-### 11.3 Interface et parcours
+### 11.3 Interface graphique tactile et parcours
 
-Lors de la première installation, l’écran de configuration présente les applications optionnelles avant leur installation. Pour chaque entrée, l’interface indique :
+La sélection des applications optionnelles est présentée au tout premier démarrage graphique réel d’Omarchy, dans une fenêtre centrale intégrée au thème Omarchy. Elle ne doit pas être affichée pendant une phase où le transport graphique Android/Wayland ou la session Omarchy ne sont pas encore opérationnels.
+
+**Technologie privilégiée : Quickshell / Qt 6.** La fenêtre doit être légère, cohérente avec le thème Omarchy et utilisable au tactile. Rofi ou Wofi restent des solutions de repli possibles, mais sont moins adaptées à ce parcours mobile.
+
+La fenêtre présente les applications optionnelles sous forme de lignes ou cartes tactiles avec cases à cocher. Pour chaque entrée, elle indique :
 
 - le nom et la fonction de l’application ;
 - sa catégorie ;
 - une estimation de l’espace ou du téléchargement supplémentaire requis, lorsque cette donnée est disponible ;
 - son état sélectionné ou non.
 
-L’utilisateur peut conserver les choix proposés ou désélectionner les applications dont il n’a pas besoin. Le bouton de validation déclenche ensuite l’installation de l’image de base, puis l’installation des seuls groupes optionnels sélectionnés depuis les dépôts officiels compatibles ARM64.
+Le bouton principal est **« Installer la sélection »**. Les composants essentiels restent installés et ne peuvent pas être décochés. `mise` reste obligatoire et ne figure jamais parmi les options désinstallables.
 
-Les sélections sont enregistrées dans la configuration privée APKarchy. Un écran de gestion doit ensuite permettre d’ajouter ou de retirer individuellement les applications optionnelles après l’installation initiale.
+Après validation, un script lance l’installation en tâche de fond sans bloquer l’interface. Il utilise pacman pour les paquets des dépôts officiels et yay pour les paquets AUR, lorsque ces derniers sont proposés et que le mécanisme AUR est disponible dans l’environnement Omarchy.
 
-La progression doit distinguer le téléchargement et la validation de l’image de base de la récupération et de l’installation des applications choisies. Les tailles annoncées sont des estimations issues des métadonnées des dépôts, pas des garanties de taille finale.
+L’interface expose une progression lisible, l’étape en cours, les résultats et les erreurs, avec accès au journal détaillé. La progression doit provenir de l’état réel du processus et des opérations observées ; elle ne doit pas afficher un pourcentage artificiellement précis lorsque pacman/yay ne fournit pas de dénominateur fiable.
+
+La fermeture de la fenêtre ne doit pas interrompre l’installation. L’opération continue en arrière-plan et son état doit pouvoir être retrouvé en rouvrant l’interface ou en consultant les notifications / le journal prévus à cet effet.
+
+Les sélections initiales peuvent être conservées comme préférences APKarchy, mais **APKarchy ne doit pas créer un gestionnaire permanent de paquets concurrent** : Omarchy fournit déjà ses propres menus et mécanismes de gestion des applications, des paquets et des applications web. Après le premier choix, l’utilisateur gère ses installations et suppressions avec les outils natifs Omarchy/Arch, notamment pacman et yay.
+
+Les tailles affichées sont des estimations issues des métadonnées des dépôts, pas des garanties de taille finale.
 
 ### 11.4 Architecture et intégrité des paquets
 
-Pour que ce choix réduise réellement le téléchargement initial, les applications optionnelles ne doivent pas être préinstallées dans l’image de base. Elles sont installées après le déploiement du rootfs, à partir des dépôts officiels Omarchy/Arch ARM64, avec pacman et la résolution normale des dépendances.
+Pour que ce choix réduise réellement le téléchargement initial, les applications optionnelles ne doivent pas être préinstallées dans l’image de base. Elles sont installées après le déploiement du rootfs, depuis les dépôts officiels Omarchy/Arch ARM64 avec pacman, ou depuis AUR avec yay lorsque cela est explicitement prévu au catalogue et disponible dans l’environnement.
 
 Le catalogue doit être défini par une liste explicite et versionnée de groupes de paquets. Il ne doit pas être construit à partir d’une suppression automatique des plus gros fichiers ou d’une simple règle de taille.
 
@@ -228,7 +238,7 @@ Garde-fous obligatoires :
 
 - ne jamais retirer un composant essentiel ou une dépendance requise par Omarchy ;
 - ne jamais supprimer manuellement des fichiers appartenant à des paquets ;
-- utiliser pacman pour installer et désinstaller les groupes optionnels ;
+- utiliser les outils natifs Omarchy/Arch : pacman pour les dépôts officiels et yay pour les paquets AUR ;
 - vérifier les dépendances partagées avant toute désinstallation et ne retirer que les dépendances devenues réellement inutiles ;
 - ne pas modifier la liste officielle des paquets essentiels sans justification et validation ;
 - conserver les choix de l’utilisateur lors des mises à jour, sans réinstaller silencieusement les applications refusées.
@@ -247,4 +257,4 @@ La présence de fichiers volumineux (bibliothèques Qt/WebEngine, LLVM, WebKit, 
 
 ### 11.6 État
 
-**Décision produit validée ; implémentation non commencée.** Le script de génération du rootfs, le catalogue de paquets, l’interface Android, le stockage des préférences et le gestionnaire post-installation devront être adaptés dans un lot technique ultérieur. Cette décision documentaire n’autorise pas à supprimer immédiatement des paquets du rootfs actuel ni à modifier les gates G2/A3.
+**Décision produit validée ; implémentation non commencée.** Le catalogue de paquets et la fenêtre tactile Quickshell/Qt 6 avec son exécuteur en arrière-plan devront être réalisés dans un lot technique ultérieur. La gestion quotidienne des paquets reste celle d’Omarchy. Cette décision documentaire n’autorise pas à supprimer immédiatement des paquets du rootfs actuel, à démarrer une session graphique avant les gates, ni à modifier les gates G2/A3.
