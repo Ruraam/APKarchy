@@ -112,7 +112,7 @@ public final class UmlService extends Service {
             resetHostfs(runtime);
             requireBtrfs(guest);
 
-            int memoryMib = UmlKernelCommand.DEFAULT_MEMORY_MIB;
+            int memoryMib = 512; // Initial Arch + systemd qualification budget.
             int cpus = UmlKernelCommand.DEFAULT_CPUS;
             boolean seccompRequested = true;
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
@@ -155,7 +155,19 @@ public final class UmlService extends Service {
             setPref("exitCode", "");
             appendLogLine(log, "APKARCHY_PROCESS_PID=" + pid);
 
-            int exit = process.waitFor();
+            boolean systemdReadyLogged = false;
+            int exit;
+            while (true) {
+                if (process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) {
+                    exit = process.exitValue();
+                    break;
+                }
+                if (!systemdReadyLogged && readLog(log).contains("APKARCHY_SYSTEMD_READY")) {
+                    systemdReadyLogged = true;
+                    setState("guest-ready-systemd");
+                    appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1");
+                }
+            }
             long elapsedMs = SystemClock.elapsedRealtime() - startedAt;
             process = null;
             setPref("exitCode", String.valueOf(exit));
