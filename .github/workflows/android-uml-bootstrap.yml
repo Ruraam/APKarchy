@@ -6,6 +6,9 @@ on:
       - feat/android-uml-bootstrap
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: apkarchy-android-uml-${{ github.ref }}
   cancel-in-progress: true
