@@ -204,24 +204,24 @@ rm -f "$rootfs/etc/systemd/system/multi-user.target.wants/sshd.service" \
 # This is diagnostic only: no package is removed based on orphan status or size.
 audit="$OUTPUT_DIR/package-audit.txt"
 {
-  printf 'omarchy_tag=%s\\n' "${APKARCHY_OMARCHY_TAG:-v4.6.3}"
-  printf '\\n== Installed packages (pacman -Q) ==\\n'
+  printf 'omarchy_tag=%s\n' "${APKARCHY_OMARCHY_TAG:-v4.6.3}"
+  printf '\n== Installed packages (pacman -Q) ==\n'
   chroot "$rootfs" /usr/bin/pacman -Q
-  printf '\\n== Orphan packages (pacman -Qdt; review only) ==\\n'
+  printf '\n== Orphan packages (pacman -Qdt; review only) ==\n'
   chroot "$rootfs" /usr/bin/pacman -Qdt || true
-  printf '\\n== Explicitly installed packages (pacman -Qe) ==\\n'
+  printf '\n== Explicitly installed packages (pacman -Qe) ==\n'
   chroot "$rootfs" /usr/bin/pacman -Qe
-  printf '\\n== Installed package metadata and sizes (pacman -Qi) ==\\n'
+  printf '\n== Installed package metadata and sizes (pacman -Qi) ==\n'
   while read -r package _; do
     chroot "$rootfs" /usr/bin/pacman -Qi "$package"
   done < <(chroot "$rootfs" /usr/bin/pacman -Q)
-  printf '\\n== Rootfs directory sizes ==\\n'
+  printf '\n== Rootfs directory sizes ==\n'
   du -x -h -d 2 "$rootfs" 2>/dev/null | sort -h
-  printf '\\n== Largest regular files (top 150) ==\\n'
-  find "$rootfs" -xdev -type f -printf '%s\\t%p\\n' |
+  printf '\n== Largest regular files (top 150) ==\n'
+  find "$rootfs" -xdev -type f -printf '%s\t%p\n' |
     sort -nr | head -n 150
 } > "$audit"
-printf 'APKARCHY_PACKAGE_AUDIT=%s\\n' "$audit"
+printf 'APKARCHY_PACKAGE_AUDIT=%s\n' "$audit"
 
 used_mib="$(du -sm "$rootfs" | awk '{print $1}')"
 image_mib="${APKARCHY_GUEST_IMAGE_MIB:-$(( ((used_mib * 140 / 100 + 511) / 512) * 512 ))}"
