@@ -97,11 +97,26 @@ mem_total_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null ||
 emit "APKARCHY_SYSTEMD_PID1=systemd"
 emit "APKARCHY_ROOT_FSTYPE=$root_type"
 emit "APKARCHY_ROOT_OPTIONS=$root_options"
+emit APKARCHY_ROOTFS_BTRFS_MOUNTED
+emit APKARCHY_ROOTFS_RW_OK
 emit "APKARCHY_CPU_COUNT=$cpu_count"
 emit "APKARCHY_MEM_TOTAL_KB=$mem_total_kb"
 emit APKARCHY_SYSTEMD_READY
+emit APKARCHY_GUEST_READY
 READY
 chmod 0755 "$rootfs/usr/local/lib/apkarchy/guest-ready.sh"
+
+cat > "$rootfs/init" <<'INIT'
+#!/bin/sh
+echo APKARCHY_GUEST_INIT_STARTED
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm /run /tmp /root
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+exec /usr/lib/systemd/systemd
+INIT
+chmod 0755 "$rootfs/init"
 
 cat > "$rootfs/etc/systemd/system/apkarchy-ready.service" <<'UNIT'
 [Unit]
