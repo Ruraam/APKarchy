@@ -39,9 +39,15 @@ awk -v expected="$SIGNING_FINGERPRINT" '$2 == "VALIDSIG" && ($3 == expected || $
   exit 1
 }
 
+archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
+signature_sha256="$(sha256sum "$signature" | awk '{print $1}')"
+
 rootfs="$work/rootfs"
 mkdir -p "$rootfs"
 sudo bsdtar -xpf "$archive" -C "$rootfs"
+# The verified archive hashes are recorded above; discard the large source payload
+# before pacman installs the Omarchy desktop into the extracted rootfs.
+rm -f "$archive" "$signature" "$key"
 test -x "$rootfs/usr/lib/systemd/systemd"
 test -x "$rootfs/usr/bin/pacman"
 grep -Eq '^ID="?arch(arm)?"?$' "$rootfs/etc/os-release" || \
@@ -173,9 +179,50 @@ ln -sfn ../apkarchy-shutdown-watch.service \
 # This first A2 image intentionally boots to a text multi-user target.
 ln -sfn /usr/lib/systemd/system/multi-user.target "$rootfs/etc/systemd/system/default.target"
 
+# Integrate the pinned official Omarchy ARM64 package set into this Arch rootfs.
+# The installer keeps APKarchy's UML init, hostfs services and multi-user target.
+bash scripts/install-omarchy-guest.sh "$rootfs"
+
+# Pacman package archives are build-time inputs, not runtime dependencies.
+# Keep the installed package database and sync metadata, but discard downloaded
+# archives so the immutable guest release does not carry a second copy of every
+# installed package. Record the impact for CI diagnostics.
+pacman_cache="$rootfs/var/cache/pacman/pkg"
+if [[ -d "$pacman_cache" ]]; then
+  cache_before_mib="$(du -sm "$pacman_cache" | awk '{print $1}')"
+  find "$pacman_cache" -mindepth 1 -maxdepth 1 -type f -delete
+  cache_after_mib="$(du -sm "$pacman_cache" | awk '{print $1}')"
+  printf 'APKARCHY_PACMAN_CACHE_MIB_BEFORE=%s\n' "$cache_before_mib"
+  printf 'APKARCHY_PACMAN_CACHE_MIB_AFTER=%s\n' "$cache_after_mib"
+fi
+
 # Keep the initial guest small and independent of board-specific daemons.
 rm -f "$rootfs/etc/systemd/system/multi-user.target.wants/sshd.service" \
       "$rootfs/etc/systemd/system/multi-user.target.wants/haveged.service"
+
+# Capture a reproducible package and filesystem audit before image creation.
+# This is diagnostic only: no package is removed based on orphan status or size.
+audit="$OUTPUT_DIR/package-audit.txt"
+{
+  printf 'omarchy_tag=%s\n' "${APKARCHY_OMARCHY_TAG:-v4.6.3}"
+  printf '\n== Installed packages (pacman -Q) ==\n'
+  chroot "$rootfs" /usr/bin/pacman -Q
+  printf '\n== Orphan packages (pacman -Qdt; review only) ==\n'
+  chroot "$rootfs" /usr/bin/pacman -Qdt || true
+  printf '\n== Explicitly installed packages (pacman -Qe) ==\n'
+  chroot "$rootfs" /usr/bin/pacman -Qe
+  printf '\n== Installed package metadata and sizes (pacman -Qi) ==\n'
+  while read -r package _; do
+    chroot "$rootfs" /usr/bin/pacman -Qi "$package"
+  done < <(chroot "$rootfs" /usr/bin/pacman -Q)
+  printf '\n== Rootfs directory sizes ==\n'
+  du -x -h -d 2 "$rootfs" 2>/dev/null | sort -h
+  printf '\n== Largest regular files (top 150) ==\n'
+  find "$rootfs" -xdev -type f -printf '%s\t%p\n' |
+    sort -nr > "$work/largest-files.txt"
+  head -n 150 "$work/largest-files.txt"
+} > "$audit"
+printf 'APKARCHY_PACKAGE_AUDIT=%s\n' "$audit"
 
 used_mib="$(du -sm "$rootfs" | awk '{print $1}')"
 image_mib="${APKARCHY_GUEST_IMAGE_MIB:-$(( ((used_mib * 140 / 100 + 511) / 512) * 512 ))}"
@@ -183,9 +230,6 @@ if [ "$image_mib" -lt "$((used_mib + 256))" ]; then
   echo "Guest image size ${image_mib}MiB is too small for ${used_mib}MiB rootfs" >&2
   exit 1
 fi
-
-archive_sha256="$(sha256sum "$archive" | awk '{print $1}')"
-signature_sha256="$(sha256sum "$signature" | awk '{print $1}')"
 
 image="$OUTPUT_DIR/$IMAGE_NAME"
 rm -f "$image"

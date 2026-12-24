@@ -1,6 +1,9 @@
 name: Build Arch Linux ARM guest image
 
 on:
+  push:
+    branches:
+      - feat/omarchy-463-arm64-rootfs
   workflow_call:
     outputs:
       release_tag:
@@ -17,7 +20,7 @@ concurrency:
 
 jobs:
   build-guest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     outputs:
       release_tag: arch-rootfs-${{ github.run_id }}
@@ -27,7 +30,9 @@ jobs:
       - name: Install guest image dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl gnupg libarchive-tools btrfs-progs gzip
+          sudo apt-get install -y curl git gnupg libarchive-tools btrfs-progs gzip
+          sudo apt-get clean
+          df -h / /tmp "$RUNNER_TEMP"
       - name: Build signed Arch Linux ARM64 Btrfs guest image
         run: |
           chmod +x scripts/build-arch-guest.sh
@@ -41,12 +46,53 @@ jobs:
             echo "compressed_format=gzip"
             echo "compressed_sha256=$(awk '{print $1}' guest/rootfs.btrfs.gz.sha256)"
           } > guest/release-provenance.txt
-          chmod 755 guest
-          chmod 644 guest/rootfs.btrfs.gz guest/rootfs.btrfs.gz.sha256 guest/release-provenance.txt
           compressed_bytes="$(stat -c %s guest/rootfs.btrfs.gz)"
-          test "$compressed_bytes" -lt 2147483648 || { echo "Compressed image exceeds GitHub Release 2 GiB asset limit"; exit 1; }
-          ls -lh guest/rootfs.btrfs.gz*
+          split -b 1800M -d -a 3 guest/rootfs.btrfs.gz guest/rootfs.btrfs.gz.part-
+          (
+            cd guest
+            sha256sum rootfs.btrfs.gz.part-* > SHA256SUMS
+          )
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          root = Path("guest")
+          archive = root / "rootfs.btrfs.gz"
+          checksums = {}
+          for line in (root / "SHA256SUMS").read_text().splitlines():
+              digest, name = line.split(maxsplit=1)
+              checksums[name.lstrip("*")] = digest
+          segments = []
+          for path in sorted(root.glob("rootfs.btrfs.gz.part-*")):
+              segments.append({
+                  "name": path.name,
+                  "size_bytes": path.stat().st_size,
+                  "sha256": checksums[path.name],
+              })
+          manifest = {
+              "format": "gzip",
+              "archive": "rootfs.btrfs.gz",
+              "archive_size_bytes": archive.stat().st_size,
+              "archive_sha256": (root / "rootfs.btrfs.gz.sha256").read_text().split()[0],
+              "segment_size_bytes": 1800 * 1024 * 1024,
+              "segments": segments,
+          }
+          (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\\n")
+          PY
+          rm guest/rootfs.btrfs.gz
+          chmod 755 guest
+          chmod 644 guest/rootfs.btrfs.gz.part-* guest/SHA256SUMS guest/manifest.json guest/release-provenance.txt
+          ls -lh guest/rootfs.btrfs.gz.part-* guest/SHA256SUMS guest/manifest.json
           cat guest/release-provenance.txt
+          cat guest/manifest.json
+      - name: Preserve package audit for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-package-audit-${{ github.run_id }}
+          path: guest/package-audit.txt
+          if-no-files-found: warn
+          retention-days: 14
       - name: Publish immutable Arch guest release
         uses: softprops/action-gh-release@v2
         with:
@@ -57,8 +103,9 @@ jobs:
           make_latest: false
           generate_release_notes: false
           files: |
-            guest/rootfs.btrfs.gz
-            guest/rootfs.btrfs.gz.sha256
+            guest/rootfs.btrfs.gz.part-*
+            guest/SHA256SUMS
+            guest/manifest.json
             guest/release-provenance.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
