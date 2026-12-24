@@ -157,6 +157,6 @@ rootfs=Arch-Linux-ARM64-Btrfs
 PROVENANCE
 chmod 0644 "$ROOTFS/usr/share/apkarchy/omarchy-provenance.txt"
 
-printf 'APKARCHY_OMARCHY_INSTALLED=%s\\n' "$OMARCHY_TAG"
-printf 'APKARCHY_OMARCHY_COMMIT=%s\\n' "$OMARCHY_COMMIT"
-printf 'APKARCHY_OMARCHY_PACKAGE_COUNT=%s\\n' "${#packages[@]}"
+printf 'APKARCHY_OMARCHY_INSTALLED=%s\n' "$OMARCHY_TAG"
+printf 'APKARCHY_OMARCHY_COMMIT=%s\n' "$OMARCHY_COMMIT"
+printf 'APKARCHY_OMARCHY_PACKAGE_COUNT=%s\n' "${#packages[@]}"
