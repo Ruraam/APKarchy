@@ -1,0 +1,118 @@
+name: APKarchy UML kernel release
+
+on:
+  push:
+    branches:
+      - feat/android-uml-bootstrap
+    paths:
+      - .github/workflows/uml-kernel.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apkarchy-uml-kernel-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout APKarchy release recipe
+        uses: actions/checkout@v4
+      - name: Checkout pinned UML kernel source
+        uses: actions/checkout@v4
+        with:
+          repository: zalexdev/linux-um-arm64
+          ref: 32e5e10b81d8882bdaf77b71e4106a941840c750
+          path: kernel
+      - name: Checkout DebAI UML build recipe
+        uses: actions/checkout@v4
+        with:
+          repository: Ruraam/DebAI-Launcher
+          ref: 06b402588c49eb92d80a82d4ac3ca14d1dd8a5c0
+          path: debai-reference
+          sparse-checkout: |
+            scripts/uml-kernel-variant.sh
+            patches/uml/cpu-accounting-k1bis.patch
+          sparse-checkout-cone-mode: false
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch
+      - name: Install Android NDK toolchain
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          yes | "$SDKMANAGER" --install "ndk;27.0.12077973" >/dev/null
+          echo "NDK=$SDK_ROOT/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+      - name: Create Android no-PIE compiler wrapper
+        run: |
+          cat > "$RUNNER_TEMP/clang-no-pie" <<EOF
+          #!/bin/sh
+          REAL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          for a in "\$@"; do case "\$a" in -c|-E|-S|-M|-MM) exec "\$REAL" "\$@";; esac; done
+          exec "\$REAL" "\$@" -no-pie
+          EOF
+          chmod +x "$RUNNER_TEMP/clang-no-pie"
+      - name: Configure K3 UML for Android and Btrfs guest
+        working-directory: kernel
+        run: |
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
+          ../debai-reference/scripts/uml-kernel-variant.sh K3 .
+          scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
+          for option in STATIC_LINK LD_SCRIPT_STATIC HAVE_PAGE_SIZE_16KB BTRFS_FS BLK_DEV_UBD DEVTMPFS DEVTMPFS_MOUNT PROC_FS SYSFS TMPFS UNIX98_PTYS CGROUPS CGROUP_PIDS MEMCG INOTIFY_USER SIGNALFD TIMERFD EPOLL FHANDLE AUTOFS_FS TMPFS_POSIX_ACL TMPFS_XATTR SMP; do
+            grep -q "^CONFIG_${option}=y" .config || { echo "Required CONFIG_${option} missing"; exit 1; }
+          done
+          grep -q "^CONFIG_NR_CPUS=4$" .config
+      - name: Build native Android UML kernel and stub
+        working-directory: kernel
+        run: |
+          sed -i 's/-Wl,-n -Wl,--no-rosegment -static/-Wl,--no-rosegment -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -static/' arch/um/kernel/skas/Makefile
+          grep -q 'max-page-size=16384' arch/um/kernel/skas/Makefile
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)"
+          find . -maxdepth 8 -name stub_exe -type f -print -exec cp {} ../libumlstub.so \;
+          test -s linux
+          test -s ../libumlstub.so
+          llvm-strip linux || true
+          llvm-strip ../libumlstub.so || true
+          file linux ../libumlstub.so
+          llvm-readelf -h linux | grep -q "Type:.*EXEC"
+          if llvm-readelf -l linux | grep -q INTERP; then echo "UML kernel has PT_INTERP"; exit 1; fi
+          if llvm-readelf -d linux 2>/dev/null | grep -q NEEDED; then echo "UML kernel has dynamic dependencies"; exit 1; fi
+          for binary in linux ../libumlstub.so; do
+            for align in $(llvm-readelf -l "$binary" | awk '$1 == "LOAD" { print $NF }'); do
+              [ "$((align))" -ge 16384 ] || { echo "$binary LOAD alignment below 16 KiB: $align"; exit 1; }
+            done
+          done
+          cp linux ../libuml.so
+      - name: Generate kernel checksums and provenance
+        run: |
+          sha256sum libuml.so libumlstub.so > uml-binaries.sha256
+          {
+            echo "release_tag=uml-kernel-k3-v1"
+            echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
+            echo "kernel_variant=K3"
+            echo "target=Android arm64-v8a"
+            echo "android_ndk=27.0.12077973"
+            echo "minimum_load_alignment=16384"
+            echo "guest_filesystem=Btrfs"
+            echo "max_cpus=4"
+            cat uml-binaries.sha256
+          } > uml-kernel-provenance.txt
+      - name: Publish versioned UML kernel release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create uml-kernel-k3-v1 \
+            libuml.so libumlstub.so uml-binaries.sha256 uml-kernel-provenance.txt \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "APKarchy UML kernel K3 v1" \
+            --notes "Precompiled Android ARM64 UML kernel and stub. Built from the pinned source and verified for 16 KiB ELF LOAD alignment. APK builds consume these binaries; they do not compile the kernel."
