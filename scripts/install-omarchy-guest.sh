@@ -23,11 +23,21 @@ command -v chroot >/dev/null
 
 work="$(mktemp -d)"
 mounted=()
+resolver_touched=0
+resolver_had_original=0
+resolver_target="$ROOTFS/etc/resolv.conf"
+resolver_backup="$work/resolv.conf.original"
 cleanup() {
   local i
   for ((i=${#mounted[@]}-1; i>=0; i--)); do
-    umount -R "${mounted[i]}" 2>/dev/null || true
+    umount "${mounted[i]}" 2>/dev/null || umount -l "${mounted[i]}" 2>/dev/null || true
   done
+  if (( resolver_touched )); then
+    rm -f "$resolver_target"
+    if (( resolver_had_original )); then
+      cp -a "$resolver_backup" "$resolver_target"
+    fi
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -58,11 +68,22 @@ install -m 0644 "$work/omarchy/default/pacman/aarch64/pacman-stable.conf" \
 install -D -m 0644 "$work/omarchy/default/pacman/aarch64/mirrorlist-stable" \
   "$ROOTFS/etc/pacman.d/mirrorlist"
 
-# This step runs on a native aarch64 Actions runner. Do not bind /run: that
-# would expose the runner's systemd manager to package scriptlets in the chroot.
+# The extracted Arch rootfs may point resolv.conf into /run/systemd, which is
+# deliberately not mounted in the chroot. Temporarily copy the runner's resolver
+# configuration and restore the rootfs's original file or symlink on exit.
+if [[ -e "$resolver_target" || -L "$resolver_target" ]]; then
+  cp -a "$resolver_target" "$resolver_backup"
+  resolver_had_original=1
+fi
+cp -L /etc/resolv.conf "$work/resolv.conf.host"
+install -m 0644 "$work/resolv.conf.host" "$resolver_target"
+resolver_touched=1
+
+# Native aarch64 chroot. Bind only the top-level kernel interfaces; recursive
+# /dev mounts would carry nested mqueue/pts mounts into the temporary rootfs.
+# Never bind /run, which would expose the runner's systemd manager.
 for fs in proc sys dev; do
-  mount --rbind "/$fs" "$ROOTFS/$fs"
-  mount --make-rslave "$ROOTFS/$fs"
+  mount --bind "/$fs" "$ROOTFS/$fs"
   mounted+=("$ROOTFS/$fs")
 done
 
