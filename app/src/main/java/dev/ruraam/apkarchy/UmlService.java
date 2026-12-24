@@ -230,9 +230,12 @@ public final class UmlService extends Service {
                 if (markers.cpuCount > 0 && markers.cpuCount < cpus) {
                     setState("guest-ready-cpu-mismatch");
                     Log.e(TAG, "Guest ready but CPU count mismatch: got=" + markers.cpuCount + " expected=" + cpus);
+                } else if (exit != 0) {
+                    setState("guest-exited-after-ready");
+                    Log.e(TAG, "Guest exited after reaching readiness with exit=" + exit);
                 } else {
-                    setState("guest-ready");
-                    Log.i(TAG, "Guest ready: exit=" + exit + " mode=" + mode.effective + " cpus=" + markers.cpuCount);
+                    setState("guest-exited-cleanly");
+                    Log.i(TAG, "Guest exited cleanly after readiness: mode=" + mode.effective + " cpus=" + markers.cpuCount);
                 }
             } else if (markers.initStarted) {
                 setState("guest-boot-incomplete");
