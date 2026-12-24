@@ -1,28 +1,33 @@
-# APKarchy Android UML bootstrap
+# APKarchy — implementation status
 
-## Current implementation
+## Runtime baseline
 
-- Standalone Android app with a dedicated foreground service.
-- Android-native UML kernel and stub are built from the pinned source
-  `zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750`.
-- K3 patch/build recipe is reused from
-  `Ruraam/DebAI-Launcher@06b402588c49eb92d80a82d4ac3ca14d1dd8a5c0`.
-- The build explicitly enables the ARM64 16 KiB UML guest page size and Btrfs.
-- CI creates a minimal ARM64 BusyBox guest image formatted as Btrfs. No ext4
-  root image or PRoot fallback is part of APKarchy.
-- The APK embeds `libuml.so`, `libumlstub.so`, and the Btrfs guest image.
-- The service copies the guest image into private app storage on first launch,
-  checks the Btrfs superblock, and starts the UML kernel as an Android app
-  process. Logs are written to the app-private `files/logs/uml.log`.
+**Validated on physical Samsung Galaxy S24+ (SM-S926B, Android 16):**
+- Android-native application process launches the ARM64 UML kernel and boots Arch Linux ARM64.
+- Guest root filesystem is Btrfs and mounted read-write; ext4 and PRoot are not runtime fallbacks.
+- systemd 261.2-1-arch is PID 1; the guest reaches systemd readiness.
+- 4 guest CPUs and approximately 512 MiB guest memory are observed.
+- UML seccomp userspace mode is reported by the kernel; no PTRACE fallback is observed in the validated session.
+- The guest remains running in the background for at least five minutes in the observed test.
+- Host stop request is relayed through hostfs; systemd unmounts filesystems and powers off; UML exits with status 0.
 
-## Qualification boundaries
+Full evidence: [RUNTIME-BOOT-02-REPORT.md](RUNTIME-BOOT-02-REPORT.md).
 
-The workflow must pass before an APK artifact is claimed. APK compilation does
-not prove Android device execution. Device qualification must separately prove:
-1. Android loads and executes the embedded UML ET_EXEC binary.
-2. UML creates its host-side stub processes.
-3. The 16 KiB guest kernel starts.
-4. The Btrfs root image mounts and `/init` emits `APKARCHY_GUEST_INIT_OK`.
-5. The guest shell remains usable and stops cleanly.
+## Build and release separation
 
-No device installation or guest boot is claimed by this source change.
+- Arch ARM64 Btrfs root image is built and published independently in GitHub Release `arch-rootfs-51654181280`.
+- The app pins the guest release tag and compressed-image SHA-256, downloads it into app-private storage on first use, verifies the compressed digest, decompresses it, and validates the Btrfs superblock.
+- UML kernel and stub are published separately in Release `uml-kernel-k3-v1`.
+- Android APK CI downloads and checksum-verifies the precompiled UML binaries; it does not compile the kernel or bundle the Arch guest image.
+- Successful workflow evidence: UML kernel run `51655835407`; Android APK run `51657202827`.
+
+## Not yet qualified
+
+- A clean-install / cleared-app-data first-launch rootfs download test on physical hardware.
+- A true interactive Android terminal attached to a guest TTY.
+- Wayland, Hyprland, Omarchy, graphical acceleration, and long-duration stability.
+- Formal security validation beyond the observed UML seccomp boot indicators.
+
+## Next implementation target
+
+Design and implement the bidirectional Android-host-to-guest terminal transport. The current UML invocation uses `con0=fd:0,fd:1` while stdout/stderr are redirected to the persistent log; the current UI is a log viewer, not a terminal. Investigate PTY/FD attachment and UML mconsole before choosing the transport. Preserve the service as the single owner of the UML process and ensure terminal input is delivered to the guest TTY, not to an Android shell.
