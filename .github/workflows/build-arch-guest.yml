@@ -1,6 +1,9 @@
 name: Build Arch Linux ARM guest image
 
 on:
+  push:
+    branches:
+      - feat/omarchy-463-arm64-rootfs
   workflow_call:
     outputs:
       release_tag:
