@@ -132,6 +132,45 @@ public final class UmlService extends Service {
         setTerminalStatus(reason);
     }
 
+    private static void appendTerminalDiagnostics(File log) {
+        String output = readLog(log);
+        int session = output.lastIndexOf("APKARCHY_SESSION_START utc=");
+        if (session >= 0) output = output.substring(session);
+
+        boolean console1Announced = output.contains("Virtual console 1 assigned device");
+        boolean ptyOpenFailed = output.contains("open_pts : Failed to open pts");
+        boolean ptmxFailed = output.contains("Couldn't open /dev/ptmx");
+        boolean grantFailed = output.contains("Couldn't grant pty");
+        boolean unlockFailed = output.contains("Couldn't unlock pty");
+        boolean gettyStarted = output.contains("Started Getty on tty1");
+        boolean consoleInitialized = output.contains("Console initialized on /dev/tty1");
+        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_CONSOLE1_ANNOUNCED=" + console1Announced);
+        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_PTY_OPEN_FAILED=" + ptyOpenFailed);
+        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_PTMX_FAILED=" + ptmxFailed);
+        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_GRANTPT_FAILED=" + grantFailed);
+        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_UNLOCKPT_FAILED=" + unlockFailed);
+        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_GETTY_TTY1_STARTED=" + gettyStarted);
+        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_CONSOLE1_INITIALIZED=" + consoleInitialized);
+
+        String[] markers = {
+                "Virtual console 1 assigned device",
+                "open_pts : Failed to open pts",
+                "get_pty : Couldn't open /dev/ptmx",
+                "get_pty : Couldn't grant pty",
+                "get_pty : Couldn't unlock pty",
+                "Started Getty on tty1",
+                "Console initialized on /dev/tty1"
+        };
+        for (String line : output.split("\\n")) {
+            for (String marker : markers) {
+                if (line.contains(marker)) {
+                    appendLogLine(log, "APKARCHY_TERMINAL_DIAG_EVIDENCE=" + line.trim());
+                    break;
+                }
+            }
+        }
+    }
+
     private void startGuestConsole(File log, Process owner) {
         setTerminalStatus("waiting-for-guest-tty1");
         Thread connector = new Thread(() -> {
@@ -182,6 +221,7 @@ public final class UmlService extends Service {
                 }
             }
             if (owner.isAlive()) {
+                appendTerminalDiagnostics(log);
                 appendLogLine(log, "APKARCHY_TERMINAL_PTY_NOT_FOUND");
                 setTerminalStatus("guest-tty1-not-found");
             }
