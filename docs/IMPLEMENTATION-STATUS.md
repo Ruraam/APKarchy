@@ -28,9 +28,12 @@ Full evidence: [RUNTIME-BOOT-02-REPORT.md](RUNTIME-BOOT-02-REPORT.md).
 - `UmlService` detects the announced host PTY for UML console 1, opens it, and exposes UTF-8 input/output through a local binder API.
 - `TerminalActivity` provides a line-oriented guest console with command input and Ctrl+C. The service remains the owner of the UML process.
 - Architecture and validation gates: [TERMINAL-TRANSPORT-DESIGN.md](TERMINAL-TRANSPORT-DESIGN.md).
-- Android build run `51661293114` is currently pending/in progress for commit `15851f8a57270074c48a38acbf01f8445ecc146e`.
+- The installed S24+ build passes `con1=pts` in the actual `APKARCHY_CMD` line.
+- The current Java connector waits for the UML announcement and then attempts to open the announced `/dev/pts/N` path. Hardware testing returned `ENOENT`; no PTY allocation announcement was found in the user's inspected logs.
+- Diagnostic instrumentation now records whether console 1 was announced, whether tty1 getty started, and whether UML reported failures opening `/dev/ptmx`, granting or unlocking the PTY. It also copies matching kernel evidence into explicit `APKARCHY_TERMINAL_DIAG_*` log markers after the 60-second wait.
+- This is diagnostic-only: no UML kernel rebuild, rootfs change, or change to the validated boot configuration.
 
-**Not yet qualified on hardware:** PTY path visibility/access under Android SELinux, login prompt delivery, guest input/output, Ctrl+C, and console detach/reopen. This first UI is not a full VT emulator; full-screen TUI rendering and reliable terminal resize/SIGWINCH are deferred.
+**Not yet qualified on hardware:** PTY allocation, path access, login prompt delivery, guest input/output, Ctrl+C, and console detach/reopen. This first UI is not a full VT emulator; full-screen TUI rendering and reliable terminal resize/SIGWINCH are deferred.
 
 ## Other qualification boundaries
 
