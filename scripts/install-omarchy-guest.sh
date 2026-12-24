@@ -51,6 +51,8 @@ actual_commit="$(git -C "$work/omarchy" rev-parse HEAD)"
 }
 
 # Seed official package-signing keys from the pinned omarchy-pkgs revision.
+# These files are a bootstrap source for pacman-key; the official
+# omarchy-keyring package owns them in the final installed rootfs.
 install -d -m 0755 "$ROOTFS/usr/share/pacman/keyrings"
 curl --fail --location --retry 3 "$KEYRING_BASE/omarchy.gpg" \
   --output "$ROOTFS/usr/share/pacman/keyrings/omarchy.gpg"
@@ -102,6 +104,14 @@ run_guest() {
 
 run_guest /usr/bin/pacman-key --init
 run_guest /usr/bin/pacman-key --populate archlinuxarm omarchy
+
+# pacman-key has imported the Omarchy trust material into its local GnuPG
+# keyring. Remove the bootstrap copies now so pacman can install the official
+# omarchy-keyring package, which owns these exact paths, without file conflicts.
+rm -f "$ROOTFS/usr/share/pacman/keyrings/omarchy.gpg" \
+      "$ROOTFS/usr/share/pacman/keyrings/omarchy-trusted" \
+      "$ROOTFS/usr/share/pacman/keyrings/omarchy-revoked"
+
 # The UML kernel is supplied by APKarchy's Android native library, not by the
 # guest distribution. Remove Arch's board kernel before the full system update.
 if run_guest /usr/bin/pacman -Qq linux-aarch64 >/dev/null 2>&1; then
@@ -147,6 +157,6 @@ rootfs=Arch-Linux-ARM64-Btrfs
 PROVENANCE
 chmod 0644 "$ROOTFS/usr/share/apkarchy/omarchy-provenance.txt"
 
-printf 'APKARCHY_OMARCHY_INSTALLED=%s\n' "$OMARCHY_TAG"
-printf 'APKARCHY_OMARCHY_COMMIT=%s\n' "$OMARCHY_COMMIT"
-printf 'APKARCHY_OMARCHY_PACKAGE_COUNT=%s\n' "${#packages[@]}"
+printf 'APKARCHY_OMARCHY_INSTALLED=%s\\n' "$OMARCHY_TAG"
+printf 'APKARCHY_OMARCHY_COMMIT=%s\\n' "$OMARCHY_COMMIT"
+printf 'APKARCHY_OMARCHY_PACKAGE_COUNT=%s\\n' "${#packages[@]}"
