@@ -40,7 +40,7 @@ grep -F "[GNUPG:] VALIDSIG ${SIGNING_FINGERPRINT} " "$status" >/dev/null || {
 }
 
 rootfs="$OUTPUT_DIR/rootfs"
-sudo bsdtar --no-same-owner -xpf "$archive" -C "$rootfs"
+sudo bsdtar -xpf "$archive" -C "$rootfs"
 test -x "$rootfs/usr/lib/systemd/systemd"
 test -x "$rootfs/usr/bin/pacman"
 grep -Eq '^ID=arch$' "$rootfs/etc/os-release"
