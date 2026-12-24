@@ -370,7 +370,17 @@ public final class UmlService extends Service {
     private static long safePid(Process process) {
         if (process == null) return -1;
         try {
-            return process.pid();
+            Object value = process.getClass().getMethod("pid").invoke(process);
+            if (value instanceof Long) return (Long) value;
+            if (value instanceof Integer) return ((Integer) value).longValue();
+        } catch (Throwable ignored) {
+            // Java 8 / older Android compile stubs: fall through.
+        }
+        try {
+            // Android runtime: java.lang.Process has pid field in some implementations.
+            java.lang.reflect.Field field = process.getClass().getDeclaredField("pid");
+            field.setAccessible(true);
+            return field.getLong(process);
         } catch (Throwable ignored) {
             return -1;
         }
