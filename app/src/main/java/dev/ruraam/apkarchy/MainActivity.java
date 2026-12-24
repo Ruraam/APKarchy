@@ -90,6 +90,11 @@ public final class MainActivity extends Activity {
         copy.setOnClickListener(v -> copyLog());
         buttons.addView(copy);
 
+        Button terminal = new Button(this);
+        terminal.setText("Terminal invité");
+        terminal.setOnClickListener(v -> startActivity(new Intent(this, TerminalActivity.class)));
+        root.addView(terminal);
+
         TextView logLabel = new TextView(this);
         logLabel.setText("Journal UML (suivi automatique) :");
         logLabel.setPadding(0, 16, 0, 8);
