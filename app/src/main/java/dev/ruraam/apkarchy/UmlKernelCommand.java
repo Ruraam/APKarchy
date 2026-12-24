@@ -103,6 +103,8 @@ final class UmlKernelCommand {
         command.add("init=" + config.init);
         command.add("con=null");
         command.add("con0=fd:0,fd:1");
+        // Attach UML console 1 (guest tty1/getty) to a host PTY for the Android guest console.
+        command.add("con1=pts");
         command.add("hostfs=" + hostfs.getAbsolutePath());
         if (config.cpus > 1) {
             command.add("ncpus=" + config.cpus);
