@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build-guest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     outputs:
       release_tag: arch-rootfs-${{ github.run_id }}
@@ -27,7 +27,7 @@ jobs:
       - name: Install guest image dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl gnupg libarchive-tools btrfs-progs gzip
+          sudo apt-get install -y curl git gnupg libarchive-tools btrfs-progs gzip
       - name: Build signed Arch Linux ARM64 Btrfs guest image
         run: |
           chmod +x scripts/build-arch-guest.sh
