@@ -141,6 +141,15 @@ if printf '%s\n' "${packages[@]}" | grep -Fxq maplemono-nf-cn-basic; then
   fi
 fi
 
+# Arch Linux ARM may provide vi through ex-vi-compat, while Omarchy's
+# computed package set explicitly requests the full vi package. Replace the
+# compatibility provider before the non-interactive transaction.
+if printf '%s\n' "${packages[@]}" | grep -Fxq vi; then
+  if run_guest /usr/bin/pacman -Qq ex-vi-compat >/dev/null 2>&1; then
+    run_guest /usr/bin/pacman -R --noconfirm ex-vi-compat
+  fi
+fi
+
 run_guest /usr/bin/pacman -S --needed --noconfirm -- "${packages[@]}"
 
 # Verify the core desktop before packing. Do not change APKarchy's multi-user
