@@ -99,6 +99,14 @@ jobs:
             done
           done
           sha256sum linux ../stub_exe-bionic > ../uml-binaries.sha256
+      - name: Stage native UML binaries
+        run: |
+          set -Eeuo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cp kernel/linux app/src/main/jniLibs/arm64-v8a/libuml.so
+          cp stub_exe-bionic app/src/main/jniLibs/arm64-v8a/libumlstub.so
+          chmod 755 app/src/main/jniLibs/arm64-v8a/*.so
+          sha256sum app/src/main/jniLibs/arm64-v8a/*.so > apkarchy-payload.sha256
       - name: Fetch and pin Arch guest release metadata
         env:
           GUEST_RELEASE_TAG: ${{ needs.build-arch-guest.outputs.release_tag }}
@@ -119,6 +127,15 @@ jobs:
           echo "guest_release_tag=$GUEST_RELEASE_TAG" >> apkarchy-guest-pin.txt
           echo "guest_image_sha256=$digest" >> apkarchy-guest-pin.txt
           cat apkarchy-guest-pin.txt
+          {
+            echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
+            echo "kernel_variant=K3"
+            echo "guest_page_size=16KiB"
+            echo "host_abi=arm64-v8a / Android Bionic"
+            cat uml-binaries.sha256
+            cat apkarchy-guest-pin.txt
+            cat apkarchy-payload.sha256
+          } > apkarchy-provenance.txt
       - name: Set up Java and Gradle
         uses: actions/setup-java@v4
         with:
@@ -142,7 +159,7 @@ jobs:
             exit 1
           fi
           sha256sum "$APK" | tee apkarchy-debug.apk.sha256
-          sha256sum app/src/main/jniLibs/arm64-v8a/*.so app/src/main/assets/uml/rootfs.btrfs
+          sha256sum app/src/main/jniLibs/arm64-v8a/*.so
       - name: Upload APK and build evidence
         uses: actions/upload-artifact@v4
         with:
