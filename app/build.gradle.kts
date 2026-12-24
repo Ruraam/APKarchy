@@ -15,12 +15,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
-    }
-    packaging { jniLibs { useLegacyPackaging = true } }
-    buildFeatures { buildConfig = true }
-    defaultConfig {
         buildConfigField("String", "GUEST_RELEASE_TAG", "\"$guestReleaseTag\"")
         buildConfigField("String", "GUEST_IMAGE_SHA256", "\"$guestImageSha256\"")
         buildConfigField("String", "GUEST_IMAGE_URL", "\"https://github.com/Ruraam/APKarchy/releases/download/$guestReleaseTag/rootfs.btrfs.gz\"")
     }
+    packaging { jniLibs { useLegacyPackaging = true } }
+    buildFeatures { buildConfig = true }
 }
