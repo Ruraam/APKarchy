@@ -69,6 +69,11 @@ jobs:
       - name: Build native Android UML kernel and stub
         working-directory: kernel
         run: |
+          # stub_exe is linked with -n (nmagic, no page alignment) which produces LOAD align 0x8.
+          # Android 16K-page devices require >=16K LOAD alignment. Keep one loadable segment
+          # (--no-rosegment) but use 16K max/common page size instead of -n.
+          sed -i 's/-Wl,-n -Wl,--no-rosegment -static/-Wl,--no-rosegment -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -static/' arch/um/kernel/skas/Makefile
+          grep -q 'max-page-size=16384' arch/um/kernel/skas/Makefile
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)"
           find . -maxdepth 8 -name stub_exe -type f -print -exec cp {} ../stub_exe-bionic \;
           test -s linux
