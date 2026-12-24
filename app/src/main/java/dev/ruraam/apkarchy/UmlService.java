@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Binder;
 import android.os.IBinder;
 import android.os.SystemClock;
 import android.system.Os;
@@ -15,6 +16,8 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
@@ -28,6 +31,9 @@ import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
@@ -39,9 +45,151 @@ public final class UmlService extends Service {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
     private volatile boolean stopRequested;
-    private volatile long stopRequestedAtMs;
 
-    @Override public IBinder onBind(Intent intent) { return null; }
+    private volatile long stopRequestedAtMs;
+    private final IBinder binder = new LocalBinder();
+    private final Object terminalLock = new Object();
+    private final CopyOnWriteArrayList<TerminalListener> terminalListeners = new CopyOnWriteArrayList<>();
+    private final StringBuilder terminalBuffer = new StringBuilder();
+    private volatile FileInputStream guestConsoleInput;
+    private volatile FileOutputStream guestConsoleOutput;
+    private volatile String terminalStatus = "waiting-for-guest";
+
+    public interface TerminalListener {
+        void onTerminalData(String text);
+        void onTerminalStatus(String status);
+    }
+
+    public final class LocalBinder extends Binder {
+        public UmlService getService() { return UmlService.this; }
+    }
+
+    @Override public IBinder onBind(Intent intent) { return binder; }
+
+    public void addTerminalListener(TerminalListener listener) {
+        if (listener == null) return;
+        terminalListeners.addIfAbsent(listener);
+        String snapshot;
+        synchronized (terminalLock) { snapshot = terminalBuffer.toString(); }
+        listener.onTerminalStatus(terminalStatus);
+        if (!snapshot.isEmpty()) listener.onTerminalData(snapshot);
+    }
+
+    public void removeTerminalListener(TerminalListener listener) {
+        terminalListeners.remove(listener);
+    }
+
+    public boolean sendTerminalInput(String text) {
+        if (text == null) return false;
+        synchronized (terminalLock) {
+            if (guestConsoleOutput == null) return false;
+            try {
+                guestConsoleOutput.write(text.getBytes(StandardCharsets.UTF_8));
+                guestConsoleOutput.flush();
+                return true;
+            } catch (IOException e) {
+                appendLogLine(logFile(), "APKARCHY_TERMINAL_WRITE_FAILED=" + e);
+                setTerminalStatus("terminal-write-error");
+                return false;
+            }
+        }
+    }
+
+    public boolean sendTerminalInterrupt() {
+        return sendTerminalInput("\\u0003");
+    }
+
+    private void setTerminalStatus(String value) {
+        terminalStatus = value;
+        for (TerminalListener listener : terminalListeners) {
+            listener.onTerminalStatus(value);
+        }
+    }
+
+    private void publishTerminalData(String value) {
+        synchronized (terminalLock) {
+            terminalBuffer.append(value);
+            if (terminalBuffer.length() > 262144) {
+                terminalBuffer.delete(0, terminalBuffer.length() - 262144);
+            }
+        }
+        for (TerminalListener listener : terminalListeners) {
+            listener.onTerminalData(value);
+        }
+    }
+
+    private void closeGuestConsole(String reason) {
+        FileInputStream input;
+        FileOutputStream output;
+        synchronized (terminalLock) {
+            input = guestConsoleInput;
+            output = guestConsoleOutput;
+            guestConsoleInput = null;
+            guestConsoleOutput = null;
+        }
+        try { if (input != null) input.close(); } catch (IOException ignored) {}
+        try { if (output != null) output.close(); } catch (IOException ignored) {}
+        setTerminalStatus(reason);
+    }
+
+    private void startGuestConsole(File log, Process owner) {
+        setTerminalStatus("waiting-for-guest-tty1");
+        Thread connector = new Thread(() -> {
+            Pattern ptyPattern = Pattern.compile("(?im)^.*(?:console\\\\s+1|tty1).*?(/dev/pts/[0-9]+).*$");
+            long deadline = SystemClock.elapsedRealtime() + 60000L;
+            while (owner.isAlive() && SystemClock.elapsedRealtime() < deadline) {
+                String output = readLog(log);
+                int session = output.lastIndexOf("APKARCHY_SESSION_START utc=");
+                if (session >= 0) output = output.substring(session);
+                Matcher matcher = ptyPattern.matcher(output);
+                if (matcher.find()) {
+                    File device = new File(matcher.group(1));
+                    FileInputStream input = null;
+                    try {
+                        input = new FileInputStream(device);
+                        FileOutputStream outputStream = new FileOutputStream(device, true);
+                        synchronized (terminalLock) {
+                            if (process != owner || !owner.isAlive()) {
+                                input.close();
+                                outputStream.close();
+                                return;
+                            }
+                            guestConsoleInput = input;
+                            guestConsoleOutput = outputStream;
+                            terminalBuffer.setLength(0);
+                        }
+                        appendLogLine(log, "APKARCHY_TERMINAL_PTY=" + device.getAbsolutePath());
+                        setTerminalStatus("connected " + device.getAbsolutePath());
+                        try (InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
+                            char[] chars = new char[2048];
+                            int count;
+                            while (owner.isAlive() && (count = reader.read(chars)) >= 0) {
+                                if (count > 0) publishTerminalData(new String(chars, 0, count));
+                            }
+                        } catch (IOException e) {
+                            if (owner.isAlive()) appendLogLine(log, "APKARCHY_TERMINAL_READ_FAILED=" + e);
+                        }
+                        closeGuestConsole("guest-console-closed");
+                        return;
+                    } catch (IOException e) {
+                        if (input != null) try { input.close(); } catch (IOException ignored) {}
+                        appendLogLine(log, "APKARCHY_TERMINAL_OPEN_RETRY path=" + device + " error=" + e);
+                    }
+                }
+                try { Thread.sleep(250L); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            if (owner.isAlive()) {
+                appendLogLine(log, "APKARCHY_TERMINAL_PTY_NOT_FOUND");
+                setTerminalStatus("guest-tty1-not-found");
+            }
+        }, "apkarchy-guest-tty1");
+        connector.setDaemon(true);
+        connector.start();
+    }
+
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -160,6 +308,7 @@ public final class UmlService extends Service {
             }
 
             process = command.builder.start();
+            startGuestConsole(log, process);
             long pid = safePid(process);
             setState("uml-process-running");
             setPref("pid", String.valueOf(pid));
@@ -190,6 +339,7 @@ public final class UmlService extends Service {
                 }
             }
             long elapsedMs = SystemClock.elapsedRealtime() - startedAt;
+            closeGuestConsole("guest-exited");
             process = null;
             setPref("exitCode", String.valueOf(exit));
 
@@ -250,6 +400,7 @@ public final class UmlService extends Service {
             appendLogLine(log, "APKARCHY_START_FAILED=" + e);
             setState("error");
         } finally {
+            closeGuestConsole("service-stopped");
             Process current = process;
             if (current != null && current.isAlive()) {
                 current.destroy();
@@ -638,6 +789,7 @@ public final class UmlService extends Service {
     @Override
     public void onDestroy() {
         stopRequested = true;
+        closeGuestConsole("service-destroyed");
         Process current = process;
         if (current != null && current.isAlive()) {
             appendLogLine(logFile(), "APKARCHY_SERVICE_DESTROY pid=" + safePid(current));
