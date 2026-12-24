@@ -95,9 +95,10 @@ Points d'architecture proposés :
    zram, cgroup v2, SquashFS) se formule en demande à Ruraam-UML avec test
    runtime, et APKarchy épingle le hash qualifié.
 4. **Un seul propriétaire du rollback.** Snapshots Btrfs et transactions
-   ULPM (snapshot/journal) ne doivent pas se marcher dessus : la porte 0
-   exige de nommer qui restaure quoi (système, `@home`, applications LPK)
-   avant d'implémenter l'un ou l'autre.
+   ULPM (snapshot/journal) ne doivent pas se marcher dessus : le propriétaire
+   et la frontière de responsabilité (système, `@home`, applications LPK) sont
+   définis avant A4 ; leur implémentation détaillée peut attendre les
+   résultats de A4/A5.
 
 ## 4. Questions bloquantes
 
@@ -126,8 +127,13 @@ analogie avec Debian, PRoot ou un PC.
   rollback, scrub, récupération après arrêt brutal) sur une image fichier
   hébergée par le stockage Android ? Quel est le coût réel du double COW
   (Btrfs sur f2fs/ext4 hôte) en écritures et en latence fsync, mesuré en A/B
-  contre la base ext4, même charge, même appareil ? Preuve : spike A4 avec
-  chiffres bruts ; un Btrfs plus lent sans bénéfice démontré ne passe pas.
+  contre la base ext4, même charge, même appareil ? La mesure doit séparer
+  quatre plans : (1) cohérence Btrfs dans l'invité UML ; (2) cohérence et
+  persistance de l'image sur le stockage hôte Android ; (3) comportement
+  après interruption du processus Android ; (4) intégrité après arrêt brutal
+  puis redémarrage. Cela évite de confondre la récupération Btrfs avec celle
+  du conteneur de stockage hôte. Preuve : spike A4 avec chiffres bruts ; un
+  Btrfs plus lent sans bénéfice démontré ne passe pas.
 - **Q5 — zram invité.** Le zram de l'invité apporte-t-il un gain mesurable
   alors que la mémoire invitée est déjà un processus Android soumis au LMK et
   au plafond RAM du runtime (4 Gio) ? Preuve : A/B avec/sans zram sous charge
@@ -172,7 +178,7 @@ d'abord ce qui peut tuer le projet, ensuite ce qui le rend désirable.
 | Spike | Contenu | Entrée | Sortie / arrêt |
 | --- | --- | --- | --- |
 | **P0** | Cette porte 0 documentaire | README `1e7191c` | Décisions section 8 tranchées ou explicitement reportées |
-| **A1** | Verdict R5 réutilisé | Qualification Omamobile-UML S1 relancée et close | Binaires Arch critiques OK sur 16 K, ou arrêt et décision 4 K de Rom |
+| **A1** | Verdict R5 réutilisé | Qualification Omamobile-UML S1 relancée et close | Binaires Arch critiques OK sur 16 K, ou arrêt et décision 4 K de Rom. Verdict R5 positif limité aux binaires et opérations effectivement testés : il autorise A2, mais ne constitue pas une preuve de démarrage Arch + systemd. |
 | **A2** | Arch + systemd minimal, ext4 | A1 vert | Boot mesuré sur S24+, unités en échec listées, arrêt propre, persistance après redémarrage |
 | **A3** | Hyprland imbriqué via debai-wl | A2 vert **et** première fenêtre G2 prouvée dans DebAI Direct | Bureau affiché et utilisable au tactile/clavier, latence et copies mesurées |
 | **A4** | Btrfs en A/B contre ext4 | A2 vert (A3 non requis) | Chiffres comparables ; Btrfs adopté, adapté ou abandonné sur preuve |
@@ -224,9 +230,11 @@ Coller ou valider ce document tel quel vaut validation de D1 à D7.
   aucune exigence noyau traitée en fork local.
 - **D4** — Séquence : aucun lot APKarchy avant les verdicts R5 (A1) et
   première fenêtre G2 (entrée A3) ; P0 reste documentaire.
-- **D5** — Rollback : un seul propriétaire nommé avant implémentation
-  (snapshots Btrfs pour le système, transactions ULPM pour les LPK, ou
-  l'inverse — à trancher au plus tard en A4/A5).
+- **D5** — Rollback : le propriétaire du rollback et la frontière de
+  responsabilité entre Btrfs et ULPM sont définis avant A4 (snapshots Btrfs
+  pour le système, transactions ULPM pour les LPK, ou l'inverse — à trancher
+  explicitement). Leur implémentation détaillée peut attendre les résultats
+  de A4/A5.
 - **D6** — zram : exigence conditionnelle, retirée si l'A/B A6 ne démontre
   aucun gain.
 - **D7** — Rôle Android : APK autonome sans rôle HOME au départ ; le rôle
