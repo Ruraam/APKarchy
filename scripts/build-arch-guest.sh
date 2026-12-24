@@ -192,8 +192,8 @@ if [[ -d "$pacman_cache" ]]; then
   cache_before_mib="$(du -sm "$pacman_cache" | awk '{print $1}')"
   find "$pacman_cache" -mindepth 1 -maxdepth 1 -type f -delete
   cache_after_mib="$(du -sm "$pacman_cache" | awk '{print $1}')"
-  printf 'APKARCHY_PACMAN_CACHE_MIB_BEFORE=%s\\n' "$cache_before_mib"
-  printf 'APKARCHY_PACMAN_CACHE_MIB_AFTER=%s\\n' "$cache_after_mib"
+  printf 'APKARCHY_PACMAN_CACHE_MIB_BEFORE=%s\n' "$cache_before_mib"
+  printf 'APKARCHY_PACMAN_CACHE_MIB_AFTER=%s\n' "$cache_after_mib"
 fi
 
 # Keep the initial guest small and independent of board-specific daemons.
