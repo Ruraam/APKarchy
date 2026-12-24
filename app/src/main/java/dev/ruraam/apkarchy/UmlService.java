@@ -5,23 +5,35 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
+import android.system.Os;
 import android.util.Log;
+
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
+    static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
     private static final String CHANNEL = "apkarchy-uml";
+
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
     private volatile boolean stopRequested;
@@ -32,14 +44,7 @@ public final class UmlService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
-            stopRequested = true;
-            Process current = process;
-            if (current != null && current.isAlive()) current.destroy();
-            else {
-                setState("stopped");
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelfResult(startId);
-            }
+            requestStop(startId);
             return START_NOT_STICKY;
         }
         stopRequested = false;
@@ -49,117 +54,465 @@ public final class UmlService extends Service {
         return START_NOT_STICKY;
     }
 
+    private void requestStop(int startId) {
+        stopRequested = true;
+        setState("stopping");
+        Process current = process;
+        if (current != null && current.isAlive()) {
+            appendLogLine(logFile(), "STOP_REQUESTED pid=" + safePid(current));
+            current.destroy();
+        } else {
+            appendLogLine(logFile(), "STOP_REQUESTED no-live-process");
+            setState("stopped");
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelfResult(startId);
+        }
+    }
+
     private void startForegroundCompat() {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "APKarchy UML", NotificationManager.IMPORTANCE_LOW));
+        if (manager != null) {
+            manager.createNotificationChannel(
+                    new NotificationChannel(CHANNEL, "APKarchy UML", NotificationManager.IMPORTANCE_LOW));
+        }
         Notification notification = new Notification.Builder(this, CHANNEL)
                 .setContentTitle("APKarchy")
-                .setContentText("Smoke test du moteur UML")
+                .setContentText("UML guest en cours d'exécution")
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setOngoing(true).build();
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(1, notification);
+                .setOngoing(true)
+                .build();
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(1, notification);
+        }
     }
 
     private void startGuest(int startId) {
         File logs = new File(getFilesDir(), "logs");
+        File log = logFile();
+        long startedAt = SystemClock.elapsedRealtime();
         try {
+            makeDirectory(logs);
+            appendSessionHeader(log);
+
+            Process stale = process;
+            if (stale != null && stale.isAlive()) {
+                appendLogLine(log, "APKARCHY_STALE_PROCESS pid=" + safePid(stale) + " destroying");
+                stale.destroy();
+                try { stale.waitFor(3, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                if (stale.isAlive()) {
+                    stale.destroyForcibly();
+                }
+            }
+
             File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
-            File kernel = new File(nativeDir, "libuml.so");
-            File stub = new File(nativeDir, "libumlstub.so");
             File guest = ensureGuestImage();
             File runtime = new File(getFilesDir(), "uml-runtime");
-            File hostfs = new File(runtime, "hostfs");
-            File tmp = new File(runtime, "tmp");
-            requireExecutable(kernel, "UML kernel missing or not executable");
-            requireExecutable(stub, "UML stub missing or not executable");
+            resetHostfs(runtime);
             requireBtrfs(guest);
-            makeDirectory(runtime); makeDirectory(hostfs); makeDirectory(tmp); makeDirectory(logs);
-            if (hostfs.list() == null || hostfs.list().length != 0) throw new IllegalStateException("UML hostfs must be empty");
-            if (stopRequested) return;
 
-            ProcessBuilder builder = UmlKernelCommand.create(
-                    nativeDir, runtime, guest, 256, "/init");
-            File log = new File(logs, "uml.log");
-            builder.redirectOutput(log);
+            int memoryMib = UmlKernelCommand.DEFAULT_MEMORY_MIB;
+            int cpus = UmlKernelCommand.DEFAULT_CPUS;
+            boolean seccompRequested = true;
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log));
 
-            Log.i(TAG, "Starting Android-native UML kernel");
-            process = builder.start();
+            StringBuilder prelude = new StringBuilder();
+            prelude.append("APKARCHY_SESSION_START utc=").append(utcNow()).append('\n');
+            prelude.append("APKARCHY_PACKAGE=").append(getPackageName())
+                    .append(" version=").append(BuildConfig.VERSION_NAME)
+                    .append(" versionCode=").append(BuildConfig.VERSION_CODE).append('\n');
+            prelude.append("APKARCHY_ANDROID sdk=").append(Build.VERSION.SDK_INT)
+                    .append(" device=").append(Build.MANUFACTURER).append('/').append(Build.MODEL)
+                    .append(" abi=").append(Build.SUPPORTED_ABIS[0]).append('\n');
+            prelude.append("APKARCHY_MEMORY_REQUESTED_MIB=").append(memoryMib).append('\n');
+            prelude.append("APKARCHY_CPUS_REQUESTED=").append(cpus).append('\n');
+            prelude.append("APKARCHY_SECCOMP_REQUESTED=").append(seccompRequested).append('\n');
+            prelude.append("APKARCHY_MODE_REQUESTED=").append(command.requestedMode).append('\n');
+            boolean tmpIsTmpfs = isTmpfs(command.tmpDir);
+            prelude.append("APKARCHY_TMPDIR=").append(command.tmpDir.getAbsolutePath()).append('\n');
+            prelude.append("APKARCHY_TMPDIR_IS_TMPFS=").append(tmpIsTmpfs).append('\n');
+            if (!tmpIsTmpfs) {
+                prelude.append("APKARCHY_TMPDIR_NOTE=app-private dir is not tmpfs; no rootless Android tmpfs available, UML warning is documented\n");
+            }
+            prelude.append("APKARCHY_HOSTFS=").append(command.hostfsDir.getAbsolutePath()).append('\n');
+            prelude.append("APKARCHY_ROOTFS=").append(guest.getAbsolutePath())
+                    .append(" bytes=").append(guest.length()).append('\n');
+            prelude.append("APKARCHY_CMD=").append(join(command.command)).append('\n');
+            appendLogBlock(log, prelude.toString());
+            Log.i(TAG, "Starting UML: mode=" + command.requestedMode + " cpus=" + cpus + " mem=" + memoryMib + "M");
+
+            if (stopRequested) {
+                setState("stopped");
+                return;
+            }
+
+            process = command.builder.start();
+            long pid = safePid(process);
             setState("uml-process-running");
+            setPref("pid", String.valueOf(pid));
+            setPref("exitCode", "");
+            appendLogLine(log, "APKARCHY_PROCESS_PID=" + pid);
+
             int exit = process.waitFor();
+            long elapsedMs = SystemClock.elapsedRealtime() - startedAt;
             process = null;
-            String output = log.isFile()
-                    ? new String(java.nio.file.Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8) : "";
-            boolean guestReady = output.contains("APKARCHY_GUEST_INIT_OK") && output.contains("APKARCHY_BTRFS_ROOT_OK");
-            appendLog(logs, "UML_PROCESS_EXIT=" + exit);
-            if (guestReady) {
-                setState("guest-ready");
-                Log.i(TAG, "Guest init and Btrfs root verified; UML exited with " + exit);
-            } else if (stopRequested) setState("stopped");
-            else {
+            setPref("exitCode", String.valueOf(exit));
+
+            String output = readLog(log);
+            GuestMarkers markers = GuestMarkers.parse(output);
+            ModeObservation mode = ModeObservation.observe(output, command.requestedMode, seccompRequested);
+
+            StringBuilder summary = new StringBuilder();
+            summary.append("APKARCHY_PROCESS_EXIT=").append(exit).append('\n');
+            summary.append("APKARCHY_ELAPSED_MS=").append(elapsedMs).append('\n');
+            summary.append("APKARCHY_MODE_EFFECTIVE=").append(mode.effective).append('\n');
+            summary.append("APKARCHY_PTRACE_DETECTED=").append(mode.ptraceDetected).append('\n');
+            summary.append("APKARCHY_SECCOMP_INDICATOR=").append(mode.seccompIndicator).append('\n');
+            summary.append("APKARCHY_GUEST_INIT_STARTED=").append(markers.initStarted).append('\n');
+            summary.append("APKARCHY_ROOTFS_BTRFS_MOUNTED=").append(markers.btrfsMounted).append('\n');
+            summary.append("APKARCHY_ROOTFS_RW=").append(markers.rootRw).append('\n');
+            summary.append("APKARCHY_GUEST_READY=").append(markers.guestReady).append('\n');
+            summary.append("APKARCHY_WITNESS=").append(markers.witness).append('\n');
+            summary.append("APKARCHY_GUEST_CPU_COUNT=").append(markers.cpuCount).append('\n');
+            summary.append("APKARCHY_GUEST_MEM_TOTAL_KB=").append(markers.memTotalKb).append('\n');
+            appendLogBlock(log, summary.toString());
+
+            if (stopRequested) {
+                setState("stopped-by-user");
+                Log.i(TAG, "UML stopped by user, exit=" + exit);
+            } else if (mode.ptraceDetected && seccompRequested) {
+                setState("seccomp-fallback-ptrace");
+                Log.e(TAG, "Seccomp requested but ptrace fallback detected; exit=" + exit);
+            } else if (seccompRequested && !mode.seccompConfirmed()) {
+                // No ptrace string, but no seccomp proof either: do not claim success.
+                // Keep state explicit so SMP qualification is not silently accepted.
+                if (markers.guestReady) {
+                    setState("guest-ready-mode-unconfirmed");
+                } else {
+                    setState("guest-boot-failed-mode-unconfirmed");
+                }
+                Log.e(TAG, "Seccomp requested but not confirmed; ptrace=" + mode.ptraceDetected + " exit=" + exit);
+            } else if (markers.guestReady && markers.btrfsMounted && markers.rootRw) {
+                if (markers.cpuCount > 0 && markers.cpuCount < cpus) {
+                    setState("guest-ready-cpu-mismatch");
+                    Log.e(TAG, "Guest ready but CPU count mismatch: got=" + markers.cpuCount + " expected=" + cpus);
+                } else {
+                    setState("guest-ready");
+                    Log.i(TAG, "Guest ready: exit=" + exit + " mode=" + mode.effective + " cpus=" + markers.cpuCount);
+                }
+            } else if (markers.initStarted) {
+                setState("guest-boot-incomplete");
+                Log.e(TAG, "Guest init started but readiness incomplete; exit=" + exit);
+            } else {
                 setState("guest-boot-failed");
-                Log.e(TAG, "UML exited without guest init/Btrfs markers; status=" + exit);
+                Log.e(TAG, "UML exited without guest init marker; exit=" + exit);
             }
         } catch (Exception e) {
             Log.e(TAG, "UML start failed", e);
-            appendLog(logs, "START FAILED: " + e);
+            appendLogLine(log, "APKARCHY_START_FAILED=" + e);
             setState("error");
         } finally {
+            Process current = process;
+            if (current != null && current.isAlive()) {
+                current.destroy();
+            }
             process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
         }
     }
 
+    private File logFile() {
+        return new File(new File(getFilesDir(), "logs"), "uml.log");
+    }
+
     private File ensureGuestImage() throws Exception {
         File guestDir = new File(getFilesDir(), "guest");
         makeDirectory(guestDir);
         File image = new File(guestDir, "rootfs.btrfs");
-        if (image.isFile() && image.length() > 0) { requireBtrfs(image); return image; }
+        if (image.isFile() && image.length() > 0) {
+            requireBtrfs(image);
+            return image;
+        }
         File partial = new File(guestDir, "rootfs.btrfs.part");
-        try (InputStream in = getAssets().open("uml/rootfs.btrfs"); FileOutputStream out = new FileOutputStream(partial)) {
+        if (partial.exists() && !partial.delete()) {
+            throw new IllegalStateException("Cannot remove stale partial guest image: " + partial);
+        }
+        try (InputStream in = getAssets().open("uml/rootfs.btrfs");
+             FileOutputStream out = new FileOutputStream(partial)) {
             byte[] buffer = new byte[1024 * 1024];
             int count;
-            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            while ((count = in.read(buffer)) != -1) {
+                out.write(buffer, 0, count);
+            }
             out.getFD().sync();
         }
         requireBtrfs(partial);
-        if (image.exists() && !image.delete()) throw new IllegalStateException("Cannot replace invalid guest image");
-        if (!partial.renameTo(image)) throw new IllegalStateException("Cannot atomically install guest image");
+        if (image.exists() && !image.delete()) {
+            throw new IllegalStateException("Cannot replace invalid guest image");
+        }
+        if (!partial.renameTo(image)) {
+            throw new IllegalStateException("Cannot atomically install guest image");
+        }
         return image;
     }
 
+    private static void resetHostfs(File runtimeDir) throws IOException {
+        File hostfs = new File(runtimeDir, "hostfs");
+        makeDirectory(runtimeDir);
+        if (hostfs.exists()) {
+            deleteRecursively(hostfs);
+        }
+        makeDirectory(hostfs);
+        String[] entries = hostfs.list();
+        if (entries == null || entries.length != 0) {
+            throw new IllegalStateException("UML hostfs directory must be empty: " + hostfs);
+        }
+    }
+
+    private static void deleteRecursively(File file) throws IOException {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursively(child);
+                }
+            }
+        }
+        if (file.exists() && !file.delete()) {
+            throw new IOException("Cannot delete " + file);
+        }
+    }
+
     private static void makeDirectory(File dir) {
-        if (!dir.mkdirs() && !dir.isDirectory()) throw new IllegalStateException("Cannot create directory: " + dir);
+        if (!dir.mkdirs() && !dir.isDirectory()) {
+            throw new IllegalStateException("Cannot create directory: " + dir);
+        }
     }
+
     private static void requireExecutable(File file, String message) {
-        if (!file.isFile() || !file.canRead() || !file.canExecute()) throw new IllegalStateException(message + ": " + file);
+        if (!file.isFile() || !file.canRead() || !file.canExecute()) {
+            throw new IllegalStateException(message + ": " + file);
+        }
     }
+
     private static void requireBtrfs(File image) throws Exception {
         byte[] magic = new byte[8];
         try (RandomAccessFile file = new RandomAccessFile(image, "r")) {
-            if (file.length() < 0x10048L) throw new IllegalStateException("Guest image too small for Btrfs superblock");
-            file.seek(0x10040L); file.readFully(magic);
+            if (file.length() < 0x10048L) {
+                throw new IllegalStateException("Guest image too small for Btrfs superblock");
+            }
+            file.seek(0x10040L);
+            file.readFully(magic);
         }
         if (!"_BHRfS_M".equals(new String(magic, StandardCharsets.US_ASCII))) {
             throw new IllegalStateException("Guest image is not Btrfs; refusing ext4 or other filesystem");
         }
     }
+
     private void setState(String value) {
-        getSharedPreferences("uml-runtime", MODE_PRIVATE).edit().putString("state", value).apply();
+        setPref("state", value);
+        appendLogLine(logFile(), "APKARCHY_STATE=" + value);
     }
-    private static void appendLog(File dir, String message) {
+
+    private void setPref(String key, String value) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        prefs.edit().putString(key, value).apply();
+    }
+
+    private static void appendSessionHeader(File log) {
+        appendLogLine(log, "\n===== APKARCHY SESSION =====");
+    }
+
+    private static void appendLogBlock(File log, String text) {
         try {
-            if (!dir.exists()) dir.mkdirs();
-            try (FileOutputStream out = new FileOutputStream(new File(dir, "uml.log"), true)) {
-                out.write((message + "\n").getBytes(StandardCharsets.UTF_8));
+            makeDirectory(log.getParentFile());
+            try (FileOutputStream out = new FileOutputStream(log, true)) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+                if (!text.endsWith("\n")) out.write('\n');
+                out.getFD().sync();
             }
-        } catch (Exception e) { Log.e(TAG, "Could not append UML log", e); }
+        } catch (Exception e) {
+            Log.e(TAG, "Could not append UML log", e);
+        }
     }
-    @Override public void onDestroy() {
+
+    private static void appendLogLine(File log, String message) {
+        appendLogBlock(log, message + "\n");
+    }
+
+    private static String readLog(File log) {
+        try {
+            if (!log.isFile()) return "";
+            return new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String join(Iterable<String> parts) {
+        StringBuilder out = new StringBuilder();
+        for (String part : parts) {
+            if (out.length() > 0) out.append(' ');
+            out.append(part);
+        }
+        return out.toString();
+    }
+
+    private static String utcNow() {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return fmt.format(new Date());
+    }
+
+    private static long safePid(Process process) {
+        if (process == null) return -1;
+        try {
+            return process.pid();
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private static boolean isTmpfs(File dir) {
+        // Android does not expose f_type via statvfs; inspect mountinfo for the path.
+        try {
+            File mountinfo = new File("/proc/self/mountinfo");
+            if (!mountinfo.isFile()) return false;
+            String target = dir.getCanonicalPath();
+            String bestType = null;
+            int bestLen = -1;
+            for (String line : Files.readAllLines(mountinfo.toPath(), StandardCharsets.UTF_8)) {
+                // mountinfo: ... - fstype source superopts
+                String[] parts = line.split(" - ", 2);
+                if (parts.length != 2) continue;
+                String[] left = parts[0].split(" ");
+                String[] right = parts[1].split(" ");
+                if (left.length < 5 || right.length < 1) continue;
+                String mountPoint = left[4].replace("\\040", " ");
+                String fsType = right[0];
+                if (target.equals(mountPoint) || target.startsWith(mountPoint + "/") || "/".equals(mountPoint)) {
+                    int len = mountPoint.length();
+                    if (len > bestLen) {
+                        bestLen = len;
+                        bestType = fsType;
+                    }
+                }
+            }
+            return "tmpfs".equals(bestType);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static final class GuestMarkers {
+        final boolean initStarted;
+        final boolean btrfsMounted;
+        final boolean rootRw;
+        final boolean guestReady;
+        final String witness;
+        final int cpuCount;
+        final long memTotalKb;
+
+        GuestMarkers(boolean initStarted, boolean btrfsMounted, boolean rootRw,
+                     boolean guestReady, String witness, int cpuCount, long memTotalKb) {
+            this.initStarted = initStarted;
+            this.btrfsMounted = btrfsMounted;
+            this.rootRw = rootRw;
+            this.guestReady = guestReady;
+            this.witness = witness;
+            this.cpuCount = cpuCount;
+            this.memTotalKb = memTotalKb;
+        }
+
+        static GuestMarkers parse(String output) {
+            boolean initStarted = output.contains("APKARCHY_GUEST_INIT_STARTED");
+            boolean btrfsMounted = output.contains("APKARCHY_ROOTFS_BTRFS_MOUNTED");
+            boolean rootRw = output.contains("APKARCHY_ROOTFS_RW_OK");
+            boolean guestReady = output.contains("APKARCHY_GUEST_READY");
+            String witness = "unknown";
+            if (output.contains("APKARCHY_WITNESS_CREATED")) witness = "created";
+            else if (output.contains("APKARCHY_WITNESS_PRESENT")) witness = "present";
+            int cpuCount = parseIntAfter(output, "APKARCHY_CPU_COUNT=");
+            long memTotalKb = parseLongAfter(output, "APKARCHY_MEM_TOTAL_KB=");
+            return new GuestMarkers(initStarted, btrfsMounted, rootRw, guestReady, witness, cpuCount, memTotalKb);
+        }
+
+        private static int parseIntAfter(String text, String key) {
+            String value = parseTokenAfter(text, key);
+            if (value == null) return -1;
+            try { return Integer.parseInt(value.trim()); } catch (NumberFormatException e) { return -1; }
+        }
+
+        private static long parseLongAfter(String text, String key) {
+            String value = parseTokenAfter(text, key);
+            if (value == null) return -1;
+            try { return Long.parseLong(value.trim()); } catch (NumberFormatException e) { return -1; }
+        }
+
+        private static String parseTokenAfter(String text, String key) {
+            int idx = text.lastIndexOf(key);
+            if (idx < 0) return null;
+            int start = idx + key.length();
+            int end = start;
+            while (end < text.length()) {
+                char c = text.charAt(end);
+                if ((c >= '0' && c <= '9') || c == '-') end++; else break;
+            }
+            if (end == start) return null;
+            return text.substring(start, end);
+        }
+    }
+
+    static final class ModeObservation {
+        final String effective;
+        final boolean ptraceDetected;
+        final boolean seccompIndicator;
+
+        ModeObservation(String effective, boolean ptraceDetected, boolean seccompIndicator) {
+            this.effective = effective;
+            this.ptraceDetected = ptraceDetected;
+            this.seccompIndicator = seccompIndicator;
+        }
+
+        boolean seccompConfirmed() {
+            return seccompIndicator && !ptraceDetected;
+        }
+
+        static ModeObservation observe(String output, String requested, boolean seccompRequested) {
+            // Ignore our own APKARCHY_* lines: they contain "seccomp"/"ptrace" field names.
+            StringBuilder kernelOnly = new StringBuilder();
+            for (String line : output.split("\n")) {
+                if (line.startsWith("APKARCHY_")) continue;
+                kernelOnly.append(line).append('\n');
+            }
+            String lower = kernelOnly.toString().toLowerCase(Locale.US);
+            boolean ptrace = lower.contains("ptrace");
+            boolean seccomp = lower.contains("seccomp");
+            String effective;
+            if (ptrace && seccomp) {
+                effective = "ambiguous-ptrace-and-seccomp-strings";
+            } else if (ptrace) {
+                effective = "ptrace";
+            } else if (seccomp) {
+                effective = "seccomp-indicator";
+            } else {
+                effective = seccompRequested ? "unconfirmed-no-ptrace-or-seccomp-string" : "ptrace-requested";
+            }
+            return new ModeObservation(effective, ptrace, seccomp);
+        }
+    }
+
+    @Override
+    public void onDestroy() {
         stopRequested = true;
         Process current = process;
-        if (current != null && current.isAlive()) current.destroy();
+        if (current != null && current.isAlive()) {
+            appendLogLine(logFile(), "APKARCHY_SERVICE_DESTROY pid=" + safePid(current));
+            current.destroy();
+        }
         worker.shutdownNow();
         super.onDestroy();
     }

@@ -109,18 +109,72 @@ jobs:
           ln -sf busybox rootfs/bin/poweroff
           cat > rootfs/init <<'EOF'
           #!/bin/sh
+          echo APKARCHY_GUEST_INIT_STARTED
           mount -t proc proc /proc 2>/dev/null || true
           mount -t sysfs sysfs /sys 2>/dev/null || true
           mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-          echo APKARCHY_GUEST_INIT_OK
-          if grep -q ' / btrfs ' /proc/mounts; then
-            echo APKARCHY_BTRFS_ROOT_OK
-          else
-            echo APKARCHY_BTRFS_ROOT_FAILED
+          mkdir -p /dev/shm /run /tmp /root 2>/dev/null || true
+
+          ROOT_FSTYPE=""
+          ROOT_OPTS=""
+          if [ -r /proc/mounts ]; then
+            ROOT_FSTYPE=$(awk '$2 == "/" {print $3; exit}' /proc/mounts)
+            ROOT_OPTS=$(awk '$2 == "/" {print $4; exit}' /proc/mounts)
           fi
+          echo "APKARCHY_ROOT_FSTYPE=${ROOT_FSTYPE:-unknown}"
+          echo "APKARCHY_ROOT_OPTS=${ROOT_OPTS:-unknown}"
+          case ",${ROOT_OPTS}," in
+            *,rw,*) echo APKARCHY_ROOTFS_RW_OK ;;
+            *) echo APKARCHY_ROOTFS_RW_FAILED ;;
+          esac
+          if [ "$ROOT_FSTYPE" = "btrfs" ]; then
+            echo APKARCHY_ROOTFS_BTRFS_MOUNTED
+          else
+            echo APKARCHY_ROOTFS_BTRFS_FAILED
+          fi
+
+          CPU_COUNT=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 0)
+          MEM_TOTAL_KB=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+          echo "APKARCHY_CPU_COUNT=${CPU_COUNT}"
+          echo "APKARCHY_MEM_TOTAL_KB=${MEM_TOTAL_KB}"
+          echo "APKARCHY_CMDLINE=$(cat /proc/cmdline 2>/dev/null || true)"
           uname -a
+
+          WITNESS=/root/apkarchy-witness.txt
+          if [ -f "$WITNESS" ]; then
+            echo APKARCHY_WITNESS_PRESENT
+            echo "APKARCHY_WITNESS_CONTENT=$(head -n 1 "$WITNESS" 2>/dev/null)"
+          else
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)" > "$WITNESS"
+            sync
+            echo APKARCHY_WITNESS_CREATED
+          fi
+
+          HOSTFS=/mnt/apkarchy-hostfs
+          mkdir -p "$HOSTFS" 2>/dev/null || true
+          if mount -t hostfs hostfs "$HOSTFS" 2>/dev/null; then
+            {
+              echo "ready=1"
+              echo "cpu_count=${CPU_COUNT}"
+              echo "mem_total_kb=${MEM_TOTAL_KB}"
+              echo "root_fstype=${ROOT_FSTYPE}"
+              echo "root_opts=${ROOT_OPTS}"
+            } > "$HOSTFS/guest-ready.txt"
+            uname -a >> "$HOSTFS/guest-ready.txt" 2>/dev/null || true
+            sync
+            echo APKARCHY_HOSTFS_READY_WRITTEN
+          else
+            echo APKARCHY_HOSTFS_READY_SKIPPED
+          fi
+
+          if [ "$ROOT_FSTYPE" = "btrfs" ] && echo ",${ROOT_OPTS}," | grep -q ',rw,'; then
+            echo APKARCHY_GUEST_READY
+          else
+            echo APKARCHY_GUEST_NOT_READY
+          fi
+
           sync
-          poweroff -f
+          poweroff -f 2>/dev/null || halt -f 2>/dev/null || reboot -f 2>/dev/null
           EOF
           chmod 0755 rootfs/init
           sudo mknod -m 600 rootfs/dev/console c 5 1 || true

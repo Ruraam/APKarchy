@@ -1,17 +1,41 @@
 package dev.ruraam.apkarchy;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 public final class MainActivity extends Activity {
+    private static final long REFRESH_MS = 2000L;
+
     private TextView status;
+    private TextView logView;
+    private ScrollView logScroll;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean followTail = true;
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            refresh();
+            handler.postDelayed(this, REFRESH_MS);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -19,8 +43,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(32, 32, 32, 32);
+        root.setPadding(24, 24, 24, 24);
 
         TextView title = new TextView(this);
         title.setText("APKarchy — UML Android");
@@ -28,62 +51,146 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         status = new TextView(this);
-        status.setTextSize(14);
-        status.setPadding(0, 24, 0, 24);
+        status.setTextSize(13);
+        status.setPadding(0, 16, 0, 16);
+        status.setTextIsSelectable(true);
         root.addView(status);
 
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(buttons);
+
         Button start = new Button(this);
-        start.setText("Démarrer le guest UML");
+        start.setText("Démarrer");
         start.setOnClickListener(v -> {
             Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_START);
             startForegroundService(intent);
-            refreshStatus();
+            followTail = true;
+            refresh();
         });
-        root.addView(start);
+        buttons.addView(start);
 
         Button stop = new Button(this);
-        stop.setText("Arrêter UML");
+        stop.setText("Arrêter");
         stop.setOnClickListener(v -> {
             Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_STOP);
             startService(intent);
-            refreshStatus();
+            refresh();
         });
-        root.addView(stop);
+        buttons.addView(stop);
 
-        Button logs = new Button(this);
-        logs.setText("Afficher le journal");
-        logs.setOnClickListener(v -> {
-            File log = new File(getFilesDir(), "logs/uml.log");
-            status.setText(log.isFile() ? readLogTail(log) : "Aucun journal UML.");
+        Button refresh = new Button(this);
+        refresh.setText("Rafraîchir");
+        refresh.setOnClickListener(v -> refresh());
+        buttons.addView(refresh);
+
+        Button copy = new Button(this);
+        copy.setText("Copier log");
+        copy.setOnClickListener(v -> copyLog());
+        buttons.addView(copy);
+
+        TextView logLabel = new TextView(this);
+        logLabel.setText("Journal UML (suivi automatique) :");
+        logLabel.setPadding(0, 16, 0, 8);
+        root.addView(logLabel);
+
+        logView = new TextView(this);
+        logView.setTextSize(11);
+        logView.setTextIsSelectable(true);
+        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
+
+        logScroll = new ScrollView(this);
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        logScroll.setLayoutParams(scrollParams);
+        logScroll.addView(logView);
+        logScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            View child = logScroll.getChildAt(0);
+            if (child == null) return;
+            int maxScroll = child.getHeight() - logScroll.getHeight();
+            followTail = maxScroll <= 0 || logScroll.getScrollY() >= (maxScroll - 80);
         });
-        root.addView(logs);
+        root.addView(logScroll);
 
-        setContentView(root);
-        refreshStatus();
+        setContentView(root, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        refresh();
     }
 
-    @Override protected void onResume() { super.onResume(); refreshStatus(); }
+    @Override protected void onResume() {
+        super.onResume();
+        refresh();
+        handler.removeCallbacks(ticker);
+        handler.postDelayed(ticker, REFRESH_MS);
+    }
 
-    private void refreshStatus() {
+    @Override protected void onPause() {
+        handler.removeCallbacks(ticker);
+        super.onPause();
+    }
+
+    private void refresh() {
+        SharedPreferences prefs = getSharedPreferences(UmlService.PREFS, MODE_PRIVATE);
         File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
         File kernel = new File(nativeDir, "libuml.so");
         File stub = new File(nativeDir, "libumlstub.so");
-        String state = getSharedPreferences("uml-runtime", MODE_PRIVATE).getString("state", "stopped");
-        status.setText(
-                "ABI : " + android.os.Build.SUPPORTED_ABIS[0] + "\n" +
-                "Noyau UML : " + (kernel.canExecute() ? "présent" : "absent") + "\n" +
-                "Stub UML : " + (stub.canExecute() ? "présent" : "absent") + "\n" +
-                "État : " + state + "\n" +
-                "Données privées : " + getFilesDir().getAbsolutePath() + "\n" +
-                "Système guest : Btrfs uniquement"
-        );
+        File log = new File(getFilesDir(), "logs/uml.log");
+        String state = prefs.getString("state", "stopped");
+        String pid = prefs.getString("pid", "-");
+        String exit = prefs.getString("exitCode", "");
+
+        StringBuilder s = new StringBuilder();
+        s.append("ABI : ").append(Build.SUPPORTED_ABIS[0]).append('\n');
+        s.append("Noyau UML : ").append(kernel.canExecute() ? "présent" : "absent").append('\n');
+        s.append("Stub UML : ").append(stub.canExecute() ? "présent" : "absent").append('\n');
+        s.append("État : ").append(state).append('\n');
+        s.append("PID : ").append(pid).append('\n');
+        s.append("Code de sortie : ").append(exit.isEmpty() ? "(aucun)" : exit).append('\n');
+        s.append("Journal : ").append(log.getAbsolutePath()).append('\n');
+        s.append("Taille journal : ").append(log.isFile() ? log.length() + " o" : "absent").append('\n');
+        s.append("Système guest : Btrfs uniquement");
+        status.setText(s.toString());
+
+        String text = readLog(log);
+        if (!text.equals(logView.getText().toString())) {
+            logView.setText(text.isEmpty() ? "Aucun journal UML." : text);
+            if (followTail) {
+                logScroll.post(() -> logScroll.fullScroll(ScrollView.FOCUS_DOWN));
+            }
+        }
     }
 
-    private static String readLogTail(File file) {
+    private void copyLog() {
+        File log = new File(getFilesDir(), "logs/uml.log");
+        String text = readLog(log);
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Aucun journal à copier", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            Toast.makeText(this, "Presse-papiers indisponible", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // Clipboard has size limits; copy tail if huge.
+        String clip = text.length() > 200000 ? text.substring(text.length() - 200000) : text;
+        cm.setPrimaryClip(ClipData.newPlainText("apkarchy-uml-log", clip));
+        Toast.makeText(this, "Journal copié (" + clip.length() + " caractères)", Toast.LENGTH_SHORT).show();
+    }
+
+    private static String readLog(File file) {
         try {
-            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
-            int start = Math.max(0, bytes.length - 12000);
-            return new String(bytes, start, bytes.length - start, java.nio.charset.StandardCharsets.UTF_8);
+            if (!file.isFile()) return "";
+            byte[] bytes = Files.readAllBytes(file.toPath());
+            // Keep UI responsive; show last 256 KiB.
+            int max = 256 * 1024;
+            int start = Math.max(0, bytes.length - max);
+            String text = new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
+            if (start > 0) {
+                return "[... tronqué, " + start + " octets omis ...]\n" + text;
+            }
+            return text;
         } catch (Exception e) {
             return "Lecture du journal impossible : " + e;
         }

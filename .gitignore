@@ -1,0 +1,7 @@
+# Local build payloads (built by CI)
+/app/src/main/jniLibs/
+/app/src/main/assets/uml/
+/.gradle/
+/build/
+/app/build/
+/local.properties
