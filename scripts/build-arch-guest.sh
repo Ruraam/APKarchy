@@ -219,7 +219,8 @@ audit="$OUTPUT_DIR/package-audit.txt"
   du -x -h -d 2 "$rootfs" 2>/dev/null | sort -h
   printf '\n== Largest regular files (top 150) ==\n'
   find "$rootfs" -xdev -type f -printf '%s\t%p\n' |
-    sort -nr | head -n 150
+    sort -nr > "$work/largest-files.txt"
+  head -n 150 "$work/largest-files.txt"
 } > "$audit"
 printf 'APKARCHY_PACKAGE_AUDIT=%s\n' "$audit"
 
