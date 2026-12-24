@@ -135,7 +135,7 @@ mapfile -t packages <<<"$package_list"
 # aarch64 defaults select maplemono-nf-cn-basic. They declare a package
 # conflict, so replace the meta-package's variant explicitly before the
 # non-interactive bulk transaction instead of relying on pacman's default N.
-if printf '%s\\n' "${packages[@]}" | grep -Fxq maplemono-nf-cn-basic; then
+if printf '%s\n' "${packages[@]}" | grep -Fxq maplemono-nf-cn-basic; then
   if run_guest /usr/bin/pacman -Qq maplemono-nf-cn >/dev/null 2>&1; then
     run_guest /usr/bin/pacman -Rdd --noconfirm maplemono-nf-cn
   fi
