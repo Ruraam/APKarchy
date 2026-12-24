@@ -32,11 +32,15 @@ jobs:
             scripts/uml-kernel-variant.sh
             patches/uml/cpu-accounting-k1bis.patch
           sparse-checkout-cone-mode: false
-      - name: Install build dependencies
+      - name: Install host build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch btrfs-progs
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android NDK and SDK packages
+        run: |
+          yes | sdkmanager --install "ndk;27.0.12077973" "platforms;android-36" "build-tools;36.0.0" >/dev/null
           echo "NDK=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
       - name: Create Android no-PIE compiler wrapper
@@ -137,8 +141,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
