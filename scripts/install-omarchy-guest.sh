@@ -68,6 +68,13 @@ install -m 0644 "$work/omarchy/default/pacman/aarch64/pacman-stable.conf" \
 install -D -m 0644 "$work/omarchy/default/pacman/aarch64/mirrorlist-stable" \
   "$ROOTFS/etc/pacman.d/mirrorlist"
 
+# pacman is operating on a directory-backed chroot, not a mounted guest disk.
+# Its mount-point space check and unprivileged cache staging are invalid here;
+# disable them only for this build transaction, then restore the official file.
+sed -i -e '/^[[:space:]]*CheckSpace[[:space:]]*$/d' \
+       -e '/^[[:space:]]*DownloadUser[[:space:]]*=/d' \
+  "$ROOTFS/etc/pacman.conf"
+
 # The extracted Arch rootfs may point resolv.conf into /run/systemd, which is
 # deliberately not mounted in the chroot. Temporarily copy the runner's resolver
 # configuration and restore the rootfs's original file or symlink on exit.
@@ -95,6 +102,11 @@ run_guest() {
 
 run_guest /usr/bin/pacman-key --init
 run_guest /usr/bin/pacman-key --populate archlinuxarm omarchy
+# The UML kernel is supplied by APKarchy's Android native library, not by the
+# guest distribution. Remove Arch's board kernel before the full system update.
+if run_guest /usr/bin/pacman -Qq linux-aarch64 >/dev/null 2>&1; then
+  run_guest /usr/bin/pacman -R --noconfirm linux-aarch64
+fi
 run_guest /usr/bin/pacman -Syyu --noconfirm
 
 # Install the Omarchy meta-package first. Its declared dependencies pin the
@@ -116,6 +128,10 @@ for package in omarchy omarchy-settings hyprland quickshell uwsm; do
   run_guest /usr/bin/pacman -Q "$package" >/dev/null
 done
 run_guest /usr/bin/test -s /usr/share/omarchy/version
+
+# Restore Omarchy's unmodified ARM64 stable pacman configuration for runtime.
+install -m 0644 "$work/omarchy/default/pacman/aarch64/pacman-stable.conf" \
+  "$ROOTFS/etc/pacman.conf"
 
 install -d -m 0755 "$ROOTFS/usr/share/apkarchy"
 cat > "$ROOTFS/usr/share/apkarchy/omarchy-provenance.txt" <<PROVENANCE
