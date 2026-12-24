@@ -21,13 +21,19 @@ Full evidence: [RUNTIME-BOOT-02-REPORT.md](RUNTIME-BOOT-02-REPORT.md).
 - Android APK CI downloads and checksum-verifies the precompiled UML binaries; it does not compile the kernel or bundle the Arch guest image.
 - Successful workflow evidence: UML kernel run `51655835407`; Android APK run `51657202827`.
 
-## Not yet qualified
+## Interactive guest console — first implementation
+
+- UML command now assigns `con1=pts` while keeping the boot/log console on `con0=fd:0,fd:1`.
+- The pinned ARM64 defconfig already enables `CONFIG_PTY_CHAN` and `CONFIG_TTY_CHAN`; this console transport does not require a kernel rebuild.
+- `UmlService` detects the announced host PTY for UML console 1, opens it, and exposes UTF-8 input/output through a local binder API.
+- `TerminalActivity` provides a line-oriented guest console with command input and Ctrl+C. The service remains the owner of the UML process.
+- Architecture and validation gates: [TERMINAL-TRANSPORT-DESIGN.md](TERMINAL-TRANSPORT-DESIGN.md).
+- Android build run `51661293114` is currently pending/in progress for commit `15851f8a57270074c48a38acbf01f8445ecc146e`.
+
+**Not yet qualified on hardware:** PTY path visibility/access under Android SELinux, login prompt delivery, guest input/output, Ctrl+C, and console detach/reopen. This first UI is not a full VT emulator; full-screen TUI rendering and reliable terminal resize/SIGWINCH are deferred.
+
+## Other qualification boundaries
 
 - A clean-install / cleared-app-data first-launch rootfs download test on physical hardware.
-- A true interactive Android terminal attached to a guest TTY.
 - Wayland, Hyprland, Omarchy, graphical acceleration, and long-duration stability.
 - Formal security validation beyond the observed UML seccomp boot indicators.
-
-## Next implementation target
-
-Design and implement the bidirectional Android-host-to-guest terminal transport. The current UML invocation uses `con0=fd:0,fd:1` while stdout/stderr are redirected to the persistent log; the current UI is a log viewer, not a terminal. Investigate PTY/FD attachment and UML mconsole before choosing the transport. Preserve the service as the single owner of the UML process and ensure terminal input is delivered to the guest TTY, not to an Android shell.
