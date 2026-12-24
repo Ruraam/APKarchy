@@ -10,11 +10,16 @@ concurrency:
   group: apkarchy-android-uml-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
+  build-arch-guest:
+    uses: ./.github/workflows/build-arch-guest.yml
+    permissions:
+      contents: write
+
   build-uml-apk:
+    needs: build-arch-guest
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -94,32 +99,26 @@ jobs:
             done
           done
           sha256sum linux ../stub_exe-bionic > ../uml-binaries.sha256
-      - name: Install Arch guest image dependencies
+      - name: Fetch and pin Arch guest release metadata
+        env:
+          GUEST_RELEASE_TAG: ${{ needs.build-arch-guest.outputs.release_tag }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y curl gnupg libarchive-tools
-      - name: Build signed Arch Linux ARM64 Btrfs guest image
-        run: |
-          chmod +x scripts/build-arch-guest.sh
-          sudo env APKARCHY_GUEST_OUTPUT_DIR=guest ./scripts/build-arch-guest.sh
-          mkdir -p app/src/main/assets/uml app/src/main/jniLibs/arm64-v8a
-          cp kernel/linux app/src/main/jniLibs/arm64-v8a/libuml.so
-          cp stub_exe-bionic app/src/main/jniLibs/arm64-v8a/libumlstub.so
-          cp guest/rootfs.btrfs app/src/main/assets/uml/rootfs.btrfs
-          cp guest/rootfs.btrfs.sha256 app/src/main/assets/uml/rootfs.btrfs.sha256
-          chmod 755 app/src/main/jniLibs/arm64-v8a/libuml.so app/src/main/jniLibs/arm64-v8a/libumlstub.so
-          sha256sum app/src/main/jniLibs/arm64-v8a/* app/src/main/assets/uml/rootfs.btrfs > apkarchy-payload.sha256
-          {
-            echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_variant=K3"
-            echo "guest_page_size=16KiB (CONFIG_HAVE_PAGE_SIZE_16KB selected by UML_ARM64)"
-            echo "host_abi=arm64-v8a / Android Bionic"
-            cat uml-binaries.sha256
-            cat guest/arch-rootfs-provenance.txt
-            cat guest/rootfs.btrfs.sha256
-            cat apkarchy-payload.sha256
-          } > apkarchy-provenance.txt
-          cat apkarchy-provenance.txt
+          set -Eeuo pipefail
+          test -n "$GUEST_RELEASE_TAG"
+          base="https://github.com/Ruraam/APKarchy/releases/download/$GUEST_RELEASE_TAG"
+          curl --fail --location --retry 4 "$base/rootfs.btrfs.gz.sha256" --output guest-image.sha256
+          curl --fail --location --retry 4 "$base/release-provenance.txt" --output guest-release-provenance.txt
+          digest="$(awk 'NR == 1 {print $1}' guest-image.sha256)"
+          [[ "$digest" =~ ^[0-9a-fA-F]{64}$ ]]
+          grep -q '^distribution=Arch Linux ARM$' guest-release-provenance.txt
+          grep -q '^architecture=aarch64$' guest-release-provenance.txt
+          grep -q '^filesystem=btrfs$' guest-release-provenance.txt
+          grep -q "^compressed_sha256=$digest$" guest-release-provenance.txt
+          echo "GUEST_RELEASE_TAG=$GUEST_RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "GUEST_IMAGE_SHA256=$digest" >> "$GITHUB_ENV"
+          echo "guest_release_tag=$GUEST_RELEASE_TAG" >> apkarchy-guest-pin.txt
+          echo "guest_image_sha256=$digest" >> apkarchy-guest-pin.txt
+          cat apkarchy-guest-pin.txt
       - name: Set up Java and Gradle
         uses: actions/setup-java@v4
         with:
@@ -130,14 +129,18 @@ jobs:
         with:
           gradle-version: "8.13"
       - name: Build APKarchy debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon -PguestReleaseTag="$GUEST_RELEASE_TAG" -PguestImageSha256="$GUEST_IMAGE_SHA256" :app:assembleDebug
       - name: Verify APK and payload
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='dev.ruraam.apkarchy'"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
-          unzip -l "$APK" | grep -E 'lib/arm64-v8a/libuml(stub)?\.so|assets/uml/rootfs\.btrfs'
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/libuml(stub)?\.so'
+          if unzip -l "$APK" | grep -q 'assets/uml/rootfs'; then
+            echo "Guest rootfs must be downloaded from the pinned GitHub Release, not bundled in the APK"
+            exit 1
+          fi
           sha256sum "$APK" | tee apkarchy-debug.apk.sha256
           sha256sum app/src/main/jniLibs/arm64-v8a/*.so app/src/main/assets/uml/rootfs.btrfs
       - name: Upload APK and build evidence
