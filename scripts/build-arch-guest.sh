@@ -175,7 +175,7 @@ ln -sfn /usr/lib/systemd/system/multi-user.target "$rootfs/etc/systemd/system/de
 
 # Integrate the pinned official Omarchy ARM64 package set into this Arch rootfs.
 # The installer keeps APKarchy's UML init, hostfs services and multi-user target.
-scripts/install-omarchy-guest.sh "$rootfs"
+bash scripts/install-omarchy-guest.sh "$rootfs"
 
 # Keep the initial guest small and independent of board-specific daemons.
 rm -f "$rootfs/etc/systemd/system/multi-user.target.wants/sshd.service" \
