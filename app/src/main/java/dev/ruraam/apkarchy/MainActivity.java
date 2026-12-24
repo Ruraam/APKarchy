@@ -67,7 +67,7 @@ public final class MainActivity extends Activity {
         File stub = new File(nativeDir, "libumlstub.so");
         File guest = new File(getFilesDir(), "guest/rootfs.btrfs");
         status.setText(
-                "ABI: " + getApplicationInfo().primaryCpuAbi + "\n" +
+                "ABI: " + android.os.Build.SUPPORTED_ABIS[0] + "\n" +
                 "UML kernel: " + (kernel.isFile() ? "présent" : "absent") + "\n" +
                 "UML stub: " + (stub.isFile() ? "présent" : "absent") + "\n" +
                 "Guest Btrfs: " + (guest.isFile() ? "fichier présent — superbloc à vérifier" : "absent") + "\n\n" +
