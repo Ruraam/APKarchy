@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: apkarchy-android-uml-${{ github.ref }}
@@ -18,30 +18,24 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 90
     steps:
       - name: Checkout APKarchy
         uses: actions/checkout@v4
-      - name: Checkout pinned UML kernel source
-        uses: actions/checkout@v4
-        with:
-          repository: zalexdev/linux-um-arm64
-          ref: 32e5e10b81d8882bdaf77b71e4106a941840c750
-          path: kernel
-      - name: Checkout DebAI UML build recipe
-        uses: actions/checkout@v4
-        with:
-          repository: Ruraam/DebAI-Launcher
-          ref: 06b402588c49eb92d80a82d4ac3ca14d1dd8a5c0
-          path: debai-reference
-          sparse-checkout: |
-            scripts/uml-kernel-variant.sh
-            patches/uml/cpu-accounting-k1bis.patch
-          sparse-checkout-cone-mode: false
-      - name: Install host build dependencies
+      - name: Download pinned precompiled UML kernel release
+        env:
+          KERNEL_RELEASE_TAG: uml-kernel-k3-v1
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch
+          set -Eeuo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${KERNEL_RELEASE_TAG}"
+          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libuml.so" -o app/src/main/jniLibs/arm64-v8a/libuml.so
+          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libumlstub.so" -o app/src/main/jniLibs/arm64-v8a/libumlstub.so
+          curl --fail --location --retry 5 --retry-all-errors "${BASE}/uml-binaries.sha256" -o uml-binaries.sha256
+          sha256sum -c uml-binaries.sha256
+          chmod 755 app/src/main/jniLibs/arm64-v8a/*.so
+          file app/src/main/jniLibs/arm64-v8a/*.so
+          sha256sum app/src/main/jniLibs/arm64-v8a/*.so > apkarchy-payload.sha256
       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -49,64 +43,12 @@ jobs:
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          yes | "$SDKMANAGER" --install "ndk;27.0.12077973" "platforms;android-36" "build-tools;36.0.0" >/dev/null
-          echo "NDK=$SDK_ROOT/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
-      - name: Create Android no-PIE compiler wrapper
-        run: |
-          cat > "$RUNNER_TEMP/clang-no-pie" <<EOF
-          #!/bin/sh
-          REAL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
-          for a in "\$@"; do case "\$a" in -c|-E|-S|-M|-MM) exec "\$REAL" "\$@";; esac; done
-          exec "\$REAL" "\$@" -no-pie
-          EOF
-          chmod +x "$RUNNER_TEMP/clang-no-pie"
-      - name: Configure K3 UML for Android and Btrfs guest
-        working-directory: kernel
-        run: |
-          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
-          ../debai-reference/scripts/uml-kernel-variant.sh K3 .
-          scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
-          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
-          for option in STATIC_LINK LD_SCRIPT_STATIC HAVE_PAGE_SIZE_16KB BTRFS_FS BLK_DEV_UBD DEVTMPFS DEVTMPFS_MOUNT PROC_FS SYSFS TMPFS UNIX98_PTYS CGROUPS CGROUP_PIDS MEMCG INOTIFY_USER SIGNALFD TIMERFD EPOLL FHANDLE AUTOFS_FS TMPFS_POSIX_ACL TMPFS_XATTR SMP; do
-            grep -q "^CONFIG_${option}=y" .config || { echo "Required CONFIG_${option} missing"; exit 1; }
-          done
-          grep -q "^CONFIG_NR_CPUS=4$" .config
-      - name: Build native Android UML kernel and stub
-        working-directory: kernel
-        run: |
-          # stub_exe is linked with -n (nmagic, no page alignment) which produces LOAD align 0x8.
-          # Android 16K-page devices require >=16K LOAD alignment. Keep one loadable segment
-          # (--no-rosegment) but use 16K max/common page size instead of -n.
-          sed -i 's/-Wl,-n -Wl,--no-rosegment -static/-Wl,--no-rosegment -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -static/' arch/um/kernel/skas/Makefile
-          grep -q 'max-page-size=16384' arch/um/kernel/skas/Makefile
-          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)"
-          find . -maxdepth 8 -name stub_exe -type f -print -exec cp {} ../stub_exe-bionic \;
-          test -s linux
-          test -s ../stub_exe-bionic
-          llvm-strip linux || true
-          llvm-strip ../stub_exe-bionic || true
-          file linux ../stub_exe-bionic
-          llvm-readelf -h linux | grep -q "Type:.*EXEC"
-          if llvm-readelf -l linux | grep -q INTERP; then echo "UML kernel has PT_INTERP"; exit 1; fi
-          if llvm-readelf -d linux 2>/dev/null | grep -q NEEDED; then echo "UML kernel has dynamic dependencies"; exit 1; fi
-          for binary in linux ../stub_exe-bionic; do
-            for align in $(llvm-readelf -l "$binary" | awk '$1 == "LOAD" { print $NF }'); do
-              [ "$((align))" -ge 16384 ] || { echo "$binary LOAD alignment below 16 KiB: $align"; exit 1; }
-            done
-          done
-          sha256sum linux ../stub_exe-bionic > ../uml-binaries.sha256
-      - name: Stage native UML binaries
-        run: |
-          set -Eeuo pipefail
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          cp kernel/linux app/src/main/jniLibs/arm64-v8a/libuml.so
-          cp stub_exe-bionic app/src/main/jniLibs/arm64-v8a/libumlstub.so
-          chmod 755 app/src/main/jniLibs/arm64-v8a/*.so
-          sha256sum app/src/main/jniLibs/arm64-v8a/*.so > apkarchy-payload.sha256
+          yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" >/dev/null
       - name: Write Android build provenance
         run: |
           {
+            echo "uml_kernel_release=uml-kernel-k3-v1"
+            echo "uml_kernel_delivery=downloaded precompiled from GitHub Release"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_variant=K3"
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
@@ -129,6 +71,7 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and payload
         run: |
+          set -Eeuo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='dev.ruraam.apkarchy'"
