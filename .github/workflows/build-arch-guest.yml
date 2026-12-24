@@ -31,6 +31,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y curl git gnupg libarchive-tools btrfs-progs gzip
+          sudo apt-get clean
+          df -h / /tmp "$RUNNER_TEMP"
       - name: Build signed Arch Linux ARM64 Btrfs guest image
         run: |
           chmod +x scripts/build-arch-guest.sh
