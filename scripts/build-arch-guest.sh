@@ -106,6 +106,21 @@ emit APKARCHY_GUEST_READY
 READY
 chmod 0755 "$rootfs/usr/local/lib/apkarchy/guest-ready.sh"
 
+cat > "$rootfs/usr/local/lib/apkarchy/shutdown-watch.sh" <<'SHUTDOWN'
+#!/bin/sh
+set -eu
+while :; do
+  if [ -e /mnt/apkarchy-hostfs/apkarchy-shutdown.request ]; then
+    rm -f /mnt/apkarchy-hostfs/apkarchy-shutdown.request
+    sync
+    systemctl poweroff
+    exit 0
+  fi
+  sleep 1
+done
+SHUTDOWN
+chmod 0755 "$rootfs/usr/local/lib/apkarchy/shutdown-watch.sh"
+
 cat > "$rootfs/init" <<'INIT'
 #!/bin/sh
 echo APKARCHY_GUEST_INIT_STARTED
@@ -134,6 +149,24 @@ WantedBy=multi-user.target
 UNIT
 ln -sfn ../apkarchy-ready.service \
   "$rootfs/etc/systemd/system/multi-user.target.wants/apkarchy-ready.service"
+
+cat > "$rootfs/etc/systemd/system/apkarchy-shutdown-watch.service" <<'UNIT'
+[Unit]
+Description=APKarchy host-requested orderly guest shutdown
+After=apkarchy-ready.service
+Requires=apkarchy-ready.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/apkarchy/shutdown-watch.sh
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+ln -sfn ../apkarchy-shutdown-watch.service \
+  "$rootfs/etc/systemd/system/multi-user.target.wants/apkarchy-shutdown-watch.service"
 
 # This first A2 image intentionally boots to a text multi-user target.
 ln -sfn /usr/lib/systemd/system/multi-user.target "$rootfs/etc/systemd/system/default.target"
