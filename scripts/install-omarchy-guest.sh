@@ -130,6 +130,17 @@ package_list="$(run_guest /usr/bin/env OMARCHY_PATH=/usr/share/omarchy \
   PATH=/usr/share/omarchy/bin:/usr/bin /usr/bin/omarchy-pkg-defaults aarch64)"
 [[ -n "$package_list" ]] || { echo "Omarchy returned an empty aarch64 package set" >&2; exit 1; }
 mapfile -t packages <<<"$package_list"
+
+# Omarchy's meta-package can install maplemono-nf-cn, while the official
+# aarch64 defaults select maplemono-nf-cn-basic. They declare a package
+# conflict, so replace the meta-package's variant explicitly before the
+# non-interactive bulk transaction instead of relying on pacman's default N.
+if printf '%s\\n' "${packages[@]}" | grep -Fxq maplemono-nf-cn-basic; then
+  if run_guest /usr/bin/pacman -Qq maplemono-nf-cn >/dev/null 2>&1; then
+    run_guest /usr/bin/pacman -Rdd --noconfirm maplemono-nf-cn
+  fi
+fi
+
 run_guest /usr/bin/pacman -S --needed --noconfirm -- "${packages[@]}"
 
 # Verify the core desktop before packing. Do not change APKarchy's multi-user
