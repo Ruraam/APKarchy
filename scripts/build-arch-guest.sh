@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly ROOTFS_URL="${APKARCHY_ARCH_ROOTFS_URL:-https://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz}"
+readonly ROOTFS_URL="${APKARCHY_ARCH_ROOTFS_URL:-https://fr.mirror.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz}"
 readonly ROOTFS_SIG_URL="${ROOTFS_URL}.sig"
 readonly SIGNING_FINGERPRINT="68B3537F39A313B3E574D06777193F152BDBE6A6"
 readonly OUTPUT_DIR="${APKARCHY_GUEST_OUTPUT_DIR:-guest}"
