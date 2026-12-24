@@ -37,6 +37,7 @@ public final class UmlService extends Service {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
     private volatile boolean stopRequested;
+    private volatile long stopRequestedAtMs;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -56,11 +57,19 @@ public final class UmlService extends Service {
 
     private void requestStop(int startId) {
         stopRequested = true;
+        stopRequestedAtMs = SystemClock.elapsedRealtime();
         setState("stopping");
         Process current = process;
         if (current != null && current.isAlive()) {
-            appendLogLine(logFile(), "STOP_REQUESTED pid=" + safePid(current));
-            current.destroy();
+            appendLogLine(logFile(), "STOP_REQUESTED pid=" + safePid(current) + " method=hostfs-systemd-poweroff");
+            File request = new File(new File(new File(getFilesDir(), "uml-runtime"), "hostfs"),
+                    "apkarchy-shutdown.request");
+            try (FileOutputStream out = new FileOutputStream(request, false)) {
+                out.write("poweroff\\n".getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            } catch (IOException e) {
+                appendLogLine(logFile(), "APKARCHY_SHUTDOWN_REQUEST_FAILED=" + e);
+            }
         } else {
             appendLogLine(logFile(), "STOP_REQUESTED no-live-process");
             setState("stopped");
@@ -156,6 +165,7 @@ public final class UmlService extends Service {
             appendLogLine(log, "APKARCHY_PROCESS_PID=" + pid);
 
             boolean systemdReadyLogged = false;
+            boolean shutdownFallbackTriggered = false;
             int exit;
             while (true) {
                 if (process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) {
@@ -166,6 +176,15 @@ public final class UmlService extends Service {
                     systemdReadyLogged = true;
                     setState("guest-ready-systemd");
                     appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1");
+                }
+                if (stopRequested && !shutdownFallbackTriggered
+                        && SystemClock.elapsedRealtime() - stopRequestedAtMs > 30000L) {
+                    shutdownFallbackTriggered = true;
+                    appendLogLine(log, "APKARCHY_SHUTDOWN_TIMEOUT fallback=process-destroy");
+                    process.destroy();
+                    if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        process.destroyForcibly();
+                    }
                 }
             }
             long elapsedMs = SystemClock.elapsedRealtime() - startedAt;
