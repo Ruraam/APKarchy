@@ -15,7 +15,7 @@ command -v mkfs.btrfs >/dev/null
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$OUTPUT_DIR/rootfs"
+mkdir -p "$OUTPUT_DIR"
 
 archive="$work/ArchLinuxARM-aarch64-latest.tar.gz"
 signature="$work/ArchLinuxARM-aarch64-latest.tar.gz.sig"
@@ -39,7 +39,8 @@ awk -v expected="$SIGNING_FINGERPRINT" '$2 == "VALIDSIG" && ($3 == expected || $
   exit 1
 }
 
-rootfs="$OUTPUT_DIR/rootfs"
+rootfs="$work/rootfs"
+mkdir -p "$rootfs"
 sudo bsdtar -xpf "$archive" -C "$rootfs"
 test -x "$rootfs/usr/lib/systemd/systemd"
 test -x "$rootfs/usr/bin/pacman"
@@ -207,3 +208,5 @@ init=/usr/lib/systemd/systemd
 default_target=multi-user.target
 EOF
 sha256sum "$image" > "$OUTPUT_DIR/rootfs.btrfs.sha256"
+chmod 0755 "$OUTPUT_DIR"
+chmod 0644 "$image" "$OUTPUT_DIR/arch-rootfs-provenance.txt" "$OUTPUT_DIR/rootfs.btrfs.sha256"
