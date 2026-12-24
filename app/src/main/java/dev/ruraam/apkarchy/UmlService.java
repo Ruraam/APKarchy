@@ -78,17 +78,8 @@ public final class UmlService extends Service {
             if (hostfs.list() == null || hostfs.list().length != 0) throw new IllegalStateException("UML hostfs must be empty");
             if (stopRequested) return;
 
-            ProcessBuilder builder = new ProcessBuilder(
-                    kernel.getAbsolutePath(), "mem=256M",
-                    "stub_exe=" + stub.getAbsolutePath(),
-                    "ubd0=" + guest.getAbsolutePath(), "root=/dev/ubda",
-                    "rootfstype=btrfs", "rw", "init=/init",
-                    "con=null", "con0=fd:0,fd:1", "hostfs=" + hostfs.getAbsolutePath());
-            builder.environment().clear();
-            builder.environment().put("PATH", "/system/bin");
-            builder.environment().put("TMPDIR", tmp.getAbsolutePath());
-            builder.environment().put("HOME", runtime.getAbsolutePath());
-            builder.redirectErrorStream(true);
+            ProcessBuilder builder = UmlKernelCommand.create(
+                    nativeDir, runtime, guest, 256, "/init");
             File log = new File(logs, "uml.log");
             builder.redirectOutput(log);
 
