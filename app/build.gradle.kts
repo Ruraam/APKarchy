@@ -1,8 +1,11 @@
 plugins { id("com.android.application") }
 
-val guestReleaseTag = providers.gradleProperty("guestReleaseTag").orElse("arch-rootfs-unconfigured").get()
-val guestImageSha256 = providers.gradleProperty("guestImageSha256").orElse("0".repeat(64)).get()
-require(guestReleaseTag.matches(Regex("arch-rootfs-[0-9]+"))) { "Invalid or missing guestReleaseTag" }
+// The guest image is a runtime download, never a build input.
+// Pin an immutable release and its compressed-asset digest in the APK.
+val guestReleaseTag = "arch-rootfs-51654181280"
+val guestImageSha256 = "5d44877818af759de49d6c0b9a886abc132e623c98017da8d4a8fca9e545f0a7"
+
+require(guestReleaseTag.matches(Regex("arch-rootfs-[0-9]+"))) { "Invalid guestReleaseTag" }
 require(guestImageSha256.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid guestImageSha256" }
 
 android {
