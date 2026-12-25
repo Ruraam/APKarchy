@@ -18,6 +18,9 @@ import java.util.List;
 final class UmlKernelCommand {
     static final int DEFAULT_MEMORY_MIB = 256;
     static final int DEFAULT_CPUS = 4;
+    static final String KERNEL_K3 = "K3";
+    static final String KERNEL_K5 = "K5";
+    static final String DEBAI_WL_VIRTIO_ID = "0xDEBA1001";
 
     static final class Config {
         final File nativeDir;
@@ -28,9 +31,12 @@ final class UmlKernelCommand {
         final boolean seccomp;
         final String init;
         final File logFile;
+        final String kernelVariant;
+        final String vhostUserSocket;
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
-               boolean seccomp, String init, File logFile) {
+               boolean seccomp, String init, File logFile, String kernelVariant,
+               String vhostUserSocket) {
             this.nativeDir = nativeDir;
             this.runtimeDir = runtimeDir;
             this.rootfs = rootfs;
@@ -39,6 +45,8 @@ final class UmlKernelCommand {
             this.seccomp = seccomp;
             this.init = init;
             this.logFile = logFile;
+            this.kernelVariant = kernelVariant == null ? KERNEL_K3 : kernelVariant;
+            this.vhostUserSocket = vhostUserSocket;
         }
     }
 
@@ -72,8 +80,23 @@ final class UmlKernelCommand {
             throw new IllegalArgumentException("Guest init must be an absolute path");
         }
 
-        File kernel = new File(config.nativeDir, "libuml.so");
-        File stub = new File(config.nativeDir, "libumlstub.so");
+        if (!KERNEL_K3.equals(config.kernelVariant) && !KERNEL_K5.equals(config.kernelVariant)) {
+            throw new IllegalArgumentException("Unsupported UML kernel variant: " + config.kernelVariant);
+        }
+        if (KERNEL_K5.equals(config.kernelVariant) && (config.vhostUserSocket == null
+                || !new File(config.vhostUserSocket).isAbsolute()
+                || config.vhostUserSocket.indexOf('\\n') >= 0
+                || config.vhostUserSocket.indexOf(' ') >= 0)) {
+            throw new IllegalArgumentException("K5 requires an absolute vhost-user socket path without whitespace");
+        }
+        if (KERNEL_K3.equals(config.kernelVariant) && config.vhostUserSocket != null) {
+            throw new IllegalArgumentException("The DebAI VirtIO device is only supported by K5");
+        }
+
+        String kernelName = KERNEL_K5.equals(config.kernelVariant) ? "libuml-k5.so" : "libuml.so";
+        String stubName = KERNEL_K5.equals(config.kernelVariant) ? "libumlstub-k5.so" : "libumlstub.so";
+        File kernel = new File(config.nativeDir, kernelName);
+        File stub = new File(config.nativeDir, stubName);
         requireExecutable(kernel, "UML kernel missing or not executable");
         requireExecutable(stub, "UML stub missing or not executable");
         if (!config.rootfs.isFile() || !config.rootfs.canRead()) {
@@ -106,6 +129,9 @@ final class UmlKernelCommand {
         // Attach UML console 1 (guest tty1/getty) to a host PTY for the Android guest console.
         command.add("con1=pts");
         command.add("hostfs=" + hostfs.getAbsolutePath());
+        if (KERNEL_K5.equals(config.kernelVariant)) {
+            command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);
+        }
         if (config.cpus > 1) {
             command.add("ncpus=" + config.cpus);
         }
