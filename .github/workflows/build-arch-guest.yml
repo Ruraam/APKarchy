@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/omarchy-463-arm64-rootfs
+      - feat/g2-virtio-debai
   workflow_call:
     outputs:
       release_tag:
@@ -30,7 +31,7 @@ jobs:
       - name: Install guest image dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl git gnupg libarchive-tools btrfs-progs gzip
+          sudo apt-get install -y curl git gnupg libarchive-tools btrfs-progs gzip gcc
           sudo apt-get clean
           df -h / /tmp "$RUNNER_TEMP"
       - name: Build signed Arch Linux ARM64 Btrfs guest image
