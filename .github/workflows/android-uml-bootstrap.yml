@@ -54,6 +54,64 @@ jobs:
           ref: 4bb3b6ed49fa6f675b239a8a4efe63b07befb471
           path: reference/debai
           persist-credentials: false
+      - name: Checkout pinned K5 kernel source
+        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        uses: actions/checkout@v4
+        with:
+          repository: zalexdev/linux-um-arm64
+          ref: 32e5e10b81d8882bdaf77b71e4106a941840c750
+          path: kernel
+          persist-credentials: false
+      - name: Build experimental K5 kernel with DebAI VirtIO driver
+        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        working-directory: kernel
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" >/dev/null
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          TOOL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cat > "$RUNNER_TEMP/clang-no-pie" <<EOF
+          #!/bin/sh
+          REAL="$TOOL/aarch64-linux-android30-clang"
+          for a in "\$@"; do case "\$a" in -c|-E|-S|-M|-MM) exec "\$REAL" "\$@";; esac; done
+          exec "\$REAL" "\$@" -no-pie
+          EOF
+          chmod +x "$RUNNER_TEMP/clang-no-pie"
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
+          scripts/config --enable STATIC_LINK --enable UML_NET_VECTOR --enable IPV6
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
+          ../reference/debai/scripts/uml-kernel-variant.sh K5 .
+          for o in NAMESPACES USER_NS PID_NS NET_NS IPC_NS UTS_NS CGROUPS SECCOMP SECCOMP_FILTER FUSE_FS SQUASHFS SQUASHFS_XATTR SQUASHFS_ZLIB SQUASHFS_ZSTD SQUASHFS_XZ SQUASHFS_LZ4 SQUASHFS_LZO OVERLAY_FS BLK_DEV_LOOP MEMCG CGROUP_PIDS SMP CPUSETS VIRTIO VIRTIO_UML VIRTIO_DEBAI_WL STATIC_LINK LD_SCRIPT_STATIC UML_NET_VECTOR IPV6; do
+            grep -q "^CONFIG_${o}=y" .config || { echo "CONFIG_${o} missing from K5"; exit 1; }
+          done
+          grep -q "^CONFIG_NR_CPUS=4$" .config
+          grep -q "^CONFIG_HZ=100$" .config
+          grep -q "VIRTIO_ID_DEBAI_WL 0xDEBA1001" include/uapi/linux/debai_wl.h
+          test -s drivers/virtio/virtio_debai_wl.c
+          sed -i 's/-Wl,-n -Wl,--no-rosegment -static/-Wl,--no-rosegment -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -static/' arch/um/kernel/skas/Makefile
+          grep -q 'max-page-size=16384' arch/um/kernel/skas/Makefile
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)"
+          find . -maxdepth 8 -name stub_exe -type f -print -exec cp {} ../libumlstub-k5.so \;
+          test -s linux
+          test -s ../libumlstub-k5.so
+          cp linux ../libuml-k5.so
+          for binary in ../libuml-k5.so ../libumlstub-k5.so; do
+            file "$binary"
+            llvm-strip "$binary" || true
+            "$TOOL/llvm-readelf" -h "$binary" | grep -q "Type:.*EXEC"
+            ! "$TOOL/llvm-readelf" -l "$binary" | grep -q INTERP
+            ! "$TOOL/llvm-readelf" -d "$binary" 2>/dev/null | grep -q NEEDED
+            for align in $("$TOOL/llvm-readelf" -lW "$binary" | awk '$1 == "LOAD" { print $NF }'); do
+              [ "$((align))" -ge 16384 ] || { echo "LOAD alignment below 16 KiB: $align"; exit 1; }
+            done
+          done
+          install -m 755 ../libuml-k5.so app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          install -m 755 ../libumlstub-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          cp .config ../K5.config
+          sha256sum ../libuml-k5.so ../libumlstub-k5.so > ../uml-binaries-K5.sha256
+          sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > ../apkarchy-k5-payload.sha256
       - name: Set up Rust for Android ARM64
         if: github.ref == 'refs/heads/feat/g2-virtio-debai'
         uses: dtolnay/rust-toolchain@stable
@@ -88,7 +146,16 @@ jobs:
             echo "uml_kernel_release=uml-kernel-k3-v1"
             echo "uml_kernel_delivery=downloaded precompiled from GitHub Release"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_variant=K3"
+            if [ "${GITHUB_REF}" = "refs/heads/feat/g2-virtio-debai" ]; then
+              echo "kernel_variant=K3-default+K5-experimental"
+              echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
+              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@4bb3b6ed49fa6f675b239a8a4efe63b07befb471"
+              cat uml-binaries-K5.sha256
+              cat apkarchy-k5-payload.sha256
+              sha256sum K5.config
+            else
+              echo "kernel_variant=K3"
+            fi
             echo "g2_transport_payload=${{ github.ref == 'refs/heads/feat/g2-virtio-debai' && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
               echo "g2_reference=Ruraam/DebAI-Launcher@4bb3b6ed49fa6f675b239a8a4efe63b07befb471"
@@ -142,6 +209,9 @@ jobs:
             apkarchy-provenance.txt
             apkarchy-payload.sha256
             g2-transport.sha256
+            uml-binaries-K5.sha256
+            apkarchy-k5-payload.sha256
+            K5.config
             apkarchy-debug.apk.sha256
           if-no-files-found: error
           retention-days: 30
