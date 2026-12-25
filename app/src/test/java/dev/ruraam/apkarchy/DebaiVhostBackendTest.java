@@ -23,7 +23,7 @@ public final class DebaiVhostBackendTest {
     @Test
     public void parsesSlotControlFrame() throws Exception {
         DebaiVhostBackend.ControlMessage message =
-                DebaiVhostBackend.parseControlLine("slot 7 65536 4096 1 18446744073709551615 3 42");
+                DebaiVhostBackend.parseControlLine("slot2 7 65536 4096 1 18446744073709551615 3 42");
 
         assertEquals(DebaiVhostBackend.ControlMessage.SLOT, message.type);
         assertEquals(7L, message.a);
@@ -43,18 +43,18 @@ public final class DebaiVhostBackendTest {
     @Test
     public void acceptsLastUapiSlot() throws Exception {
         DebaiVhostBackend.ControlMessage message =
-                DebaiVhostBackend.parseControlLine("slot 63 65536 4096 1 1 0 1");
+                DebaiVhostBackend.parseControlLine("slot2 63 65536 4096 1 1 0 1");
         assertEquals(63L, message.a);
     }
 
     @Test(expected = IOException.class)
     public void rejectsSlotOutsideUapiLimit() throws Exception {
-        DebaiVhostBackend.parseControlLine("slot 64 65536 4096 1 1 0 1");
+        DebaiVhostBackend.parseControlLine("slot2 64 65536 4096 1 1 0 1");
     }
 
     @Test(expected = IOException.class)
     public void rejectsMalformedSlotContiguityFlag() throws Exception {
-        DebaiVhostBackend.parseControlLine("slot 1 4096 4096 true 1 0 1");
+        DebaiVhostBackend.parseControlLine("slot2 1 4096 4096 true 1 0 1");
     }
 
     @Test(expected = IOException.class)
@@ -83,7 +83,7 @@ public final class DebaiVhostBackendTest {
     @Test
     public void rejectsSlotWithoutFrameSequence() throws Exception {
         try {
-            DebaiVhostBackend.parseControlLine("slot 1 4096 4096 1 1 0");
+            DebaiVhostBackend.parseControlLine("slot2 1 4096 4096 1 1 0");
             fail("missing frame sequence must be rejected");
         } catch (IOException expected) {
             assertTrue(expected.getMessage().contains("malformed"));
@@ -93,7 +93,7 @@ public final class DebaiVhostBackendTest {
     @Test
     public void rejectsZeroFrameSequence() throws Exception {
         try {
-            DebaiVhostBackend.parseControlLine("slot 1 4096 4096 1 1 0 0");
+            DebaiVhostBackend.parseControlLine("slot2 1 4096 4096 1 1 0 0");
             fail("zero frame sequence must be rejected");
         } catch (IOException expected) {
             assertTrue(expected.getMessage().contains("sequence"));
