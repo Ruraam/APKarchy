@@ -19,8 +19,10 @@ on:
 permissions:
   contents: write
 
+# Each immutable image build gets its own concurrency group. A stale build
+# from an older source revision must not block a corrected guest image.
 concurrency:
-  group: apkarchy-arch-guest-${{ github.ref }}
+  group: apkarchy-arch-guest-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -51,7 +53,6 @@ jobs:
             echo "compressed_format=gzip"
             echo "compressed_sha256=$(awk '{print $1}' guest/rootfs.btrfs.gz.sha256)"
           } > guest/release-provenance.txt
-          compressed_bytes="$(stat -c %s guest/rootfs.btrfs.gz)"
           split -b 1800M -d -a 3 guest/rootfs.btrfs.gz guest/rootfs.btrfs.gz.part-
           (
             cd guest
