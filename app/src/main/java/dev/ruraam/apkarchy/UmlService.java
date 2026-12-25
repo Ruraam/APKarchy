@@ -533,8 +533,19 @@ public final class UmlService extends Service {
             long length = input.length();
             if (length < offset) offset = 0L; // Guest agent restarted and truncated its log.
             input.seek(offset);
-            String line;
-            while ((line = input.readLine()) != null) {
+            while (true) {
+                long lineStart = input.getFilePointer();
+                String line = input.readLine();
+                if (line == null) break;
+                long lineEnd = input.getFilePointer();
+                if (lineEnd > lineStart) {
+                    input.seek(lineEnd - 1);
+                    if (input.read() != '\n') {
+                        // Do not mirror a partially written final line; retry it next poll.
+                        input.seek(lineStart);
+                        break;
+                    }
+                }
                 appendLogLine(destination, "DEBAI_AGENT: " + line);
             }
             return input.getFilePointer();
