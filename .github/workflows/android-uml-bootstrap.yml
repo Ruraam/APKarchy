@@ -79,6 +79,11 @@ jobs:
           exec "\$REAL" "\$@" -no-pie
           EOF
           chmod +x "$RUNNER_TEMP/clang-no-pie"
+          export CC="$RUNNER_TEMP/clang-no-pie"
+          export CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30
+          export HOSTCC=clang
+          export HOSTCXX=clang++
+          export PATH="$TOOL:$PATH"
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
           scripts/config --enable STATIC_LINK --enable UML_NET_VECTOR --enable IPV6
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
@@ -150,6 +155,7 @@ jobs:
               echo "kernel_variant=K3-default+K5-experimental"
               echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
               echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@4bb3b6ed49fa6f675b239a8a4efe63b07befb471"
+              sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
               cat uml-binaries-K5.sha256
               cat apkarchy-k5-payload.sha256
               sha256sum K5.config
