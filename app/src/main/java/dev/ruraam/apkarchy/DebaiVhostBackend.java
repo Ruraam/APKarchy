@@ -125,7 +125,7 @@ final class DebaiVhostBackend {
                 return new ControlMessage(ControlMessage.MEMORY, gpa, length, offset,
                         false, 0, 0, 0);
             }
-            if (p.length == 8 && "slot".equals(p[0])) {
+            if (p.length == 8 && "slot2".equals(p[0])) {
                 long id = Long.parseUnsignedLong(p[1]);
                 long gpa = Long.parseUnsignedLong(p[2]);
                 long size = Long.parseUnsignedLong(p[3]);
