@@ -37,6 +37,7 @@ import java.util.regex.Pattern;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
+    public static final String ACTION_START_K5 = "dev.ruraam.apkarchy.action.START_K5";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
@@ -44,6 +45,8 @@ public final class UmlService extends Service {
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
+    private volatile DebaiVhostBackend debaiBackend;
+    private volatile DebaiMemoryBridge debaiBridge;
     private volatile boolean stopRequested;
 
     private volatile long stopRequestedAtMs;
@@ -239,9 +242,11 @@ public final class UmlService extends Service {
             return START_NOT_STICKY;
         }
         stopRequested = false;
+        final String kernelVariant = ACTION_START_K5.equals(action)
+                ? UmlKernelCommand.KERNEL_K5 : UmlKernelCommand.KERNEL_K3;
         startForegroundCompat();
         setState("starting");
-        worker.execute(() -> startGuest(startId));
+        worker.execute(() -> startGuest(startId, kernelVariant));
         return START_NOT_STICKY;
     }
 
@@ -287,7 +292,7 @@ public final class UmlService extends Service {
         }
     }
 
-    private void startGuest(int startId) {
+    private void startGuest(int startId, String kernelVariant) {
         File logs = new File(getFilesDir(), "logs");
         File log = logFile();
         long startedAt = SystemClock.elapsedRealtime();
@@ -311,12 +316,51 @@ public final class UmlService extends Service {
             resetHostfs(runtime);
             requireBtrfs(guest);
 
+            String vhostSocket = null;
+            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+                final DebaiVhostBackend[] backendHolder = new DebaiVhostBackend[1];
+                DebaiMemoryBridge bridge = new DebaiMemoryBridge((slotId, frameSequence) -> {
+                    DebaiVhostBackend active = backendHolder[0];
+                    if (active == null) throw new IllegalStateException("DebAI backend is not initialized");
+                    active.releaseSlot(slotId, frameSequence);
+                }, new DebaiMemoryBridge.FrameListener() {
+                    @Override public void onFrame(DebaiMemoryBridge.Frame frame) {
+                        try {
+                            appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
+                                    + frame.layout.slotId + " seq=" + frame.frameSequence
+                                    + " size=" + frame.layout.size
+                                    + " action=release-without-surface");
+                        } finally {
+                            // G2 transport qualification is deliberately headless. Do not
+                            // claim graphical presentation until a Surface lifecycle is wired.
+                            frame.close();
+                        }
+                    }
+
+                    @Override public void onRejected(long slotId, long frameSequence, String reason) {
+                        appendLogLine(log, "APKARCHY_DEBAI_FRAME_REJECTED slot=" + slotId
+                                + " seq=" + frameSequence + " reason=" + reason);
+                    }
+
+                    @Override public void onFailure(String reason) {
+                        appendLogLine(log, "APKARCHY_DEBAI_BRIDGE_FAILED=" + reason);
+                    }
+                });
+                DebaiVhostBackend backend = new DebaiVhostBackend(nativeDir, runtime, log, bridge);
+                backendHolder[0] = backend;
+                debaiBridge = bridge;
+                debaiBackend = backend;
+                backend.start();
+                vhostSocket = DebaiVhostBackend.socketPaths(runtime)[0].getAbsolutePath();
+                appendLogLine(log, "APKARCHY_DEBAI_BACKEND_READY=1 socket=" + vhostSocket);
+            }
+
             int memoryMib = 512; // Initial Arch + systemd qualification budget.
             int cpus = UmlKernelCommand.DEFAULT_CPUS;
             boolean seccompRequested = true;
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log,
-                    UmlKernelCommand.KERNEL_K3, null));
+                    kernelVariant, vhostSocket));
 
             StringBuilder prelude = new StringBuilder();
             prelude.append("APKARCHY_SESSION_START utc=").append(utcNow()).append('\n');
@@ -330,6 +374,8 @@ public final class UmlService extends Service {
             prelude.append("APKARCHY_CPUS_REQUESTED=").append(cpus).append('\n');
             prelude.append("APKARCHY_SECCOMP_REQUESTED=").append(seccompRequested).append('\n');
             prelude.append("APKARCHY_MODE_REQUESTED=").append(command.requestedMode).append('\n');
+            prelude.append("APKARCHY_KERNEL_VARIANT=").append(kernelVariant).append('\n');
+            prelude.append("APKARCHY_DEBAI_BACKEND=").append(UmlKernelCommand.KERNEL_K5.equals(kernelVariant)).append('\n');
             boolean tmpIsTmpfs = isTmpfs(command.tmpDir);
             prelude.append("APKARCHY_TMPDIR=").append(command.tmpDir.getAbsolutePath()).append('\n');
             prelude.append("APKARCHY_TMPDIR_IS_TMPFS=").append(tmpIsTmpfs).append('\n');
@@ -442,6 +488,7 @@ public final class UmlService extends Service {
             setState("error");
         } finally {
             closeGuestConsole("service-stopped");
+            closeDebaiTransport();
             Process current = process;
             if (current != null && current.isAlive()) {
                 current.destroy();
@@ -450,6 +497,15 @@ public final class UmlService extends Service {
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
         }
+    }
+
+    private void closeDebaiTransport() {
+        DebaiMemoryBridge bridge = debaiBridge;
+        debaiBridge = null;
+        if (bridge != null) bridge.close();
+        DebaiVhostBackend backend = debaiBackend;
+        debaiBackend = null;
+        if (backend != null) backend.stop();
     }
 
     private File logFile() {
@@ -831,6 +887,7 @@ public final class UmlService extends Service {
     public void onDestroy() {
         stopRequested = true;
         closeGuestConsole("service-destroyed");
+        closeDebaiTransport();
         Process current = process;
         if (current != null && current.isAlive()) {
             appendLogLine(logFile(), "APKARCHY_SERVICE_DESTROY pid=" + safePid(current));
