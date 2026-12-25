@@ -125,7 +125,7 @@ final class UmlKernelCommand {
         command.add("rw");
         command.add("init=" + config.init);
         command.add("con=null");
-        command.add("con0=fd:0,fd:1");
+        command.add("con1=fd:0,fd:1");
         // Console 0 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
         if (KERNEL_K5.equals(config.kernelVariant)) {
