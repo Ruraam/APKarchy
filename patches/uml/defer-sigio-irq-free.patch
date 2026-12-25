@@ -20,6 +20,7 @@ index 0000000..0000000 100644
 +
 +static void free_irqs_workfn(struct work_struct *work)
  {
++	(void)work;
 -	struct chan *chan;
 -	LIST_HEAD(list);
 -	struct list_head *ele;
