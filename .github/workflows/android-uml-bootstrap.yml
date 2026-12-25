@@ -17,7 +17,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-guest:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-arch-guest.yml
+
   build-uml-apk:
+    needs: build-guest
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -171,6 +177,9 @@ jobs:
           readelf -d app/src/main/assets/debai-wl/debai-wl-agent 2>&1 | grep -q 'There is no dynamic section'
           sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
       - name: Write Android build provenance
+        env:
+          GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
+          GUEST_IMAGE_SHA256: ${{ needs.build-guest.outputs.release_sha256 }}
         run: |
           if [ ! -f g2-transport.sha256 ]; then : > g2-transport.sha256; fi
           {
@@ -195,8 +204,8 @@ jobs:
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
-            echo "guest_release_tag=arch-rootfs-51654181280"
-            echo "guest_image_sha256=5d44877818af759de49d6c0b9a886abc132e623c98017da8d4a8fca9e545f0a7"
+            echo "guest_release_tag=$GUEST_RELEASE_TAG"
+            echo "guest_image_sha256=$GUEST_IMAGE_SHA256"
             echo "guest_payload_not_bundled=true"
             cat uml-binaries.sha256
             cat apkarchy-payload.sha256
@@ -211,8 +220,14 @@ jobs:
         with:
           gradle-version: "8.13"
       - name: Run UML command contract tests
+        env:
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Build APKarchy debug APK
+        env:
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and payload
         run: |
