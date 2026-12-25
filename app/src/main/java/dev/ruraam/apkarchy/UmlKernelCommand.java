@@ -85,7 +85,7 @@ final class UmlKernelCommand {
         }
         if (KERNEL_K5.equals(config.kernelVariant) && (config.vhostUserSocket == null
                 || !new File(config.vhostUserSocket).isAbsolute()
-                || config.vhostUserSocket.indexOf('\\n') >= 0
+                || config.vhostUserSocket.indexOf('\n') >= 0
                 || config.vhostUserSocket.indexOf(' ') >= 0)) {
             throw new IllegalArgumentException("K5 requires an absolute vhost-user socket path without whitespace");
         }
