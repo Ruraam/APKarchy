@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: a48c6b9eb0b510a4ff6a23d212c84f564ae5d166
+          ref: 87206f9af718f0bc7c676251ba25210a401448e7
           path: reference/debai
           persist-credentials: false
       - name: Verify pinned DebAI release ABI v2 source
@@ -166,7 +166,7 @@ jobs:
             if [ "${GITHUB_REF}" = "refs/heads/feat/g2-virtio-debai" ]; then
               echo "kernel_variant=K3-default+K5-experimental"
               echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@a48c6b9eb0b510a4ff6a23d212c84f564ae5d166"
+              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@87206f9af718f0bc7c676251ba25210a401448e7"
               sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
               cat uml-binaries-K5.sha256
               cat apkarchy-k5-payload.sha256
@@ -176,7 +176,7 @@ jobs:
             fi
             echo "g2_transport_payload=${{ github.ref == 'refs/heads/feat/g2-virtio-debai' && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@a48c6b9eb0b510a4ff6a23d212c84f564ae5d166"
+              echo "g2_reference=Ruraam/DebAI-Launcher@87206f9af718f0bc7c676251ba25210a401448e7"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
