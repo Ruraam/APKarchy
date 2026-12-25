@@ -10,7 +10,7 @@ index 0000000..0000000 100644
  #include <linux/tty_flip.h>
  #include "chan.h"
  #include <os.h>
-@@ -215,6 +216,8 @@
+@@ -215,27 +216,52 @@
  static DEFINE_RAW_SPINLOCK(irqs_to_free_lock);
  static LIST_HEAD(irqs_to_free);
  
