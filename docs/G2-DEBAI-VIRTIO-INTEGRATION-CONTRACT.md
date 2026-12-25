@@ -1,0 +1,89 @@
+# G2 — DebAI VirtIO / vhost-user integration contract
+
+Status: implementation preparation; no graphical session is enabled by this document.
+
+## Scope and invariants
+
+- Keep the existing K3/K4 kernel path as the stable default.
+- K5 is an isolated experimental kernel variant carrying `virtio_debai_wl`.
+- Do not start Hyprland or any Omarchy graphical session until the G2 transport is qualified on the S24+.
+- Do not use Waypipe, X11, VNC, PRoot, root, or a terminal PTY as the graphical transport.
+- Do not report `Omarchy démarré` until `APKARCHY_OMARCHY_SESSION_READY` is observed. UML/systemd readiness alone is not graphical readiness.
+- The guest rootfs remains independent of the Android kernel and is not modified by the transport bring-up.
+
+## Pinned implementation reference
+
+Repository: [Ruraam/DebAI-Launcher](https://github.com/Ruraam/DebAI-Launcher/tree/feat/debai-direct-spike)
+
+- Reference snapshot: `3ac306e3765f765ef7c8c8dc1658cb256e191491` (workflow packaging change); driver and backend source at branch `feat/debai-direct-spike`.
+- Kernel patch: `patches/uml/debai-wl-g1.patch`.
+- VirtIO device ID: `0xDEBA1001` (`VIRTIO_ID_DEBAI_WL`).
+- Guest device node: `/dev/debai-wl`.
+- Kernel UAPI: `include/uapi/linux/debai_wl.h`.
+- Android backend: `host/vhost` (Rust vhost-user backend).
+- Android process/socket controller: `DirectVhost.kt`.
+- Guest Wayland agent: `guest/debai-wl/agent.c`.
+- Android Wayland image bridge: `DirectImage.kt`.
+
+## Required boot ordering
+
+1. Prepare private runtime directory and remove stale vhost/control sockets.
+2. Start the Android ARM64 `libdebaivhost.so` process with two filesystem Unix sockets:
+   - vhost-user socket: `vhost.sock`
+   - control socket: `vhost-ctl.sock`
+3. Wait until the backend has accepted the control connection and the vhost-user socket exists.
+4. Start UML K5 with the exact device argument:
+   `virtio_uml.device=<absolute-vhost-socket-path>:0xDEBA1001`
+5. Kernel `virtio_uml` connects to the vhost-user socket; `virtio_debai_wl` probes and creates `/dev/debai-wl`.
+6. Confirm the guest device exists and responds to the version-1 ioctl ABI before launching the guest agent.
+7. Start the guest agent from APKarchy hostfs and connect its Wayland socket to the Android compositor bridge.
+8. Only after buffer exchange, input, release and shutdown checks pass may the graphical transport be marked qualified.
+
+If backend startup fails, K5 must not silently continue as if graphics were available. The caller must stop the partially started backend and report a transport-specific failure.
+
+## vhost-user memory/control contract
+
+The Rust backend exports two virtqueues (`ctrl`, `event`) and negotiates `VIRTIO_F_VERSION_1`. Its control socket emits:
+
+- `mem <guest-physical-start> <region-length> <file-offset>\n` with the corresponding guest RAM file descriptor passed via SCM_RIGHTS.
+- `slot <id> <guest-physical-address> <size> <contiguous-0-or-1> <FNV-hash> <flags>\n` for completed slot operations.
+
+The Android side must preserve FD-to-message association, duplicate received FDs before retaining them, map only validated guest-memory ranges, and close mappings/FDs on region replacement and backend shutdown.
+
+The current reference `DirectImage` rejects non-contiguous slots, out-of-range guest addresses, non-16-KiB-aligned file offsets, invalid geometry and hash mismatches. Keep equivalent bounds checks in APKarchy.
+
+## Kernel artifact contract
+
+APKarchy expects the Android ARM64 UML payload as:
+
+- `libuml.so`
+- `libumlstub.so`
+
+Both must be executable, static/no-interpreter, and have ELF PT_LOAD alignment of at least 16 KiB. K5 must additionally prove:
+
+- `CONFIG_VIRTIO=y`
+- `CONFIG_VIRTIO_UML=y`
+- `CONFIG_VIRTIO_DEBAI_WL=y`
+- `CONFIG_NR_CPUS=4`
+- UAPI device ID matches `0xDEBA1001`
+- `drivers/virtio/virtio_debai_wl.c` is present in the built source tree.
+
+The K5 binaries must remain a separately pinned experimental payload. Never overwrite the K3 release or replace APKarchy's stable native libraries until the K5 artifact, provenance, APK packaging and rollback path have all been verified.
+
+## APKarchy implementation sequence
+
+- [ ] Add an explicit experimental kernel selection; default remains K3.
+- [ ] Add a lifecycle-managed Android vhost-user backend process with deterministic socket readiness and teardown.
+- [ ] Pass the vhost-user socket and device ID to UML only when K5 is selected.
+- [ ] Port the guest UAPI/agent and install the ARM64 agent into hostfs with a pinned checksum.
+- [ ] Port the shared-memory mapping and Wayland bridge with FD lifetime and bounds validation.
+- [ ] Add host-side protocol tests for memory-FD transfer, fragmented control messages, slot bounds, hash mismatch, disconnect and cleanup.
+- [ ] Build and inspect the APK payload; verify K3 remains unchanged.
+- [ ] Run S24+ hardware qualification for guest device probe, buffer presentation, touch/input, repeated updates, memory pressure and clean stop.
+- [ ] Keep Hyprland/Omarchy graphical startup blocked until all preceding G2 checks pass.
+
+## Known qualification limits
+
+The reference implementation demonstrates a guest-RAM-to-Android shared-memory path, not end-to-end zero-copy rendering. The `DirectImage` route uses Wayland shared-memory buffers; copies may still occur in the agent, compositor, or display pipeline. Performance claims must be based on measured frame latency, CPU load, memory bandwidth and dropped frames on the target device.
+
+The documented historical S24+ window/latency result is evidence from the reference project only. It is not a new APKarchy qualification result.
