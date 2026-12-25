@@ -636,7 +636,7 @@ public final class UmlService extends Service {
             }
             try (FileOutputStream out = new FileOutputStream(installedDigest, false)) {
                 out.write(expectedDigest.getBytes(StandardCharsets.US_ASCII));
-                out.write('\\n');
+                out.write('\n');
                 out.getFD().sync();
             }
             return image;
