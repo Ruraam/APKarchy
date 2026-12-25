@@ -43,6 +43,7 @@ public final class UmlKernelCommandTest {
         assertEquals(new File(config.nativeDir, "libuml.so").getAbsolutePath(), result.command.get(0));
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub.so").getAbsolutePath()));
         assertFalse(result.command.stream().anyMatch(arg -> arg.startsWith("virtio_uml.device=")));
+        assertFalse(result.command.contains("con2=pts"));
     }
 
     @Test
@@ -57,6 +58,8 @@ public final class UmlKernelCommandTest {
         assertEquals(new File(config.nativeDir, "libuml-k5.so").getAbsolutePath(), result.command.get(0));
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub-k5.so").getAbsolutePath()));
         assertTrue(result.command.contains("virtio_uml.device=" + socket + ":" + UmlKernelCommand.DEBAI_WL_VIRTIO_ID));
+        assertTrue(result.command.contains("con2=pts"));
+        assertTrue(result.command.contains("con1=pts"));
     }
 
     @Test(expected = IllegalArgumentException.class)
