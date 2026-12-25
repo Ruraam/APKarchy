@@ -150,6 +150,8 @@ public final class MainActivity extends Activity {
         File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
         File kernel = new File(nativeDir, "libuml.so");
         File stub = new File(nativeDir, "libumlstub.so");
+        File kernelK5 = new File(nativeDir, "libuml-k5.so");
+        File stubK5 = new File(nativeDir, "libumlstub-k5.so");
         File log = new File(getFilesDir(), "logs/uml.log");
         String state = prefs.getString("state", "stopped");
         String pid = prefs.getString("pid", "-");
@@ -159,6 +161,8 @@ public final class MainActivity extends Activity {
         s.append("ABI : ").append(Build.SUPPORTED_ABIS[0]).append('\n');
         s.append("Noyau UML : ").append(kernel.canExecute() ? "présent" : "absent").append('\n');
         s.append("Stub UML : ").append(stub.canExecute() ? "présent" : "absent").append('\n');
+        s.append("Noyau K5 expérimental : ").append(kernelK5.canExecute() ? "présent" : "absent").append('\n');
+        s.append("Stub K5 expérimental : ").append(stubK5.canExecute() ? "présent" : "absent").append('\n');
         s.append("État : ").append(state).append('\n');
         s.append("PID : ").append(pid).append('\n');
         s.append("Code de sortie : ").append(exit.isEmpty() ? "(aucun)" : exit).append('\n');
