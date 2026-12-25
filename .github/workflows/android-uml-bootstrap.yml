@@ -98,11 +98,14 @@ jobs:
           export HOSTCXX=clang++
           export PATH="$TOOL:$PATH"
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
-          scripts/config --enable STATIC_LINK --enable UML_NET_VECTOR --enable IPV6
-          scripts/config --enable BTRFS_FS --enable BLK_DEV_UBD --enable HOSTFS --enable PROC_FS --enable SYSFS --enable DEVTMPFS --enable DEVPTS_FS --enable TMPFS --enable FUSE_FS --enable SQUASHFS --enable SQUASHFS_XATTR --enable SQUASHFS_ZLIB --enable SQUASHFS_ZSTD --enable SQUASHFS_XZ --enable SQUASHFS_LZ4 --enable SQUASHFS_LZO --enable NAMESPACES --enable USER_NS --enable PID_NS --enable NET_NS --enable IPC_NS --enable UTS_NS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable SECCOMP --enable SECCOMP_FILTER --enable ZRAM --enable ZRAM_BACKEND_LZ4 --enable ZRAM_DEF_COMP_LZ4 --enable OVERLAY_FS
-          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
+          # K5 is the proven K3 recipe plus the DebAI VirtIO driver. Keep this
+          # list byte-for-byte aligned with .github/workflows/uml-kernel.yml.
           ../reference/debai/scripts/uml-kernel-variant.sh K5 .
-          for o in NAMESPACES USER_NS PID_NS NET_NS IPC_NS UTS_NS MOUNT_NS CGROUPS CGROUP_PIDS MEMCG SECCOMP SECCOMP_FILTER FUSE_FS SQUASHFS SQUASHFS_XATTR SQUASHFS_ZLIB SQUASHFS_ZSTD SQUASHFS_XZ SQUASHFS_LZ4 SQUASHFS_LZO BTRFS_FS BLK_DEV_UBD HOSTFS PROC_FS SYSFS DEVTMPFS DEVPTS_FS TMPFS ZRAM ZRAM_BACKEND_LZ4 ZRAM_DEF_COMP_LZ4 ZSMALLOC OVERLAY_FS BLK_DEV_LOOP SMP CPUSETS VIRTIO VIRTIO_UML VIRTIO_DEBAI_WL STATIC_LINK LD_SCRIPT_STATIC UML_NET_VECTOR IPV6; do
+          scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
+          # Explicit user-requested K5 addition; not part of the K3 baseline.
+          scripts/config --enable ZRAM --enable ZRAM_BACKEND_LZ4 --enable ZRAM_DEF_COMP_LZ4
+          make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ olddefconfig
+          for o in NAMESPACES USER_NS PID_NS NET_NS IPC_NS UTS_NS CGROUPS CGROUP_PIDS MEMCG SECCOMP SECCOMP_FILTER FUSE_FS SQUASHFS SQUASHFS_XATTR SQUASHFS_ZLIB SQUASHFS_ZSTD SQUASHFS_XZ SQUASHFS_LZ4 SQUASHFS_LZO OVERLAY_FS BLK_DEV_LOOP CPUSETS SMP BTRFS_FS BLK_DEV_UBD DEVTMPFS DEVTMPFS_MOUNT PROC_FS SYSFS TMPFS UNIX98_PTYS INOTIFY_USER SIGNALFD TIMERFD EPOLL FHANDLE AUTOFS_FS TMPFS_POSIX_ACL TMPFS_XATTR ZRAM ZRAM_BACKEND_LZ4 ZRAM_DEF_COMP_LZ4 ZSMALLOC VIRTIO VIRTIO_UML VIRTIO_DEBAI_WL STATIC_LINK; do
             grep -q "^CONFIG_${o}=y" .config || { echo "CONFIG_${o} missing from K5"; exit 1; }
           done
           grep -q "^CONFIG_NR_CPUS=4$" .config
