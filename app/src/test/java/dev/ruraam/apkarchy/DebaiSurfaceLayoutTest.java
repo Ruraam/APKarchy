@@ -23,9 +23,9 @@ public class DebaiSurfaceLayoutTest {
                 () -> DebaiSurfaceLayout.validate(100, 50, 400, 19_999));
     }
 
-    @Test public void rejectsFramesAboveAgentSlotLimit() {
+    @Test public void rejectsFramesAboveSurfaceLimit() {
         assertThrows(IllegalArgumentException.class,
-                () -> DebaiSurfaceLayout.validate(4096, 4096, 16384, 16384L * 4096L));
+                () -> DebaiSurfaceLayout.validate(4097, 4096, 4097 * 4, (long) 4097 * 4 * 4096));
     }
 
     @Test public void rejectsDimensionsAboveProtocolLimit() {
