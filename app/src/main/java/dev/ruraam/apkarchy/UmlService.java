@@ -333,7 +333,13 @@ public final class UmlService extends Service {
                         } finally {
                             // G2 transport qualification is deliberately headless. Do not
                             // claim graphical presentation until a Surface lifecycle is wired.
-                            frame.close();
+                            try {
+                                frame.close();
+                            } catch (RuntimeException e) {
+                                appendLogLine(log, "APKARCHY_DEBAI_RELEASE_FAILED slot="
+                                        + frame.layout.slotId + " seq=" + frame.frameSequence
+                                        + " error=" + e.getMessage());
+                            }
                         }
                     }
 
