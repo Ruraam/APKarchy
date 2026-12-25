@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - feat/omarchy-463-arm64-rootfs
-      - feat/g2-virtio-debai
   workflow_call:
     outputs:
       release_tag:
