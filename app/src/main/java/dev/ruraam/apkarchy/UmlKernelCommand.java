@@ -149,9 +149,8 @@ final class UmlKernelCommand {
         builder.environment().put("TMPDIR", tmp.getAbsolutePath());
         builder.environment().put("HOME", config.runtimeDir.getAbsolutePath());
         builder.redirectErrorStream(true);
-        if (config.logFile != null) {
-            builder.redirectOutput(ProcessBuilder.Redirect.appendTo(config.logFile));
-        }
+        // Keep UML stdout piped to the service: console0 is fd:0/fd:1.
+        // UmlService mirrors this stream to the persistent log.
 
         String requestedMode = config.seccomp ? "seccomp" : "ptrace";
         return new Result(builder, command, requestedMode, tmp, hostfs);
