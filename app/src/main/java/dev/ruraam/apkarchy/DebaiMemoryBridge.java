@@ -1,0 +1,173 @@
+package dev.ruraam.apkarchy;
+
+import android.os.ParcelFileDescriptor;
+
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Joins the vhost control stream to guest-RAM mappings and validated image slots.
+ *
+ * A delivered Frame owns a memory lease. The presenter must close it only after the
+ * corresponding wl_buffer release event; closing also returns the slot to the guest agent.
+ */
+final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseable {
+    interface SlotReleaser {
+        void release(long slotId);
+    }
+
+    interface FrameListener {
+        /** Ownership transfers to the listener. It must close the frame after buffer release. */
+        void onFrame(Frame frame);
+        void onRejected(long slotId, String reason);
+        void onFailure(String reason);
+    }
+
+    static final class Frame implements AutoCloseable {
+        final DebaiSlotLayout.Frame layout;
+        private final DebaiMemoryMap.Lease lease;
+        private final SlotReleaser releaser;
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        private Frame(DebaiSlotLayout.Frame layout, DebaiMemoryMap.Lease lease,
+                      SlotReleaser releaser) {
+            this.layout = layout;
+            this.lease = lease;
+            this.releaser = releaser;
+        }
+
+        ParcelFileDescriptor duplicateDescriptor() throws IOException {
+            if (released.get()) throw new IllegalStateException("DebAI frame is already released");
+            return lease.duplicateDescriptor();
+        }
+
+        @Override public void close() {
+            if (!released.compareAndSet(false, true)) return;
+            try {
+                releaser.release(layout.slotId);
+            } catch (RuntimeException ignored) {
+                // A failed guest release must not leak the host mapping or descriptor.
+            } finally {
+                lease.close();
+            }
+        }
+    }
+
+    private final DebaiMemoryMap memory = new DebaiMemoryMap();
+    private final ExecutorService slots = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "apkarchy-debai-slots");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final SlotReleaser releaser;
+    private final FrameListener listener;
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    DebaiMemoryBridge(SlotReleaser releaser, FrameListener listener) {
+        if (releaser == null || listener == null) {
+            throw new IllegalArgumentException("Slot releaser and frame listener are required");
+        }
+        this.releaser = releaser;
+        this.listener = listener;
+    }
+
+    @Override public void onMemoryRegion(ParcelFileDescriptor descriptor, long gpa,
+                                         long length, long fileOffset) {
+        if (closed.get()) {
+            closeQuietly(descriptor);
+            return;
+        }
+        try {
+            memory.register(descriptor, gpa, length, fileOffset);
+        } catch (IOException e) {
+            listener.onFailure("Cannot register DebAI guest RAM: " + e.getMessage());
+        }
+    }
+
+    @Override public void onSlot(long id, long gpa, long size, boolean contiguous,
+                                 long hash, long flags) {
+        if (closed.get()) {
+            releaseQuietly(id);
+            return;
+        }
+        DebaiMemoryMap.Lease lease = memory.acquire(gpa, size);
+        if (lease == null) {
+            reject(id, "slot is outside a unique registered guest-RAM region");
+            return;
+        }
+        try {
+            slots.execute(() -> processSlot(id, gpa, size, contiguous, hash, flags, lease));
+        } catch (RejectedExecutionException e) {
+            lease.close();
+            reject(id, "slot processor is shutting down");
+        }
+    }
+
+    private void processSlot(long id, long gpa, long size, boolean contiguous,
+                             long expectedHash, long flags, DebaiMemoryMap.Lease lease) {
+        if (closed.get()) {
+            lease.close();
+            releaseQuietly(id);
+            return;
+        }
+        Frame frame = null;
+        try {
+            DebaiSlotLayout.Frame layout = DebaiSlotLayout.validate(id, gpa, size, contiguous,
+                    flags, lease.guestPhysicalStart(), lease.regionLength(),
+                    lease.regionFileOffset());
+            long actualHash = lease.fnv(layout.fileOffset, size);
+            if (actualHash != expectedHash) {
+                throw new IOException("FNV mismatch expected=0x"
+                        + Long.toHexString(expectedHash) + " actual=0x"
+                        + Long.toHexString(actualHash));
+            }
+            frame = new Frame(layout, lease, releaser);
+            if (closed.get()) {
+                frame.close();
+                return;
+            }
+            listener.onFrame(frame);
+            frame = null; // ownership transferred to the presenter
+        } catch (Exception e) {
+            if (frame != null) frame.close();
+            else {
+                lease.close();
+                reject(id, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            }
+        }
+    }
+
+    private void reject(long id, String reason) {
+        try {
+            listener.onRejected(id, reason);
+        } finally {
+            releaseQuietly(id);
+        }
+    }
+
+    private void releaseQuietly(long id) {
+        try { releaser.release(id); } catch (RuntimeException ignored) {}
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor descriptor) {
+        if (descriptor == null) return;
+        try { descriptor.close(); } catch (IOException ignored) {}
+    }
+
+    @Override public void onFailure(String reason) {
+        if (closed.compareAndSet(false, true)) {
+            slots.shutdown();
+            memory.close();
+            listener.onFailure(reason);
+        }
+    }
+
+    @Override public void close() {
+        if (!closed.compareAndSet(false, true)) return;
+        slots.shutdown();
+        memory.close();
+    }
+}
