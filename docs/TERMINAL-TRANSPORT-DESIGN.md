@@ -1,57 +1,39 @@
-# APKarchy — terminal transport design (spike 1)
+# APKarchy — terminal transport design
 
-Date: 2026-12-24  
-Base: `feat/android-uml-bootstrap`
+Date: 2026-12-25
+Base: `feat/g2-virtio-debai`
 
 ## Decision
 
-Start with the UML-native **console-to-host-PTY** path. Do not port DebAI's full guest supervisor/network protocol for the first interactive console.
+Use UML console 0 over the Android `Process` stdin/stdout pipes. Do not allocate a host PTY and do not attempt to open `/dev/pts/N` from the Android application.
 
-The pinned UML kernel's `arch/um/configs/arm64_defconfig` already enables:
-- `CONFIG_PTY_CHAN=y`
-- `CONFIG_TTY_CHAN=y`
-- `CONFIG_SSL=y`
-- `CONFIG_UNIX98_PTYS=y`
-
-The current UML command already sets `con=null` and `con0=fd:0,fd:1`. Add a specific override:
+The UML command keeps:
 
 ```text
-con1=pts
+con=null
+con0=fd:0,fd:1
 ```
 
-UML channel specificity means `con1` overrides the global `con=null` for console 1. UML's PTY channel allocates a host PTY, announces the slave path in the kernel log, and attaches guest console 1 to its master. The host app can open the announced `/dev/pts/N` slave path to exchange bytes with the guest's tty1/getty. The Arch guest already reports that getty on tty1 starts.
+It must not add `con1=pts`, `con2=pts`, or any other PTY-backed console.
 
-References:
-- Linux UML HOWTO, console/serial channel syntax and host PTY attachment: https://www.kernel.org/doc/html/v5.9/virt/uml/user_mode_linux.html
-- Pinned kernel's `arch/um/configs/arm64_defconfig`: PTY channel and TTY channel are enabled.
-- Pinned kernel's `arch/um/drivers/pty.c`: `pts_open()` allocates the host PTY, obtains `ptsname()`, and announces the device path.
-- DebAI-Launcher reference at `06b402588c49eb92d80a82d4ac3ca14d1dd8a5c0`: its larger supervisor protocol creates guest-side PTYs for arbitrary shell jobs. That machinery is not required merely to connect to the existing tty1/getty.
+## Host implementation
 
-## Why this first
+- `ProcessBuilder` leaves stdout connected to a pipe and merges stderr into it.
+- `UmlService` reads `Process.getInputStream()`, mirrors the bytes to the persistent UML log, and publishes decoded output to terminal listeners.
+- Terminal input is written to `Process.getOutputStream()`, which is UML console 0 stdin.
+- The service owns both streams and closes them when the UML process exits or the service is destroyed.
+- The log mirror and APKarchy diagnostic lines share a lock so concurrent writes cannot corrupt the file.
+- No PTY path parsing, host `/dev/pts` open, or PTY-not-found timeout is part of the runtime.
 
-- No kernel rebuild should be required: `PTY_CHAN` and `TTY_CHAN` are already enabled in the pinned ARM64 defconfig.
-- No new native helper, FD inheritance mechanism, socket protocol, guest daemon, or supervisor image is required for a first login console.
-- The UML process remains owned by `UmlService`; the activity only attaches to the PTY endpoint.
-- Kernel boot logs remain redirected to the existing persistent log. The PTY is a separate channel.
+## Separation from G2
 
-## Implementation boundary
-
-The first spike should:
-1. Add `con1=pts` to `UmlKernelCommand`.
-2. Detect and validate the announced `/dev/pts/N` path for console 1 in the current UML session.
-3. Open the PTY only after the guest reaches readiness, using app-private service-owned I/O streams.
-4. Expose a narrow service API for byte input and output listeners; do not expose the Android shell or host command execution.
-5. Add an Android guest-console screen with output, UTF-8 input, Enter, and Ctrl-C.
-6. Close the PTY streams when the guest exits or the service is destroyed. Keep orderly shutdown on the existing hostfs/systemd path.
-
-The first UI iteration is a line-oriented console, not yet a full VT emulator. Full-screen TUI support, ANSI cursor/alternate-screen rendering, reliable terminal resize/SIGWINCH, multiple terminal tabs, and reconnect semantics are follow-up work after the direct PTY path is proven on the S24+.
+The terminal pipe is only the interactive UML console. It is not the DebAI agent control channel. G2 agent control remains the dedicated VirtIO/vhost-user protocol and must never depend on stdin, stdout, or a PTY.
 
 ## Validation gates
 
-- CI: APK compiles and packages correctly without rebuilding UML.
-- Device: log identifies console 1's host PTY; app opens it without permission/SELinux errors.
-- Device: login prompt/output appears in the APKarchy console screen.
-- Device: typed input reaches guest tty1; verify with `id`, `uname -a`, and `cat /etc/os-release`.
-- Device: Ctrl-C interrupts a foreground command without killing UML.
-- Device: closing/reopening the console screen does not stop the guest; explicit Stop still performs the existing systemd orderly shutdown.
-- No claim of full terminal-emulator compatibility until VT/resize/TUI tests pass.
+- CI: UML command contract tests prove that console 0 uses `fd:0,fd:1` and no PTY channel is configured.
+- CI: Android unit tests and APK build pass.
+- Device: terminal output is received through the process pipe; input reaches the guest console.
+- Device: the UML log contains no `APKARCHY_TERMINAL_PTY_NOT_FOUND`, `APKARCHY_TERMINAL_OPEN_RETRY`, or PTY-open failures.
+- Device: orderly shutdown closes the pipe without a read/write error.
+- This console transport is not the graphical transport and does not qualify G2 frame exchange or Omarchy graphical startup.
