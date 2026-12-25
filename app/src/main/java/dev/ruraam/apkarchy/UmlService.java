@@ -134,7 +134,7 @@ public final class UmlService extends Service {
     }
 
     private void startGuestConsole(File log, Process owner) {
-        setTerminalStatus("connecting-stdio-console0");
+        setTerminalStatus("connecting-stdio-console1");
         Thread connector = new Thread(() -> {
             InputStream input = owner.getInputStream();
             OutputStream output = owner.getOutputStream();
@@ -148,8 +148,8 @@ public final class UmlService extends Service {
                 guestConsoleOutput = output;
                 terminalBuffer.setLength(0);
             }
-            appendLogLine(log, "APKARCHY_TERMINAL_TRANSPORT=stdio-console0");
-            setTerminalStatus("connected stdio-console0");
+            appendLogLine(log, "APKARCHY_TERMINAL_TRANSPORT=stdio-console1");
+            setTerminalStatus("connected stdio-console1");
             try (InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
                 char[] chars = new char[4096];
                 int count;
@@ -168,7 +168,7 @@ public final class UmlService extends Service {
             } finally {
                 closeGuestConsole("guest-console-closed");
             }
-        }, "apkarchy-guest-console0");
+        }, "apkarchy-guest-console1");
         connector.setDaemon(true);
         connector.start();
     }
