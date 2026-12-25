@@ -39,6 +39,13 @@ jobs:
     steps:
       - name: Checkout APKarchy
         uses: actions/checkout@v4
+      - name: Checkout pinned DebAI guest agent source
+        uses: actions/checkout@v4
+        with:
+          repository: Ruraam/DebAI-Launcher
+          ref: dbde5f2197716c35aaef3b2b83bd1284fe17c20b
+          path: reference/debai
+          persist-credentials: false
       - name: Install guest image dependencies
         run: |
           sudo apt-get update
@@ -49,7 +56,7 @@ jobs:
         id: image
         run: |
           chmod +x scripts/build-arch-guest.sh
-          sudo env APKARCHY_GUEST_OUTPUT_DIR=guest ./scripts/build-arch-guest.sh
+          sudo env APKARCHY_GUEST_OUTPUT_DIR=guest APKARCHY_DEBAI_SOURCE_DIR="$PWD/reference/debai" ./scripts/build-arch-guest.sh
           sudo chown "$(id -u):$(id -g)" guest
           gzip -1 -c guest/rootfs.btrfs > guest/rootfs.btrfs.gz
           gzip -t guest/rootfs.btrfs.gz
