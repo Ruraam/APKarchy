@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: 4bb3b6ed49fa6f675b239a8a4efe63b07befb471
+          ref: 6ba262feec28ec5053427a89e33c8f8689e6a4ca
           path: reference/debai
           persist-credentials: false
       - name: Checkout pinned K5 kernel source
