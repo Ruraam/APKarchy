@@ -409,6 +409,8 @@ public final class UmlService extends Service {
             appendLogLine(log, "APKARCHY_PROCESS_PID=" + pid);
 
             boolean systemdReadyLogged = false;
+            boolean debaiAgentReadyLogged = false;
+            File debaiAgentLog = new File(command.hostfsDir, "debai-agent.log");
             boolean shutdownFallbackTriggered = false;
             int exit;
             while (true) {
@@ -420,6 +422,12 @@ public final class UmlService extends Service {
                     systemdReadyLogged = true;
                     setState("guest-ready-systemd");
                     appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1");
+                }
+                if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)
+                        && !debaiAgentReadyLogged && debaiAgentLog.isFile()
+                        && readLog(debaiAgentLog).contains("agent listening on ")) {
+                    debaiAgentReadyLogged = true;
+                    appendLogLine(log, "APKARCHY_DEBAI_AGENT_READY=1 endpoint=/run/apkarchy/wayland-0");
                 }
                 if (stopRequested && !shutdownFallbackTriggered
                         && SystemClock.elapsedRealtime() - stopRequestedAtMs > 30000L) {
