@@ -33,7 +33,7 @@ Repository: [Ruraam/DebAI-Launcher](https://github.com/Ruraam/DebAI-Launcher/tre
    - control socket: `vhost-ctl.sock`
 3. Wait until the backend has accepted the control connection and the vhost-user socket exists.
 4. Start UML K5 with the exact device argument:
-   `virtio_uml.device=<absolute-vhost-socket-path>:0xDEBA1001`
+   `virtio_uml.device=<absolute-vhost-socket-path>:3736735745`
 5. Kernel `virtio_uml` connects to the vhost-user socket; `virtio_debai_wl` probes and creates `/dev/debai-wl`.
 6. Confirm the guest device exists and responds to the version-1 ioctl ABI before launching the guest agent.
 7. Start the guest agent from APKarchy hostfs and connect its Wayland socket to the Android compositor bridge.
@@ -68,7 +68,7 @@ Both must be executable, static/no-interpreter, and have ELF PT_LOAD alignment o
 - UAPI device ID matches `0xDEBA1001`
 - `drivers/virtio/virtio_debai_wl.c` is present in the built source tree.
 
-The K5 binaries must remain a separately pinned experimental payload. Never overwrite the K3 release or replace APKarchy's stable native libraries until the K5 artifact, provenance, APK packaging and rollback path have all been verified.
+The device ID is defined by the driver as hexadecimal `0xDEBA1001`, but UML parses the command-line field with `sscanf("%u")`; therefore the kernel argument must use decimal `3736735745`. Do not pass the hexadecimal spelling in the UML command line.\n\nThe K5 binaries must remain a separately pinned experimental payload. Never overwrite the K3 release or replace APKarchy's stable native libraries until the K5 artifact, provenance, APK packaging and rollback path have all been verified.
 
 ## APKarchy implementation sequence
 
