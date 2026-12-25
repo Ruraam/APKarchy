@@ -16,10 +16,10 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
@@ -54,8 +54,8 @@ public final class UmlService extends Service {
     private final Object terminalLock = new Object();
     private final CopyOnWriteArrayList<TerminalListener> terminalListeners = new CopyOnWriteArrayList<>();
     private final StringBuilder terminalBuffer = new StringBuilder();
-    private volatile FileInputStream guestConsoleInput;
-    private volatile FileOutputStream guestConsoleOutput;
+    private volatile InputStream guestConsoleInput;
+    private volatile OutputStream guestConsoleOutput;
     private volatile String terminalStatus = "waiting-for-guest";
 
     public interface TerminalListener {
@@ -122,8 +122,8 @@ public final class UmlService extends Service {
     }
 
     private void closeGuestConsole(String reason) {
-        FileInputStream input;
-        FileOutputStream output;
+        InputStream input;
+        OutputStream output;
         synchronized (terminalLock) {
             input = guestConsoleInput;
             output = guestConsoleOutput;
@@ -135,104 +135,43 @@ public final class UmlService extends Service {
         setTerminalStatus(reason);
     }
 
-    private static void appendTerminalDiagnostics(File log) {
-        String output = readLog(log);
-        int session = output.lastIndexOf("APKARCHY_SESSION_START utc=");
-        if (session >= 0) output = output.substring(session);
-
-        boolean console1Announced = output.contains("Virtual console 1 assigned device");
-        boolean ptyOpenFailed = output.contains("open_pts : Failed to open pts");
-        boolean ptmxFailed = output.contains("Couldn't open /dev/ptmx");
-        boolean grantFailed = output.contains("Couldn't grant pty");
-        boolean unlockFailed = output.contains("Couldn't unlock pty");
-        boolean gettyStarted = output.contains("Started Getty on tty1");
-        boolean consoleInitialized = output.contains("Console initialized on /dev/tty1");
-        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_CONSOLE1_ANNOUNCED=" + console1Announced);
-        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_PTY_OPEN_FAILED=" + ptyOpenFailed);
-        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_PTMX_FAILED=" + ptmxFailed);
-        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_GRANTPT_FAILED=" + grantFailed);
-        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_UNLOCKPT_FAILED=" + unlockFailed);
-        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_GETTY_TTY1_STARTED=" + gettyStarted);
-        appendLogLine(log, "APKARCHY_TERMINAL_DIAG_CONSOLE1_INITIALIZED=" + consoleInitialized);
-
-        String[] markers = {
-                "Virtual console 1 assigned device",
-                "open_pts : Failed to open pts",
-                "get_pty : Couldn't open /dev/ptmx",
-                "get_pty : Couldn't grant pty",
-                "get_pty : Couldn't unlock pty",
-                "Started Getty on tty1",
-                "Console initialized on /dev/tty1"
-        };
-        for (String line : output.split("\\n")) {
-            for (String marker : markers) {
-                if (line.contains(marker)) {
-                    appendLogLine(log, "APKARCHY_TERMINAL_DIAG_EVIDENCE=" + line.trim());
-                    break;
-                }
-            }
-        }
-    }
-
     private void startGuestConsole(File log, Process owner) {
-        setTerminalStatus("waiting-for-guest-tty1");
+        setTerminalStatus("connecting-stdio-console0");
         Thread connector = new Thread(() -> {
-            Pattern ptyPattern = Pattern.compile("(?im)^.*(?:console\\s+1|tty1).*?(/dev/pts/[0-9]+).*$");
-            long deadline = SystemClock.elapsedRealtime() + 60000L;
-            while (owner.isAlive() && SystemClock.elapsedRealtime() < deadline) {
-                String output = readLog(log);
-                int session = output.lastIndexOf("APKARCHY_SESSION_START utc=");
-                if (session >= 0) output = output.substring(session);
-                Matcher matcher = ptyPattern.matcher(output);
-                if (matcher.find()) {
-                    File device = new File(matcher.group(1));
-                    FileInputStream input = null;
-                    try {
-                        input = new FileInputStream(device);
-                        FileOutputStream outputStream = new FileOutputStream(device, true);
-                        synchronized (terminalLock) {
-                            if (process != owner || !owner.isAlive()) {
-                                input.close();
-                                outputStream.close();
-                                return;
-                            }
-                            guestConsoleInput = input;
-                            guestConsoleOutput = outputStream;
-                            terminalBuffer.setLength(0);
-                        }
-                        appendLogLine(log, "APKARCHY_TERMINAL_PTY=" + device.getAbsolutePath());
-                        setTerminalStatus("connected " + device.getAbsolutePath());
-                        try (InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-                            char[] chars = new char[2048];
-                            int count;
-                            while (owner.isAlive() && (count = reader.read(chars)) >= 0) {
-                                if (count > 0) publishTerminalData(new String(chars, 0, count));
-                            }
-                        } catch (IOException e) {
-                            if (owner.isAlive()) appendLogLine(log, "APKARCHY_TERMINAL_READ_FAILED=" + e);
-                        }
-                        closeGuestConsole("guest-console-closed");
-                        return;
-                    } catch (IOException e) {
-                        if (input != null) try { input.close(); } catch (IOException ignored) {}
-                        appendLogLine(log, "APKARCHY_TERMINAL_OPEN_RETRY path=" + device + " error=" + e);
-                    }
-                }
-                try { Thread.sleep(250L); } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+            InputStream input = owner.getInputStream();
+            OutputStream output = owner.getOutputStream();
+            synchronized (terminalLock) {
+                if (process != owner || !owner.isAlive()) {
+                    try { input.close(); } catch (IOException ignored) {}
+                    try { output.close(); } catch (IOException ignored) {}
                     return;
                 }
+                guestConsoleInput = input;
+                guestConsoleOutput = output;
+                terminalBuffer.setLength(0);
             }
-            if (owner.isAlive()) {
-                appendTerminalDiagnostics(log);
-                appendLogLine(log, "APKARCHY_TERMINAL_PTY_NOT_FOUND");
-                setTerminalStatus("guest-tty1-not-found");
+            appendLogLine(log, "APKARCHY_TERMINAL_TRANSPORT=stdio-console0");
+            setTerminalStatus("connected stdio-console0");
+            try {
+                byte[] bytes = new byte[8192];
+                int count;
+                while (owner.isAlive() && (count = input.read(bytes)) >= 0) {
+                    if (count == 0) continue;
+                    appendLogBytes(log, bytes, count);
+                    publishTerminalData(new String(bytes, 0, count, StandardCharsets.UTF_8));
+                }
+            } catch (IOException e) {
+                if (owner.isAlive()) {
+                    appendLogLine(log, "APKARCHY_TERMINAL_PIPE_READ_FAILED=" + e);
+                    setTerminalStatus("terminal-pipe-read-error");
+                }
+            } finally {
+                closeGuestConsole("guest-console-closed");
             }
-        }, "apkarchy-guest-tty1");
+        }, "apkarchy-guest-console0");
         connector.setDaemon(true);
         connector.start();
     }
-
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -731,16 +670,33 @@ public final class UmlService extends Service {
         appendLogLine(log, "\n===== APKARCHY SESSION =====");
     }
 
+    private static final Object LOG_LOCK = new Object();
+
     private static void appendLogBlock(File log, String text) {
-        try {
-            makeDirectory(log.getParentFile());
-            try (FileOutputStream out = new FileOutputStream(log, true)) {
-                out.write(text.getBytes(StandardCharsets.UTF_8));
-                if (!text.endsWith("\n")) out.write('\n');
-                out.getFD().sync();
+        synchronized (LOG_LOCK) {
+            try {
+                makeDirectory(log.getParentFile());
+                try (FileOutputStream out = new FileOutputStream(log, true)) {
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                    if (!text.endsWith("\n")) out.write('\n');
+                    out.getFD().sync();
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Could not append UML log", e);
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Could not append UML log", e);
+        }
+    }
+
+    private static void appendLogBytes(File log, byte[] bytes, int length) {
+        synchronized (LOG_LOCK) {
+            try {
+                makeDirectory(log.getParentFile());
+                try (FileOutputStream out = new FileOutputStream(log, true)) {
+                    out.write(bytes, 0, length);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Could not mirror UML console output", e);
+            }
         }
     }
 
