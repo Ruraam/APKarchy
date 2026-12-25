@@ -135,15 +135,27 @@ chmod 0755 "$rootfs/usr/local/lib/apkarchy/shutdown-watch.sh"
 # and the versioned slot-release ioctl protocol.
 debai_source="$work/debai-wl"
 mkdir -p "$debai_source" "$rootfs/usr/share/apkarchy"
-curl --fail --location --retry 3 \
-  "https://raw.githubusercontent.com/Ruraam/DebAI-Launcher/$DEBAI_SOURCE_COMMIT/guest/debai-wl/agent.c" \
-  --output "$debai_source/agent.c"
-curl --fail --location --retry 3 \
-  "https://raw.githubusercontent.com/Ruraam/DebAI-Launcher/$DEBAI_SOURCE_COMMIT/guest/debai-wl/debai_wl.h" \
-  --output "$debai_source/debai_wl.h"
-curl --fail --location --retry 3 \
-  "https://raw.githubusercontent.com/Ruraam/DebAI-Launcher/$DEBAI_SOURCE_COMMIT/guest/debai-wl/g2-keymap.xkb" \
-  --output "$rootfs/usr/share/apkarchy/g2-keymap.xkb"
+if [[ -n "${APKARCHY_DEBAI_SOURCE_DIR:-}" ]]; then
+  source_dir="$APKARCHY_DEBAI_SOURCE_DIR"
+  source_commit="$(git -C "$source_dir" rev-parse HEAD)"
+  [[ "$source_commit" == "$DEBAI_SOURCE_COMMIT" ]] || {
+    echo "DebAI guest source is not at pinned commit $DEBAI_SOURCE_COMMIT" >&2
+    exit 1
+  }
+  install -m 0644 "$source_dir/guest/debai-wl/agent.c" "$debai_source/agent.c"
+  install -m 0644 "$source_dir/guest/debai-wl/debai_wl.h" "$debai_source/debai_wl.h"
+  install -m 0644 "$source_dir/guest/debai-wl/g2-keymap.xkb" "$rootfs/usr/share/apkarchy/g2-keymap.xkb"
+else
+  curl --fail --location --retry 10 --retry-all-errors --retry-delay 2 \
+    "https://raw.githubusercontent.com/Ruraam/DebAI-Launcher/$DEBAI_SOURCE_COMMIT/guest/debai-wl/agent.c" \
+    --output "$debai_source/agent.c"
+  curl --fail --location --retry 10 --retry-all-errors --retry-delay 2 \
+    "https://raw.githubusercontent.com/Ruraam/DebAI-Launcher/$DEBAI_SOURCE_COMMIT/guest/debai-wl/debai_wl.h" \
+    --output "$debai_source/debai_wl.h"
+  curl --fail --location --retry 10 --retry-all-errors --retry-delay 2 \
+    "https://raw.githubusercontent.com/Ruraam/DebAI-Launcher/$DEBAI_SOURCE_COMMIT/guest/debai-wl/g2-keymap.xkb" \
+    --output "$rootfs/usr/share/apkarchy/g2-keymap.xkb"
+fi
 grep -Fq 'DEBAI_WL_VERSION 2' "$debai_source/debai_wl.h"
 gcc -O2 -Wall -Wextra -static -I "$debai_source" \
   -o "$rootfs/usr/local/lib/apkarchy/debai-wl-agent" "$debai_source/agent.c"
