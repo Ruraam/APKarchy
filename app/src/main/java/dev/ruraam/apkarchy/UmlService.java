@@ -411,6 +411,7 @@ public final class UmlService extends Service {
             boolean systemdReadyLogged = false;
             boolean debaiAgentReadyLogged = false;
             File debaiAgentLog = new File(command.hostfsDir, "debai-agent.log");
+            long debaiAgentLogOffset = 0L;
             boolean shutdownFallbackTriggered = false;
             int exit;
             while (true) {
@@ -422,6 +423,11 @@ public final class UmlService extends Service {
                     systemdReadyLogged = true;
                     setState("guest-ready-systemd");
                     appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1");
+                }
+                if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant) && debaiAgentLog.isFile()) {
+                    // Mirror guest-agent transport diagnostics into the main log so the
+                    // Android "Copier log" action captures both host and guest evidence.
+                    debaiAgentLogOffset = mirrorDebaiAgentLog(debaiAgentLog, log, debaiAgentLogOffset);
                 }
                 if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)
                         && !debaiAgentReadyLogged && debaiAgentLog.isFile()
@@ -520,6 +526,22 @@ public final class UmlService extends Service {
         DebaiVhostBackend backend = debaiBackend;
         debaiBackend = null;
         if (backend != null) backend.stop();
+    }
+
+    private static long mirrorDebaiAgentLog(File source, File destination, long offset) {
+        try (java.io.RandomAccessFile input = new java.io.RandomAccessFile(source, "r")) {
+            long length = input.length();
+            if (length < offset) offset = 0L; // Guest agent restarted and truncated its log.
+            input.seek(offset);
+            String line;
+            while ((line = input.readLine()) != null) {
+                appendLogLine(destination, "DEBAI_AGENT: " + line);
+            }
+            return input.getFilePointer();
+        } catch (IOException e) {
+            appendLogLine(destination, "APKARCHY_DEBAI_AGENT_LOG_READ_FAILED=" + e);
+            return offset;
+        }
     }
 
     private File logFile() {
