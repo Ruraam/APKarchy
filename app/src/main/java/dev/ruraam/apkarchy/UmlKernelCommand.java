@@ -20,7 +20,7 @@ final class UmlKernelCommand {
     static final int DEFAULT_CPUS = 4;
     static final String KERNEL_K3 = "K3";
     static final String KERNEL_K5 = "K5";
-    static final String DEBAI_WL_VIRTIO_ID = "0xDEBA1001";
+    static final String DEBAI_WL_VIRTIO_ID = "3736735745";
 
     static final class Config {
         final File nativeDir;
