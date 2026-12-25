@@ -48,7 +48,7 @@ The Rust backend exports two virtqueues (`ctrl`, `event`) and negotiates `VIRTIO
 - `mem <guest-physical-start> <region-length> <file-offset>\n` with the corresponding guest RAM file descriptor passed via SCM_RIGHTS.
 - `slot <id> <guest-physical-address> <size> <contiguous-0-or-1> <FNV-hash> <flags>\n` for completed slot operations.
 
-The Android side must preserve FD-to-message association, duplicate received FDs before retaining them, map only validated guest-memory ranges, and close mappings/FDs on region replacement and backend shutdown.
+The Android side must preserve FD-to-message association, duplicate received FDs before retaining them, map only validated guest-memory ranges, and close mappings/FDs on region replacement and backend shutdown. APKarchy's controller currently uses an ordered FD queue paired with parsed memory frames; this needs a real Android socket integration test before it can be treated as qualified.
 
 The current reference `DirectImage` rejects non-contiguous slots, out-of-range guest addresses, non-16-KiB-aligned file offsets, invalid geometry and hash mismatches. Keep equivalent bounds checks in APKarchy.
 
@@ -74,11 +74,11 @@ The device ID is defined by the driver as hexadecimal `0xDEBA1001`, but UML pars
 
 - [x] Add an explicit experimental kernel selection; default remains K3.
 - [x] Add a G2-only CI packaging path for the pinned Rust vhost-user backend and static guest agent; the payload is packaged but not started by the app.
-- [ ] Port a lifecycle-managed Android vhost-user backend process with deterministic control-socket readiness, process-death detection and teardown. The reference `DirectVhost.kt` is not yet ported; CI packaging alone does not satisfy this item.
+- [x] Add an Android backend process owner with bounded startup, control-socket readiness, process-death detection, explicit stop/kill and stale-socket cleanup. It is not yet wired into `UmlService`; K3 remains the only runtime path.
 - [ ] Pass the vhost-user socket and device ID to UML only when K5 is selected.
 - [ ] Add the guest UAPI/agent installer and launch contract; the ARM64 agent and keymap are currently packaged as experimental APK assets with checksums, but are not yet copied into hostfs or launched.
 - [ ] Port the shared-memory mapping and Wayland bridge with FD lifetime and bounds validation; the reference `DirectImage.kt` is not yet ported.
-- [ ] Add host-side protocol tests for memory-FD transfer, fragmented control messages, slot bounds, hash mismatch, disconnect and cleanup.
+- [x] Add JVM contract tests for control-frame parsing, memory-range overflow, slot flags and Unix socket path bounds. [ ] Add device/integration tests for SCM_RIGHTS delivery across fragmented reads, region replacement, hash mismatch, disconnect and cleanup.
 - [ ] Build and inspect the APK payload; verify K3 remains unchanged.
 - [ ] Run S24+ hardware qualification for guest device probe, buffer presentation, touch/input, repeated updates, memory pressure and clean stop.
 - [ ] Keep Hyprland/Omarchy graphical startup blocked until all preceding G2 checks pass.
