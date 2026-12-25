@@ -86,7 +86,7 @@ diff --git a/arch/um/include/shared/irq_kern.h b/arch/um/include/shared/irq_kern
 index 0000000..0000000 100644
 --- a/arch/um/include/shared/irq_kern.h
 +++ b/arch/um/include/shared/irq_kern.h
-@@ -75,4 +75,5 @@
+@@ -77,4 +77,5 @@
  
  void um_free_irq(int irq, void *dev_id);
  void free_irqs(void);
@@ -96,7 +96,7 @@ diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
 index 0000000..0000000 100644
 --- a/arch/um/kernel/irq.c
 +++ b/arch/um/kernel/irq.c
-@@ -458,6 +458,7 @@
+@@ -457,6 +457,7 @@
  	 */
  	os_set_ioignore();
 +	flush_free_irqs();
