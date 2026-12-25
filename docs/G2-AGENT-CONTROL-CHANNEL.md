@@ -6,7 +6,7 @@ The experimental K5 path connects the pinned DebAI VirtIO device to an Android v
 
 - K3 remains the production/default kernel path. K5 is opt-in through the explicit G2 action.
 - No PTY, UML console, stdin, or terminal stream is used for agent control.
-- The existing `con1=pts` remains only the guest interactive console; it is not the DebAI control plane.
+- The interactive guest console uses UML `con0=fd:0,fd:1` over Android process pipes; no PTY console is allocated.
 - No Waypipe fallback is permitted in APKarchy.
 - `APKARCHY_DEBAI_AGENT_READY` means the guest agent reached its listening loop. It does not mean a desktop, compositor, or Omarchy session is ready.
 - No Hyprland/Omarchy startup is part of G2 transport qualification.
