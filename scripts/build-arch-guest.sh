@@ -144,7 +144,51 @@ curl --fail --location --retry 3 \
 curl --fail --location --retry 3 \
   "https://raw.githubusercontent.com/Ruraam/DebAI-Launcher/$DEBAI_SOURCE_COMMIT/guest/debai-wl/g2-keymap.xkb" \
   --output "$rootfs/usr/share/apkarchy/g2-keymap.xkb"
-grep -q '^#define DEBAI_WL_VERSION 2
+grep -Fq 'DEBAI_WL_VERSION 2' "$debai_source/debai_wl.h"
+gcc -O2 -Wall -Wextra -static -I "$debai_source" \
+  -o "$rootfs/usr/local/lib/apkarchy/debai-wl-agent" "$debai_source/agent.c"
+chmod 0755 "$rootfs/usr/local/lib/apkarchy/debai-wl-agent"
+readelf -h "$rootfs/usr/local/lib/apkarchy/debai-wl-agent" | grep -q 'Machine:.*AArch64'
+readelf -d "$rootfs/usr/local/lib/apkarchy/debai-wl-agent" 2>&1 | grep -q 'There is no dynamic section'
+sha256sum "$rootfs/usr/local/lib/apkarchy/debai-wl-agent" \
+  > "$rootfs/usr/share/apkarchy/debai-wl-agent.sha256"
+cat > "$rootfs/usr/share/apkarchy/debai-agent-provenance.txt" <<DEBAI
+source=Ruraam/DebAI-Launcher
+commit=$DEBAI_SOURCE_COMMIT
+abi=2
+binary_sha256=$(awk '{print $1}' "$rootfs/usr/share/apkarchy/debai-wl-agent.sha256")
+DEBAI
+
+cat > "$rootfs/etc/systemd/system/apkarchy-debai-agent.service" <<'UNIT'
+[Unit]
+Description=APKarchy DebAI Wayland guest agent
+Requires=apkarchy-ready.service
+After=apkarchy-ready.service
+
+[Service]
+Type=simple
+RuntimeDirectory=apkarchy
+RuntimeDirectoryMode=0777
+UMask=0000
+ExecStartPre=/bin/sh -c 'i=0; while [ ! -c /dev/debai-wl ]; do i=$((i+1)); [ "$i" -lt 100 ] || exit 1; sleep 0.1; done'
+ExecStart=/bin/sh -c 'touch /mnt/apkarchy-hostfs/apkarchy-debai-agent-launch-attempted; exec /usr/local/lib/apkarchy/debai-wl-agent /run/apkarchy/wayland-0 - /usr/share/apkarchy/g2-keymap.xkb'
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+ln -sfn ../apkarchy-debai-agent.service \
+  "$rootfs/etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service"
+
+mkdir -p "$rootfs/etc/profile.d"
+cat > "$rootfs/etc/profile.d/apkarchy-wayland.sh" <<'PROFILE'
+# Absolute socket path exported for guest Wayland clients.
+export WAYLAND_DISPLAY=/run/apkarchy/wayland-0
+PROFILE
+chmod 0644 "$rootfs/etc/profile.d/apkarchy-wayland.sh"
+
+cat > "$rootfs/init" <<'INIT'
 #!/bin/sh
 echo APKARCHY_GUEST_INIT_STARTED
 mount -t proc proc /proc 2>/dev/null || true
