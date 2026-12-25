@@ -53,6 +53,11 @@ public final class DebaiVhostBackendTest {
     }
 
     @Test(expected = IOException.class)
+    public void rejectsUnsignedSlotOverflow() throws Exception {
+        DebaiVhostBackend.parseControlLine("slot2 18446744073709551615 65536 4096 1 1 0 1");
+    }
+
+    @Test(expected = IOException.class)
     public void rejectsMalformedSlotContiguityFlag() throws Exception {
         DebaiVhostBackend.parseControlLine("slot2 1 4096 4096 true 1 0 1");
     }
