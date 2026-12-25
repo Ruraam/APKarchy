@@ -5,6 +5,7 @@ on:
     branches:
       - feat/android-uml-bootstrap
       - feat/g2-virtio-debai
+      - fix/clean-k5-console-and-sigio
   workflow_dispatch:
 
 permissions:
@@ -47,7 +48,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
-        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
@@ -55,7 +56,7 @@ jobs:
           path: reference/debai
           persist-credentials: false
       - name: Verify pinned DebAI release ABI v2 source
-        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio"]'), github.ref)
         run: |
           set -Eeuo pipefail
           grep -Fq '#define DEBAI_WL_VERSION 2' reference/debai/guest/debai-wl/debai_wl.h
@@ -68,7 +69,7 @@ jobs:
           ! grep -Fq 'fgets(line, sizeof(line), stdin)' reference/debai/guest/debai-wl/agent.c
           ! grep -Fq 'fds[1].fd = 0' reference/debai/guest/debai-wl/agent.c
       - name: Checkout pinned K5 kernel source
-        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: zalexdev/linux-um-arm64
@@ -76,7 +77,7 @@ jobs:
           path: kernel
           persist-credentials: false
       - name: Build experimental K5 kernel with DebAI VirtIO driver
-        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio"]'), github.ref)
         working-directory: kernel
         run: |
           set -Eeuo pipefail
@@ -141,12 +142,12 @@ jobs:
           sha256sum ../libuml-k5.so ../libumlstub-k5.so > ../uml-binaries-K5.sha256
           sha256sum ../app/src/main/jniLibs/arm64-v8a/libuml-k5.so ../app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > ../apkarchy-k5-payload.sha256
       - name: Set up Rust for Android ARM64
-        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio"]'), github.ref)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
       - name: Build experimental G2 vhost backend and guest agent
-        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio"]'), github.ref)
         run: |
           set -Eeuo pipefail
           sudo apt-get update
@@ -175,7 +176,7 @@ jobs:
             echo "uml_kernel_release=uml-kernel-k3-v1"
             echo "uml_kernel_delivery=downloaded precompiled from GitHub Release"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            if [ "${GITHUB_REF}" = "refs/heads/feat/g2-virtio-debai" ]; then
+            if [[ "${GITHUB_REF}" == refs/heads/feat/g2-virtio-debai || "${GITHUB_REF}" == refs/heads/fix/clean-k5-console-and-sigio ]]; then
               echo "kernel_variant=K3-default+K5-experimental"
               echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
               echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@dbde5f2197716c35aaef3b2b83bd1284fe17c20b"
@@ -220,7 +221,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='dev.ruraam.apkarchy'"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/libuml(stub)?\.so'
-          if [ "${GITHUB_REF}" = "refs/heads/feat/g2-virtio-debai" ]; then
+          if [[ "${GITHUB_REF}" == refs/heads/feat/g2-virtio-debai || "${GITHUB_REF}" == refs/heads/fix/clean-k5-console-and-sigio ]]; then
             unzip -l "$APK" | grep -q 'lib/arm64-v8a/libuml-k5.so'
             unzip -l "$APK" | grep -q 'lib/arm64-v8a/libumlstub-k5.so'
             unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaivhost.so'
