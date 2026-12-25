@@ -315,7 +315,8 @@ public final class UmlService extends Service {
             int cpus = UmlKernelCommand.DEFAULT_CPUS;
             boolean seccompRequested = true;
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
-                    nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log));
+                    nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log,
+                    UmlKernelCommand.KERNEL_K3, null));
 
             StringBuilder prelude = new StringBuilder();
             prelude.append("APKARCHY_SESSION_START utc=").append(utcNow()).append('\n');
