@@ -229,7 +229,7 @@ final class DebaiVhostBackend {
         if (socket == null || stopping || !socket.isConnected()) {
             throw new IOException("DebAI control channel is not connected");
         }
-        byte[] line = ("release " + slotId + " " + frameSequence + "\\n")
+        byte[] line = ("release2 " + slotId + " " + frameSequence + "\\n")
                 .getBytes(StandardCharsets.US_ASCII);
         synchronized (controlWriteLock) {
             if (stopping || socket != controlSocket) throw new IOException("DebAI control channel is stopping");
