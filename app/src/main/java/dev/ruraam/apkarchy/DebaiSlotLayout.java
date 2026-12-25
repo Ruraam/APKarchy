@@ -28,8 +28,8 @@ final class DebaiSlotLayout {
     private DebaiSlotLayout() {}
 
     static Frame validate(long slotId, long guestPhysicalAddress, long size,
-                          boolean contiguous, long flags, DebaiMemoryMap.Lease lease) {
-        if (lease == null) throw new IllegalArgumentException("Guest memory lease is required");
+                          boolean contiguous, long flags, long regionGuestPhysicalStart,
+                          long regionLength, long regionFileOffset) {
         if (slotId < 0 || slotId >= 64) throw new IllegalArgumentException("Slot ID outside UAPI limit");
         if (!contiguous) throw new IllegalArgumentException("Non-contiguous slot is unsupported");
         if (guestPhysicalAddress < 0 || size <= 0) throw new IllegalArgumentException("Invalid slot range");
@@ -46,7 +46,12 @@ final class DebaiSlotLayout {
             throw new IllegalArgumentException("Slot stride is invalid");
         }
 
-        long fileOffset = lease.fileOffsetFor(guestPhysicalAddress, size);
+        if (!DebaiMemoryLayout.containsRange(regionGuestPhysicalStart, regionLength,
+                guestPhysicalAddress, size)) {
+            throw new IllegalArgumentException("Slot lies outside mapped guest memory");
+        }
+        long fileOffset = DebaiMemoryLayout.checkedAdd(regionFileOffset,
+                guestPhysicalAddress - regionGuestPhysicalStart, "slot file offset");
         long poolEnd = DebaiMemoryLayout.checkedAdd(fileOffset, size, "Wayland shm pool end");
         // wl_shm.create_pool and wl_shm_pool.create_buffer use signed 32-bit sizes/offsets
         // in the current JNI bridge. Refuse values that cannot be represented safely.
