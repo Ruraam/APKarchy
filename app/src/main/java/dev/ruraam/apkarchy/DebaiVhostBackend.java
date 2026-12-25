@@ -129,7 +129,7 @@ final class DebaiVhostBackend {
                 long id = Long.parseUnsignedLong(p[1]);
                 long gpa = Long.parseUnsignedLong(p[2]);
                 long size = Long.parseUnsignedLong(p[3]);
-                if (id >= MAX_SLOTS || gpa < 0 || size <= 0
+                if (id < 0 || id >= MAX_SLOTS || gpa < 0 || size <= 0
                         || gpa > Long.MAX_VALUE - size
                         || !("0".equals(p[4]) || "1".equals(p[4]))) {
                     throw new IOException("Invalid DebAI slot bounds or flags");
