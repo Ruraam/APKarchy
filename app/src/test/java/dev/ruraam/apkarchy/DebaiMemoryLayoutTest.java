@@ -15,7 +15,7 @@ public final class DebaiMemoryLayoutTest {
         assertEquals(0x10000L, plan.alignedFileOffset);
         assertEquals(0x2345L, plan.mappingDelta);
         assertEquals(0xa345L, plan.mappingLength);
-        assertEquals(0x480000L, plan.guestPhysicalEnd);
+        assertEquals(0x408000L, plan.guestPhysicalEnd);
         assertEquals(0x1a345L, plan.fileEnd);
     }
 
@@ -34,8 +34,8 @@ public final class DebaiMemoryLayoutTest {
         DebaiMemoryLayout.MappingPlan plan =
                 DebaiMemoryLayout.plan(0x100000L, 0x40000L, 0x8000L, PAGE);
 
-        assertEquals(0x9800L, plan.fileOffsetFor(0x100800L, 0x100L));
-        assertEquals(0x1800L, plan.mappedAddressOffsetFor(0x100800L, 0x100L));
+        assertEquals(0x8800L, plan.fileOffsetFor(0x100800L, 0x100L));
+        assertEquals(0x800L, plan.mappedAddressOffsetFor(0x100800L, 0x100L));
     }
 
     @Test
