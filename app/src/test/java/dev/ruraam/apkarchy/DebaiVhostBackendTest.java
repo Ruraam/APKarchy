@@ -1,0 +1,74 @@
+package dev.ruraam.apkarchy;
+
+import org.junit.Test;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+
+import static org.junit.Assert.*;
+
+public final class DebaiVhostBackendTest {
+    @Test
+    public void parsesMemoryRegionControlFrame() throws Exception {
+        DebaiVhostBackend.ControlMessage message =
+                DebaiVhostBackend.parseControlLine("mem 4096 8192 16384");
+
+        assertEquals(DebaiVhostBackend.ControlMessage.MEMORY, message.type);
+        assertEquals(4096L, message.a);
+        assertEquals(8192L, message.b);
+        assertEquals(16384L, message.c);
+    }
+
+    @Test
+    public void parsesSlotControlFrame() throws Exception {
+        DebaiVhostBackend.ControlMessage message =
+                DebaiVhostBackend.parseControlLine("slot 7 65536 4096 1 18446744073709551615 3");
+
+        assertEquals(DebaiVhostBackend.ControlMessage.SLOT, message.type);
+        assertEquals(7L, message.a);
+        assertEquals(65536L, message.b);
+        assertEquals(4096L, message.c);
+        assertTrue(message.contiguous);
+        assertEquals(-1L, message.hash);
+        assertEquals(3L, message.flags);
+    }
+
+    @Test(expected = IOException.class)
+    public void rejectsMemoryRegionOverflow() throws Exception {
+        DebaiVhostBackend.parseControlLine("mem 9223372036854775800 64 0");
+    }
+
+    @Test(expected = IOException.class)
+    public void rejectsMalformedSlotContiguityFlag() throws Exception {
+        DebaiVhostBackend.parseControlLine("slot 1 4096 4096 true 1 0");
+    }
+
+    @Test(expected = IOException.class)
+    public void rejectsUnknownControlFrame() throws Exception {
+        DebaiVhostBackend.parseControlLine("ready 1");
+    }
+
+    @Test
+    public void createsDistinctSocketPathsUnderPrivateRuntimeDirectory() throws Exception {
+        File runtime = Files.createTempDirectory("apkarchy-g2").toFile();
+        File[] paths = DebaiVhostBackend.socketPaths(runtime);
+
+        assertEquals("vhost.sock", paths[0].getName());
+        assertEquals("vhost-ctl.sock", paths[1].getName());
+        assertNotEquals(paths[0].getAbsolutePath(), paths[1].getAbsolutePath());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsUnixSocketPathBeyondSunPathLimit() throws Exception {
+        File root = Files.createTempDirectory("apkarchy-g2").toFile();
+        File tooLong = new File(root, repeat('x', 120));
+        DebaiVhostBackend.socketPaths(tooLong);
+    }
+
+    private static String repeat(char value, int count) {
+        StringBuilder result = new StringBuilder(count);
+        for (int i = 0; i < count; i++) result.append(value);
+        return result.toString();
+    }
+}
