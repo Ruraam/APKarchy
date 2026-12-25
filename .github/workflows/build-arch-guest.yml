@@ -5,6 +5,7 @@ on:
     branches:
       - feat/omarchy-463-arm64-rootfs
       - feat/g2-virtio-debai
+      - fix/guest-readiness-hostfs
     paths:
       - scripts/build-arch-guest.sh
       - scripts/install-omarchy-guest.sh
