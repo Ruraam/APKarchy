@@ -15,7 +15,7 @@ Status: implementation preparation; no graphical session is enabled by this docu
 
 Repository: [Ruraam/DebAI-Launcher](https://github.com/Ruraam/DebAI-Launcher/tree/feat/debai-direct-spike)
 
-- Reference snapshot: `3ac306e3765f765ef7c8c8dc1658cb256e191491` (workflow packaging change); driver and backend source at branch `feat/debai-direct-spike`.
+- Reference snapshot: `4bb3b6ed49fa6f675b239a8a4efe63b07befb471` (DebAI-Launcher `feat/debai-direct-spike` HEAD at integration start). All source and build inputs must be read from this immutable commit, not the moving branch.
 - Kernel patch: `patches/uml/debai-wl-g1.patch`.
 - VirtIO device ID: `0xDEBA1001` (`VIRTIO_ID_DEBAI_WL`).
 - Guest device node: `/dev/debai-wl`.
@@ -72,11 +72,12 @@ The device ID is defined by the driver as hexadecimal `0xDEBA1001`, but UML pars
 
 ## APKarchy implementation sequence
 
-- [ ] Add an explicit experimental kernel selection; default remains K3.
-- [ ] Add a lifecycle-managed Android vhost-user backend process with deterministic socket readiness and teardown.
+- [x] Add an explicit experimental kernel selection; default remains K3.
+- [x] Add a G2-only CI packaging path for the pinned Rust vhost-user backend and static guest agent; the payload is packaged but not started by the app.
+- [ ] Port a lifecycle-managed Android vhost-user backend process with deterministic control-socket readiness, process-death detection and teardown. The reference `DirectVhost.kt` is not yet ported; CI packaging alone does not satisfy this item.
 - [ ] Pass the vhost-user socket and device ID to UML only when K5 is selected.
-- [ ] Port the guest UAPI/agent and install the ARM64 agent into hostfs with a pinned checksum.
-- [ ] Port the shared-memory mapping and Wayland bridge with FD lifetime and bounds validation.
+- [ ] Add the guest UAPI/agent installer and launch contract; the ARM64 agent and keymap are currently packaged as experimental APK assets with checksums, but are not yet copied into hostfs or launched.
+- [ ] Port the shared-memory mapping and Wayland bridge with FD lifetime and bounds validation; the reference `DirectImage.kt` is not yet ported.
 - [ ] Add host-side protocol tests for memory-FD transfer, fragmented control messages, slot bounds, hash mismatch, disconnect and cleanup.
 - [ ] Build and inspect the APK payload; verify K3 remains unchanged.
 - [ ] Run S24+ hardware qualification for guest device probe, buffer presentation, touch/input, repeated updates, memory pressure and clean stop.
