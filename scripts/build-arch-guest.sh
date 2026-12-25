@@ -172,7 +172,7 @@ RuntimeDirectory=apkarchy
 RuntimeDirectoryMode=0777
 UMask=0000
 ExecStartPre=/bin/sh -c 'i=0; while [ ! -c /dev/debai-wl ]; do i=$((i+1)); [ "$i" -lt 100 ] || exit 1; sleep 0.1; done'
-ExecStart=/bin/sh -c 'touch /mnt/apkarchy-hostfs/apkarchy-debai-agent-launch-attempted; exec /usr/local/lib/apkarchy/debai-wl-agent /run/apkarchy/wayland-0 - /usr/share/apkarchy/g2-keymap.xkb'
+ExecStart=/bin/sh -c 'touch /mnt/apkarchy-hostfs/apkarchy-debai-agent-launch-attempted; exec /usr/local/lib/apkarchy/debai-wl-agent /run/apkarchy/wayland-0 - /usr/share/apkarchy/g2-keymap.xkb >> /mnt/apkarchy-hostfs/debai-agent.log 2>&1'
 Restart=on-failure
 RestartSec=1
 
