@@ -17,6 +17,7 @@ import android.util.Log;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
@@ -149,13 +150,15 @@ public final class UmlService extends Service {
             }
             appendLogLine(log, "APKARCHY_TERMINAL_TRANSPORT=stdio-console0");
             setTerminalStatus("connected stdio-console0");
-            try {
-                byte[] bytes = new byte[8192];
+            try (InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
+                char[] chars = new char[4096];
                 int count;
-                while ((count = input.read(bytes)) >= 0) {
+                while ((count = reader.read(chars)) >= 0) {
                     if (count == 0) continue;
-                    appendLogBytes(log, bytes, count);
-                    publishTerminalData(new String(bytes, 0, count, StandardCharsets.UTF_8));
+                    String chunk = new String(chars, 0, count);
+                    byte[] encoded = chunk.getBytes(StandardCharsets.UTF_8);
+                    appendLogBytes(log, encoded, encoded.length);
+                    publishTerminalData(chunk);
                 }
             } catch (IOException e) {
                 if (owner.isAlive()) {
