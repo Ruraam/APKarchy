@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: 87206f9af718f0bc7c676251ba25210a401448e7
+          ref: 0d5798c0d5d7d1daabb31889b83ff6243171cc35
           path: reference/debai
           persist-credentials: false
       - name: Verify pinned DebAI release ABI v2 source
@@ -65,6 +65,8 @@ jobs:
           grep -Fq 'CMD_RELEASE_ACK: u32 = 4' reference/debai/host/vhost/src/main.rs
           grep -Fq 'slot2 ' reference/debai/host/vhost/src/main.rs
           grep -Fq 'release2' reference/debai/host/vhost/src/main.rs
+          ! grep -Fq 'fgets(line, sizeof(line), stdin)' reference/debai/guest/debai-wl/agent.c
+          ! grep -Fq 'fds[1].fd = 0' reference/debai/guest/debai-wl/agent.c
       - name: Checkout pinned K5 kernel source
         if: github.ref == 'refs/heads/feat/g2-virtio-debai'
         uses: actions/checkout@v4
@@ -166,7 +168,7 @@ jobs:
             if [ "${GITHUB_REF}" = "refs/heads/feat/g2-virtio-debai" ]; then
               echo "kernel_variant=K3-default+K5-experimental"
               echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@87206f9af718f0bc7c676251ba25210a401448e7"
+              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@0d5798c0d5d7d1daabb31889b83ff6243171cc35"
               sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
               cat uml-binaries-K5.sha256
               cat apkarchy-k5-payload.sha256
@@ -176,7 +178,7 @@ jobs:
             fi
             echo "g2_transport_payload=${{ github.ref == 'refs/heads/feat/g2-virtio-debai' && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@87206f9af718f0bc7c676251ba25210a401448e7"
+              echo "g2_reference=Ruraam/DebAI-Launcher@0d5798c0d5d7d1daabb31889b83ff6243171cc35"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
