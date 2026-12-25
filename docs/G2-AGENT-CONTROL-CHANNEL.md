@@ -11,7 +11,7 @@ The release path is a distinct, request/response operation over the existing Deb
 
 ## Audit of the pinned ABI
 
-Reference source: DebAI-Launcher `a48c6b9eb0b510a4ff6a23d212c84f564ae5d166` (ABI v2).
+Reference source: DebAI-Launcher `87206f9af718f0bc7c676251ba25210a401448e7` (ABI v2).
 
 - `ctrl` is guest-to-host and carries `debwl_hdr` requests.
 - `event` carries the `debwl_done` response for a request submitted on `ctrl`. The guest driver callback stores that response, wakes the waiting ioctl, then reposts the event buffer.
