@@ -6,6 +6,7 @@ import android.system.Os;
 import android.system.OsConstants;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -33,6 +34,57 @@ final class DebaiMemoryMap implements AutoCloseable {
         synchronized int fileDescriptor() {
             Region current = requireOpen();
             return current.descriptor.getFd();
+        }
+
+        synchronized ParcelFileDescriptor duplicateDescriptor() throws IOException {
+            return ParcelFileDescriptor.dup(requireOpen().descriptor.getFileDescriptor());
+        }
+
+        synchronized long guestPhysicalStart() {
+            return requireOpen().plan.guestPhysicalStart;
+        }
+
+        synchronized long regionLength() {
+            return requireOpen().plan.length;
+        }
+
+        synchronized long regionFileOffset() {
+            return requireOpen().plan.fileOffset;
+        }
+
+        /** Computes the pinned DebAI FNV-1a variant without creating a second mmap. */
+        synchronized long fnv(long fileOffset, long length) throws IOException {
+            Region current = requireOpen();
+            if (fileOffset < current.plan.fileOffset || length <= 0
+                    || fileOffset > current.plan.fileEnd
+                    || length > current.plan.fileEnd - fileOffset) {
+                throw new IOException("Hash range is outside the mapped backing-file region");
+            }
+            ParcelFileDescriptor duplicate = duplicateDescriptor();
+            try {
+                ByteBuffer buffer = ByteBuffer.allocateDirect(64 * 1024);
+                long remaining = length;
+                long position = fileOffset;
+                long hash = 1469598103934665603L; // Matches DebAI DirectImage.kt exactly.
+                while (remaining > 0) {
+                    buffer.clear();
+                    buffer.limit((int) Math.min(buffer.capacity(), remaining));
+                    int count = Os.pread(duplicate.getFileDescriptor(), buffer, position);
+                    if (count <= 0) throw new IOException("Unexpected EOF while hashing DebAI slot");
+                    buffer.flip();
+                    while (buffer.hasRemaining()) {
+                        hash ^= (buffer.get() & 0xffL);
+                        hash *= 1099511628211L;
+                    }
+                    position = DebaiMemoryLayout.checkedAdd(position, count, "hash file position");
+                    remaining -= count;
+                }
+                return hash;
+            } catch (ErrnoException e) {
+                throw new IOException("Cannot read DebAI slot for hash verification", e);
+            } finally {
+                duplicate.close();
+            }
         }
 
         synchronized long fileOffsetFor(long guestPhysicalAddress, long size) {
