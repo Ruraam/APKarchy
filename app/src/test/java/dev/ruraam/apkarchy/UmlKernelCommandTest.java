@@ -41,6 +41,7 @@ public final class UmlKernelCommandTest {
         UmlKernelCommand.Result result = UmlKernelCommand.create(config);
 
         assertEquals(new File(config.nativeDir, "libuml.so").getAbsolutePath(), result.command.get(0));
+        assertTrue(result.command.contains("con1=pts"));
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub.so").getAbsolutePath()));
         assertFalse(result.command.stream().anyMatch(arg -> arg.startsWith("virtio_uml.device=")));
         assertFalse(result.command.contains("con2=pts"));
