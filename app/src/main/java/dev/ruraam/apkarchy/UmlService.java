@@ -390,7 +390,7 @@ public final class UmlService extends Service {
             setPref("exitCode", String.valueOf(exit));
 
             String output = readLog(log);
-            GuestMarkers markers = GuestMarkers.parse(output);
+            GuestMarkers markers = GuestMarkers.parse(output, command.hostfsDir);
             ModeObservation mode = ModeObservation.observe(output, command.requestedMode, seccompRequested);
 
             StringBuilder summary = new StringBuilder();
@@ -404,6 +404,7 @@ public final class UmlService extends Service {
             summary.append("APKARCHY_ROOTFS_RW=").append(markers.rootRw).append('\n');
             summary.append("APKARCHY_GUEST_READY=").append(markers.guestReady).append('\n');
             summary.append("APKARCHY_WITNESS=").append(markers.witness).append('\n');
+            summary.append("APKARCHY_GUEST_READINESS_SOURCE=").append("hostfs-ready".equals(markers.witness) ? "hostfs-witness" : "console").append('\n');
             summary.append("APKARCHY_GUEST_CPU_COUNT=").append(markers.cpuCount).append('\n');
             summary.append("APKARCHY_GUEST_MEM_TOTAL_KB=").append(markers.memTotalKb).append('\n');
             appendLogBlock(log, summary.toString());
@@ -799,19 +800,67 @@ public final class UmlService extends Service {
         }
 
         static GuestMarkers parse(String output) {
+            return parse(output, null);
+        }
+
+        static GuestMarkers parse(String output, File hostfsDir) {
             String session = lastSession(output);
-            boolean initStarted = session.contains("APKARCHY_GUEST_INIT_STARTED");
-            boolean btrfsMounted = session.contains("APKARCHY_ROOTFS_BTRFS_MOUNTED");
-            boolean rootRw = session.contains("APKARCHY_ROOTFS_RW_OK");
-            boolean guestReady = session.contains("APKARCHY_GUEST_READY");
-            String witness = "unknown";
-            int created = session.lastIndexOf("APKARCHY_WITNESS_CREATED");
-            int present = session.lastIndexOf("APKARCHY_WITNESS_PRESENT");
-            if (present > created) witness = "present";
-            else if (created >= 0) witness = "created";
+            String hostfsReady = readHostfsReady(hostfsDir);
+            boolean hostfsReadyValid = hasLine(hostfsReady, "ready=1")
+                    && hasLine(hostfsReady, "init=systemd")
+                    && hasLine(hostfsReady, "root_fstype=btrfs")
+                    && hasCsvToken(valueAfter(hostfsReady, "root_options="), "rw");
+            boolean initStarted = session.contains("APKARCHY_GUEST_INIT_STARTED")
+                    || hasLine(hostfsReady, "init=systemd");
+            boolean btrfsMounted = session.contains("APKARCHY_ROOTFS_BTRFS_MOUNTED")
+                    || hasLine(hostfsReady, "root_fstype=btrfs");
+            boolean rootRw = session.contains("APKARCHY_ROOTFS_RW_OK")
+                    || hasCsvToken(valueAfter(hostfsReady, "root_options="), "rw");
+            boolean guestReady = session.contains("APKARCHY_GUEST_READY") || hostfsReadyValid;
+            String witness = hostfsReadyValid ? "hostfs-ready" : "unknown";
+            if (!hostfsReadyValid) {
+                int created = session.lastIndexOf("APKARCHY_WITNESS_CREATED");
+                int present = session.lastIndexOf("APKARCHY_WITNESS_PRESENT");
+                if (present > created) witness = "present";
+                else if (created >= 0) witness = "created";
+            }
             int cpuCount = parseIntAfter(session, "APKARCHY_CPU_COUNT=");
             long memTotalKb = parseLongAfter(session, "APKARCHY_MEM_TOTAL_KB=");
+            if (cpuCount < 0) cpuCount = parseIntAfter(hostfsReady, "cpu_count=");
+            if (memTotalKb < 0) memTotalKb = parseLongAfter(hostfsReady, "mem_total_kb=");
             return new GuestMarkers(initStarted, btrfsMounted, rootRw, guestReady, witness, cpuCount, memTotalKb);
+        }
+
+        private static String readHostfsReady(File hostfsDir) {
+            if (hostfsDir == null) return "";
+            File ready = new File(hostfsDir, "guest-ready.txt");
+            if (!ready.isFile()) return "";
+            try {
+                return new String(Files.readAllBytes(ready.toPath()), StandardCharsets.UTF_8);
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        private static boolean hasLine(String text, String expected) {
+            for (String line : text.split("\\r?\\n")) {
+                if (expected.equals(line.trim())) return true;
+            }
+            return false;
+        }
+
+        private static String valueAfter(String text, String key) {
+            for (String line : text.split("\\r?\\n")) {
+                if (line.startsWith(key)) return line.substring(key.length()).trim();
+            }
+            return "";
+        }
+
+        private static boolean hasCsvToken(String value, String expected) {
+            for (String token : value.split(",")) {
+                if (expected.equals(token.trim())) return true;
+            }
+            return false;
         }
 
         private static String lastSession(String output) {
