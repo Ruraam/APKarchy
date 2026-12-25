@@ -103,7 +103,7 @@ public final class DebaiVhostBackendTest {
 
     @Test
     public void formatsVersionedSlotReleaseLine() {
-        assertEquals("release2 7 42\\n", DebaiVhostBackend.releaseControlLine(7, 42));
+        assertEquals("release2 7 42\n", DebaiVhostBackend.releaseControlLine(7, 42));
     }
 
     @Test(expected = IllegalArgumentException.class)
