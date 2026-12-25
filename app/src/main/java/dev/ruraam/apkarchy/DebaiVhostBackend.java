@@ -25,6 +25,7 @@ final class DebaiVhostBackend {
     static final long DEFAULT_START_TIMEOUT_MS = 8_000L;
     private static final int MAX_CONTROL_BUFFER = 64 * 1024;
     private static final int MAX_PENDING_FDS = 64;
+    private static final long MAX_SLOTS = 64L;
 
     interface Listener {
         /** Ownership of descriptor transfers to the listener. Close it when no longer needed. */
@@ -124,7 +125,7 @@ final class DebaiVhostBackend {
                 long id = Long.parseUnsignedLong(p[1]);
                 long gpa = Long.parseUnsignedLong(p[2]);
                 long size = Long.parseUnsignedLong(p[3]);
-                if (id > Integer.MAX_VALUE || gpa < 0 || size <= 0
+                if (id >= MAX_SLOTS || gpa < 0 || size <= 0
                         || gpa > Long.MAX_VALUE - size
                         || !("0".equals(p[4]) || "1".equals(p[4]))) {
                     throw new IOException("Invalid DebAI slot bounds or flags");
