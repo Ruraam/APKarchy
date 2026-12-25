@@ -107,11 +107,11 @@ jobs:
               [ "$((align))" -ge 16384 ] || { echo "LOAD alignment below 16 KiB: $align"; exit 1; }
             done
           done
-          install -m 755 ../libuml-k5.so app/src/main/jniLibs/arm64-v8a/libuml-k5.so
-          install -m 755 ../libumlstub-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          install -m 755 ../libuml-k5.so ../app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          install -m 755 ../libumlstub-k5.so ../app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
           cp .config ../K5.config
           sha256sum ../libuml-k5.so ../libumlstub-k5.so > ../uml-binaries-K5.sha256
-          sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > ../apkarchy-k5-payload.sha256
+          sha256sum ../app/src/main/jniLibs/arm64-v8a/libuml-k5.so ../app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > ../apkarchy-k5-payload.sha256
       - name: Set up Rust for Android ARM64
         if: github.ref == 'refs/heads/feat/g2-virtio-debai'
         uses: dtolnay/rust-toolchain@stable
