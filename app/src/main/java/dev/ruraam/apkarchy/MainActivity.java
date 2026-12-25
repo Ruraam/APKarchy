@@ -90,6 +90,16 @@ public final class MainActivity extends Activity {
         copy.setOnClickListener(v -> copyLog());
         buttons.addView(copy);
 
+        Button startK5 = new Button(this);
+        startK5.setText("Démarrer K5 — G2 headless");
+        startK5.setOnClickListener(v -> {
+            Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_START_K5);
+            startForegroundService(intent);
+            followTail = true;
+            refresh();
+        });
+        root.addView(startK5);
+
         Button terminal = new Button(this);
         terminal.setText("Terminal invité");
         terminal.setOnClickListener(v -> startActivity(new Intent(this, TerminalActivity.class)));
