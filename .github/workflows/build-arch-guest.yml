@@ -15,9 +15,9 @@ on:
       release_tag:
         description: Immutable Arch guest release tag
         value: ${{ jobs.build-guest.outputs.release_tag }}
-    release_sha256:
-      description: SHA-256 of the compressed Arch guest image
-      value: ${{ jobs.build-guest.outputs.release_sha256 }}
+      release_sha256:
+        description: SHA-256 of the compressed Arch guest image
+        value: ${{ jobs.build-guest.outputs.release_sha256 }}
   workflow_dispatch:
 
 permissions:
