@@ -40,7 +40,7 @@ public final class UmlKernelCommandTest {
         UmlKernelCommand.Result result = UmlKernelCommand.create(config);
 
         assertEquals(new File(config.nativeDir, "libuml.so").getAbsolutePath(), result.command.get(0));
-        assertTrue(result.command.contains("con0=fd:0,fd:1"));
+        assertTrue(result.command.contains("con1=fd:0,fd:1"));
         assertFalse(result.command.contains("con1=pts"));
         assertEquals(ProcessBuilder.Redirect.PIPE, result.builder.redirectOutput());
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub.so").getAbsolutePath()));
@@ -59,7 +59,7 @@ public final class UmlKernelCommandTest {
         assertEquals(new File(config.nativeDir, "libuml-k5.so").getAbsolutePath(), result.command.get(0));
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub-k5.so").getAbsolutePath()));
         assertTrue(result.command.contains("virtio_uml.device=" + socket + ":" + UmlKernelCommand.DEBAI_WL_VIRTIO_ID));
-        assertTrue(result.command.contains("con0=fd:0,fd:1"));
+        assertTrue(result.command.contains("con1=fd:0,fd:1"));
         assertFalse(result.command.contains("con1=pts"));
         assertEquals(ProcessBuilder.Redirect.PIPE, result.builder.redirectOutput());
         assertFalse(result.command.contains("con2=pts"));
