@@ -5,54 +5,44 @@ Branch: `feat/g2-virtio-debai`
 
 ## Decision
 
-Use a **second UML PTY channel** for the DebAI agent command stream. Keep:
-- `con1=pts` for the interactive guest console (tty1);
-- `con2=pts` for the agent control stream (guest tty2);
-- `con0=fd:0,fd:1` for UML boot diagnostics.
+**Do not use a PTY or UML console as the DebAI agent control channel.** The K5 command line must not add `con2=pts`. The existing `con1=pts` remains solely the pre-existing interactive guest console; it is not part of the DebAI protocol.
 
-K5 now requests `con2=pts`; K3 does not. This is a command-line reservation only. It does not start the agent, open the host PTY, or activate K5 in `UmlService`.
+The release path must be a dedicated control protocol carried by the DebAI VirtIO transport. The current implementation is not yet complete: the Android backend receives memory-region and slot notifications, but APKarchy does not yet have a verified host-to-agent release path.
 
-## PTY versus hostfs FIFO
+## Current pinned ABI
 
-A hostfs FIFO would avoid another UML console, but its end-to-end semantics are not yet qualified for this Android/Bionic hostfs build: FIFO creation, guest inode exposure, blocking open behavior, reconnect behavior, and cleanup would all need device-level tests. The existing terminal transport already establishes a UML-native PTY allocation and host-side PTY discovery pattern. A second PTY therefore reuses a known UML mechanism while isolating the command stream from the user terminal.
+The pinned guest agent reads newline-delimited commands from stdin, including `release <slot>`. That is a reference implementation detail, not an architectural requirement for APKarchy.
 
-The agent's pinned source reads newline-delimited commands from stdin using `poll()` and `fgets()`. Its existing command grammar includes `release <slot>`, `type`, `key`, `motion`, `button`, and `axis`. No new guest protocol is required.
+The pinned VirtIO driver currently exposes `CREATE`, `DESTROY`, `SEND` and `STATS` ioctls. `DESTROY` frees the slot and is not equivalent to returning a busy slot to the agent's reusable pool. The driver has `ctrl` and `event` virtqueues, but its current userspace API does not expose a dedicated release command from Android to the agent.
 
-## Guest-side attachment contract
+The existing vhost-user control socket carries memory-region and slot notifications. It must not be treated as a release channel unless its protocol is explicitly extended and versioned.
 
-The guest service must attach the agent's stdin to the guest device corresponding to UML console 2 (expected `/dev/tty2`), not to tty1 and not to the systemd journal. The implementation must:
-- start only after `apkarchy-ready.service` has mounted the confined hostfs directory;
-- launch the pinned, verified agent binary from the app-private hostfs payload;
-- use a dedicated tty2 service endpoint with no getty competing for it;
-- keep stdout/stderr separate from the command stream;
-- stop the agent before tearing down the UML process.
+## Proposed APKarchy protocol direction
 
-The tty2 device mapping is a test gate, not an assumption to report as validated. Confirm the guest device and host PTY announcement on the pinned K5 kernel before enabling the unit.
+Extend the DebAI VirtIO ABI with a dedicated host-to-guest control message for slot release. The implementation must provide:
 
-## Host-side attachment contract
+- a bounded, versioned message containing at least message type, slot ID and sequence number;
+- delivery from the Android backend through a dedicated VirtIO control path;
+- a guest driver interface allowing the agent to receive the command without terminal stdin;
+- an acknowledgement or explicit error for unknown, already-released or unavailable slots;
+- exactly-once state transition from busy to reusable;
+- teardown semantics that reject new releases and drain or fail outstanding commands.
 
-The Android service must discover the console-2 PTY path from the current UML session log, never from a stale previous session. It must:
-- match the console-2 announcement only;
-- validate the path is under `/dev/pts/` and has a numeric basename;
-- open it only after the current K5 process has announced the PTY;
-- serialize writes and append exactly one newline per command;
-- bound command length and reject embedded CR/LF/NUL;
-- fail closed if the PTY disappears or the owning UML process exits;
-- close the descriptor during every stop/error path.
+Before implementation, inspect the pinned backend's queue ownership and synchronization, then define the wire format and driver/userspace API together. Do not overload `DESTROY`, `READ` or `WRITE` with release semantics.
 
-The existing console-1 connector must remain unchanged and must not consume console-2 announcements.
+## Frame ownership and release ordering
 
-## Release ordering
+A frame slot remains leased until Android presentation has finished consuming its pixels. Only then may the bridge submit the release command. A failed command must remain a transport failure; the bridge must not silently mark the slot as returned. Release submission must not occur while holding memory-map locks.
 
-A frame slot remains leased until the Android Surface copy has completed. Only then may the frame close path emit `release <slot>` through this dedicated control PTY. The release writer must not run while holding memory-map locks. A failed write is a transport failure: do not silently mark the slot as returned.
+The current Android Surface presenter performs a synchronous CPU copy. Its frame close path is the intended release trigger after the copy completes, but the actual VirtIO release transport is not connected yet.
 
 ## Gates
 
-1. Unit tests: K5 includes `con2=pts`; K3 excludes it; `con1=pts` remains present in both.
-2. Guest-image build: install a tty2-bound agent unit and verify it has no getty conflict.
-3. K5 boot: observe a fresh console-2 PTY announcement and confirm guest tty2 is attached to the agent stdin.
-4. Host PTY: send a harmless diagnostic command and verify the agent receives it without appearing in the tty1 shell.
-5. Slot lifecycle: verify a slot is released exactly once after presentation and never before buffer consumption completes.
-6. Stop/error: close the PTY, stop the agent, then stop UML; verify no orphan process or stale PTY state.
+1. Remove all DebAI control dependence on `con2=pts`; retain the existing `con1=pts` console unchanged.
+2. Specify and test the versioned release message and acknowledgement semantics.
+3. Implement the driver queue/API and backend forwarding path.
+4. Implement the guest agent receiver without a PTY or terminal stdin.
+5. Test duplicate, unknown, delayed and out-of-order release messages, backend disconnect, and guest shutdown.
+6. Verify each slot becomes reusable exactly once and never before presentation has completed.
 
 No Hyprland/Omarchy graphical session may start as part of these channel tests. K3 remains the runtime default. No S24+ validation is claimed by this design change.
