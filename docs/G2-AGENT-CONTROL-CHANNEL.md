@@ -11,7 +11,7 @@ The release path is a distinct, request/response operation over the existing Deb
 
 ## Audit of the pinned ABI
 
-Reference source: DebAI-Launcher `87206f9af718f0bc7c676251ba25210a401448e7` (ABI v2).
+Reference source: DebAI-Launcher `0d5798c0d5d7d1daabb31889b83ff6243171cc35` (ABI v2).
 
 - `ctrl` is guest-to-host and carries `debwl_hdr` requests.
 - `event` carries the `debwl_done` response for a request submitted on `ctrl`. The guest driver callback stores that response, wakes the waiting ioctl, then reposts the event buffer.
@@ -19,7 +19,7 @@ Reference source: DebAI-Launcher `87206f9af718f0bc7c676251ba25210a401448e7` (ABI
 - Existing ioctls are `CREATE`, `DESTROY`, `SEND`, and `STATS`. `DESTROY` removes the slot and frees its pages; it is not a reusable-slot release.
 - The Rust backend exposes two queues and writes `mem` and `slot2` notifications to the Android control socket. The Unix stream is bidirectional; the Android side sends `release2` records while an independent Rust reader thread enqueues them.
 - The Android control reader parses `mem` and `slot2`; Android writes `release2` records on the same socket.
-- The guest agent no longer uses stdin for slot release. It polls `DEBAI_WL_IOC_WAIT_RELEASE` and acknowledges with `DEBAI_WL_IOC_ACK_RELEASE`.
+- The guest agent no longer reads stdin for any control operation. It polls `DEBAI_WL_IOC_WAIT_RELEASE` and acknowledges with `DEBAI_WL_IOC_ACK_RELEASE`; keyboard/pointer injection will require a separate non-PTY transport.
 
 This means the existing `event` queue must remain a response queue. Treating its buffers as unsolicited commands would race with the driver's completion waiter.
 
@@ -82,7 +82,7 @@ Duplicate, stale, unknown, and out-of-order notifications must not release a new
 1. Keep all DebAI control independent of PTY; retain existing `con1=pts` console unchanged.
 2. Keep the versioned UAPI and Rust wire structures pinned together; add automated ABI and lifecycle tests.
 3. Implemented Android bidirectional `release2` framing and sequence propagation.
-4. Implemented guest `WAIT_RELEASE`/`ACK_RELEASE` without terminal stdin.
+4. Implemented guest `WAIT_RELEASE`/`ACK_RELEASE` without terminal stdin or PTY-based agent input.
 5. Verify bounded queueing, disconnect, duplicate, stale, timeout, and shutdown behavior.
 6. Only then connect `DebaiMemoryBridge` and the presenter to the real release path.
 
