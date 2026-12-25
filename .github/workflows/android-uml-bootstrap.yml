@@ -82,6 +82,10 @@ jobs:
           set -Eeuo pipefail
           sudo apt-get update
           sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          git apply --check ../patches/uml/defer-sigio-irq-free.patch
+          git apply ../patches/uml/defer-sigio-irq-free.patch
+          grep -Fq 'schedule_work(&free_irqs_work)' arch/um/drivers/chan_kern.c
+          grep -Fq 'flush_free_irqs();' arch/um/kernel/irq.c
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" </dev/null >/dev/null
           NDK="$ANDROID_HOME/ndk/27.0.12077973"
           TOOL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -176,6 +180,7 @@ jobs:
               echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
               echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@dbde5f2197716c35aaef3b2b83bd1284fe17c20b"
               sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
+              sha256sum patches/uml/defer-sigio-irq-free.patch
               cat uml-binaries-K5.sha256
               cat apkarchy-k5-payload.sha256
               sha256sum K5.config
