@@ -30,16 +30,16 @@ final class DebaiMemoryMap implements AutoCloseable {
             this.region = region;
         }
 
-        int fileDescriptor() {
+        synchronized int fileDescriptor() {
             Region current = requireOpen();
             return current.descriptor.getFd();
         }
 
-        long fileOffsetFor(long guestPhysicalAddress, long size) {
+        synchronized long fileOffsetFor(long guestPhysicalAddress, long size) {
             return requireOpen().plan.fileOffsetFor(guestPhysicalAddress, size);
         }
 
-        long mappedAddressFor(long guestPhysicalAddress, long size) {
+        synchronized long mappedAddressFor(long guestPhysicalAddress, long size) {
             Region current = requireOpen();
             long offset = current.plan.mappedAddressOffsetFor(guestPhysicalAddress, size);
             return DebaiMemoryLayout.checkedAdd(current.mappingBase, offset, "mapped address");
@@ -52,7 +52,7 @@ final class DebaiMemoryMap implements AutoCloseable {
             return region;
         }
 
-        @Override public void close() {
+        @Override public synchronized void close() {
             DebaiMemoryMap currentOwner = owner;
             Region currentRegion = region;
             owner = null;
