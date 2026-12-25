@@ -100,6 +100,22 @@ public final class DebaiVhostBackendTest {
         }
     }
 
+
+    @Test
+    public void formatsVersionedSlotReleaseLine() {
+        assertEquals("release2 7 42\\n", DebaiVhostBackend.releaseControlLine(7, 42));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsReleaseOutsideSlotRange() {
+        DebaiVhostBackend.releaseControlLine(64, 42);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsZeroReleaseSequence() {
+        DebaiVhostBackend.releaseControlLine(7, 0);
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder result = new StringBuilder(count);
         for (int i = 0; i < count; i++) result.append(value);
