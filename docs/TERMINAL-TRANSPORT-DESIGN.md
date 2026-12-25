@@ -5,13 +5,13 @@ Base: `feat/g2-virtio-debai`
 
 ## Decision
 
-Use UML console 0 over the Android `Process` stdin/stdout pipes. Do not allocate a host PTY and do not attempt to open `/dev/pts/N` from the Android application.
+Use UML console 1 / guest tty1 over the Android `Process` stdin/stdout pipes. Do not allocate a host PTY and do not attempt to open `/dev/pts/N` from the Android application.
 
 The UML command keeps:
 
 ```text
 con=null
-con0=fd:0,fd:1
+con1=fd:0,fd:1
 ```
 
 It must not add `con1=pts`, `con2=pts`, or any other PTY-backed console.
