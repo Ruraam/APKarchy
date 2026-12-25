@@ -221,21 +221,32 @@ final class DebaiVhostBackend {
     }
 
 
-    void sendRelease(long slotId, long frameSequence) throws IOException {
+    static String releaseControlLine(long slotId, long frameSequence) {
         if (slotId < 0 || slotId >= MAX_SLOTS || frameSequence <= 0) {
             throw new IllegalArgumentException("Invalid DebAI slot release identity");
         }
+        return "release2 " + slotId + " " + frameSequence + "\\n";
+    }
+
+    void sendRelease(long slotId, long frameSequence) throws IOException {
         LocalSocket socket = controlSocket;
         if (socket == null || stopping || !socket.isConnected()) {
             throw new IOException("DebAI control channel is not connected");
         }
-        byte[] line = ("release2 " + slotId + " " + frameSequence + "\\n")
-                .getBytes(StandardCharsets.US_ASCII);
+        byte[] line = releaseControlLine(slotId, frameSequence).getBytes(StandardCharsets.US_ASCII);
         synchronized (controlWriteLock) {
             if (stopping || socket != controlSocket) throw new IOException("DebAI control channel is stopping");
             OutputStream output = socket.getOutputStream();
             output.write(line);
             output.flush();
+        }
+    }
+
+    void releaseSlot(long slotId, long frameSequence) {
+        try {
+            sendRelease(slotId, frameSequence);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot submit DebAI slot release", e);
         }
     }
 
