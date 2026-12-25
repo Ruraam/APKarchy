@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/android-uml-bootstrap
+      - feat/g2-virtio-debai
   workflow_dispatch:
 
 permissions:
