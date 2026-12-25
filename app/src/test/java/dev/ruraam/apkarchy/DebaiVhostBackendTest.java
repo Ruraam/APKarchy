@@ -23,7 +23,7 @@ public final class DebaiVhostBackendTest {
     @Test
     public void parsesSlotControlFrame() throws Exception {
         DebaiVhostBackend.ControlMessage message =
-                DebaiVhostBackend.parseControlLine("slot 7 65536 4096 1 18446744073709551615 3");
+                DebaiVhostBackend.parseControlLine("slot 7 65536 4096 1 18446744073709551615 3 42");
 
         assertEquals(DebaiVhostBackend.ControlMessage.SLOT, message.type);
         assertEquals(7L, message.a);
@@ -32,6 +32,7 @@ public final class DebaiVhostBackendTest {
         assertTrue(message.contiguous);
         assertEquals(-1L, message.hash);
         assertEquals(3L, message.flags);
+        assertEquals(42L, message.frameSequence);
     }
 
     @Test(expected = IOException.class)
@@ -42,18 +43,18 @@ public final class DebaiVhostBackendTest {
     @Test
     public void acceptsLastUapiSlot() throws Exception {
         DebaiVhostBackend.ControlMessage message =
-                DebaiVhostBackend.parseControlLine("slot 63 65536 4096 1 1 0");
+                DebaiVhostBackend.parseControlLine("slot 63 65536 4096 1 1 0 1");
         assertEquals(63L, message.a);
     }
 
     @Test(expected = IOException.class)
     public void rejectsSlotOutsideUapiLimit() throws Exception {
-        DebaiVhostBackend.parseControlLine("slot 64 65536 4096 1 1 0");
+        DebaiVhostBackend.parseControlLine("slot 64 65536 4096 1 1 0 1");
     }
 
     @Test(expected = IOException.class)
     public void rejectsMalformedSlotContiguityFlag() throws Exception {
-        DebaiVhostBackend.parseControlLine("slot 1 4096 4096 true 1 0");
+        DebaiVhostBackend.parseControlLine("slot 1 4096 4096 true 1 0 1");
     }
 
     @Test(expected = IOException.class)
@@ -76,6 +77,27 @@ public final class DebaiVhostBackendTest {
         File root = Files.createTempDirectory("apkarchy-g2").toFile();
         File tooLong = new File(root, repeat('x', 120));
         DebaiVhostBackend.socketPaths(tooLong);
+    }
+
+
+    @Test
+    public void rejectsSlotWithoutFrameSequence() throws Exception {
+        try {
+            DebaiVhostBackend.parseControlLine("slot 1 4096 4096 1 1 0");
+            fail("missing frame sequence must be rejected");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("malformed"));
+        }
+    }
+
+    @Test
+    public void rejectsZeroFrameSequence() throws Exception {
+        try {
+            DebaiVhostBackend.parseControlLine("slot 1 4096 4096 1 1 0 0");
+            fail("zero frame sequence must be rejected");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("sequence"));
+        }
     }
 
     private static String repeat(char value, int count) {
