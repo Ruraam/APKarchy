@@ -157,18 +157,23 @@ final class DebaiMemoryMap implements AutoCloseable {
                 throw new IOException("DebAI memory map is closed");
             }
 
+            // Validate against every other region before retiring a same-base mapping. A
+            // rejected replacement must not destroy the currently valid mapping.
+            for (Region existing : regions) {
+                if (existing.plan.guestPhysicalStart == guestPhysicalStart) continue;
+                if (rangesOverlap(existing.plan.guestPhysicalStart, existing.plan.length,
+                        incoming.plan.guestPhysicalStart, incoming.plan.length)) {
+                    retire(incoming);
+                    throw new IOException("Overlapping DebAI guest physical memory regions");
+                }
+            }
+
             Iterator<Region> iterator = regions.iterator();
             while (iterator.hasNext()) {
                 Region existing = iterator.next();
                 if (existing.plan.guestPhysicalStart == guestPhysicalStart) {
                     iterator.remove();
                     retire(existing);
-                    continue;
-                }
-                if (rangesOverlap(existing.plan.guestPhysicalStart, existing.plan.length,
-                        incoming.plan.guestPhysicalStart, incoming.plan.length)) {
-                    retire(incoming);
-                    throw new IOException("Overlapping DebAI guest physical memory regions");
                 }
             }
             regions.add(0, incoming);
