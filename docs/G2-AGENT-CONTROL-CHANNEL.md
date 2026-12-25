@@ -5,44 +5,85 @@ Branch: `feat/g2-virtio-debai`
 
 ## Decision
 
-**Do not use a PTY or UML console as the DebAI agent control channel.** The K5 command line must not add `con2=pts`. The existing `con1=pts` remains solely the pre-existing interactive guest console; it is not part of the DebAI protocol.
+**No PTY and no UML console for DebAI control.** The K5 command line must not add `con2=pts`. The existing `con1=pts` remains solely the pre-existing interactive guest console.
 
-The release path must be a dedicated control protocol carried by the DebAI VirtIO transport. The current implementation is not yet complete: the Android backend receives memory-region and slot notifications, but APKarchy does not yet have a verified host-to-agent release path.
+The release path is a distinct, request/response operation over the existing DebAI VirtIO device. It does not overload `READ`, `WRITE`, or `DESTROY`, and does not add a third virtqueue.
 
-## Current pinned ABI
+## Audit of the pinned ABI
 
-The pinned guest agent reads newline-delimited commands from stdin, including `release <slot>`. That is a reference implementation detail, not an architectural requirement for APKarchy.
+Reference source: DebAI-Launcher `4bb3b6ed49fa6f675b239a8a4efe63b07befb471`.
 
-The pinned VirtIO driver currently exposes `CREATE`, `DESTROY`, `SEND` and `STATS` ioctls. `DESTROY` frees the slot and is not equivalent to returning a busy slot to the agent's reusable pool. The driver has `ctrl` and `event` virtqueues, but its current userspace API does not expose a dedicated release command from Android to the agent.
+- `ctrl` is guest-to-host and carries `debwl_hdr` requests.
+- `event` carries the `debwl_done` response for a request submitted on `ctrl`. The guest driver callback stores that response, wakes the waiting ioctl, then reposts the event buffer.
+- `DEBAI_WL_IOC_SEND` is serialized by `ioctl_lock`; one request/response is in flight at a time.
+- Existing ioctls are `CREATE`, `DESTROY`, `SEND`, and `STATS`. `DESTROY` removes the slot and frees its pages; it is not a reusable-slot release.
+- The Rust backend currently exposes two queues and writes `mem` and `slot` notifications to the Android control socket. The socket is a Unix stream and is bidirectional, but the current implementation only writes on it.
+- The Android control reader currently parses `mem` and `slot`; it does not send releases back.
+- The guest agent currently reads `release <slot>` from stdin. That reference behavior is not an APKarchy requirement.
 
-The existing vhost-user control socket carries memory-region and slot notifications. It must not be treated as a release channel unless its protocol is explicitly extended and versioned.
+This means the existing `event` queue must remain a response queue. Treating its buffers as unsolicited commands would race with the driver's completion waiter.
 
-## Proposed APKarchy protocol direction
+## Proposed release protocol
 
-Extend the DebAI VirtIO ABI with a dedicated host-to-guest control message for slot release. The implementation must provide:
+Use the existing control socket for Android → backend release notifications, and a distinct guest ioctl for the agent to retrieve them. The agent retrieves a release by issuing a normal VirtIO request; the corresponding response remains on the existing `event` queue.
 
-- a bounded, versioned message containing at least message type, slot ID and sequence number;
-- delivery from the Android backend through a dedicated VirtIO control path;
-- a guest driver interface allowing the agent to receive the command without terminal stdin;
-- an acknowledgement or explicit error for unknown, already-released or unavailable slots;
-- exactly-once state transition from busy to reusable;
-- teardown semantics that reject new releases and drain or fail outstanding commands.
+### Android → backend
 
-Before implementation, inspect the pinned backend's queue ownership and synchronization, then define the wire format and driver/userspace API together. Do not overload `DESTROY`, `READ` or `WRITE` with release semantics.
+Extend the existing line protocol with:
 
-## Frame ownership and release ordering
+```text
+release <slot_id> <frame_seq>\n
+```
 
-A frame slot remains leased until Android presentation has finished consuming its pixels. Only then may the bridge submit the release command. A failed command must remain a transport failure; the bridge must not silently mark the slot as returned. Release submission must not occur while holding memory-map locks.
+The backend must:
+- parse a bounded newline-delimited stream, handling fragmented and coalesced reads;
+- reject malformed, out-of-range, stale, duplicate, or unknown releases;
+- queue accepted release notifications in a bounded FIFO;
+- preserve the frame sequence from the original guest `debwl_hdr.seq` in the Android `slot` notification;
+- never mark a slot reusable merely because Android submitted a release request.
 
-The current Android Surface presenter performs a synchronous CPU copy. Its frame close path is the intended release trigger after the copy completes, but the actual VirtIO release transport is not connected yet.
+The existing `slot` notification therefore needs a versioned extension that includes `frame_seq`. Android's `ControlMessage`, `DebaiVhostBackend.Listener`, `DebaiMemoryBridge.Frame`, and `SlotReleaser` must preserve that sequence end-to-end.
+
+### Guest agent ↔ driver ↔ backend
+
+Add explicit ABI operations, separate from the existing pixel-transfer commands:
+
+- `DEBAI_WL_IOC_WAIT_RELEASE`: blocks with a bounded timeout until a queued release is available; returns `slot_id` and `frame_seq`.
+- `DEBAI_WL_IOC_ACK_RELEASE`: acknowledges that the agent consumed the release event. The backend changes the slot state from busy to reusable only after validating the matching slot and sequence.
+- Internal VirtIO command values for `RELEASE_WAIT` and `RELEASE_ACK`; these are not aliases for `READ`, `WRITE`, or `DESTROY`.
+
+The response to `WAIT_RELEASE` is still a response to a guest request, so the existing `event` queue completion mechanism remains unambiguous. The backend's Android socket reader must run independently of the VirtIO request handler: a waiting `RELEASE_WAIT` must be wakeable when Android submits a release. Do not block the vhost event loop on socket I/O.
+
+The exact UAPI response layout and timeout/error codes must be defined in the kernel header and mirrored in the Rust backend before implementation. Do not encode slot IDs into unrelated `Done` fields without a named, versioned structure.
+
+### Ownership and state machine
+
+A slot is not reusable until all of these conditions hold:
+
+1. Guest sends a frame and backend records `(slot_id, frame_seq)` as busy.
+2. Android validates and presents the frame.
+3. The synchronous presenter has finished reading/copying the pixels.
+4. Android submits `release(slot_id, frame_seq)`.
+5. Agent receives the matching release event.
+6. Agent acknowledges it; backend validates the exact outstanding pair and transitions the slot to reusable.
+
+Duplicate, stale, unknown, and out-of-order notifications must not release a newer use of the same slot. A failed release path leaves the slot busy; it must never be silently recycled. Release submission must not occur while memory-map locks are held.
+
+## Required tests
+
+- Stream parser: fragmented lines, multiple lines in one read, CRLF, oversized line, malformed numbers.
+- Slot lifecycle: matching release, duplicate release, stale sequence, unknown slot, unknown sequence, double ACK.
+- Queue/request behavior: timeout, interruption, backend disconnect while waiting, guest shutdown with queued releases.
+- Ownership: no release before presenter completion; exactly one reusable transition per `(slot_id, frame_seq)`.
+- Regression: existing `SEND` completion behavior and `DESTROY` semantics unchanged.
 
 ## Gates
 
-1. Remove all DebAI control dependence on `con2=pts`; retain the existing `con1=pts` console unchanged.
-2. Specify and test the versioned release message and acknowledgement semantics.
-3. Implement the driver queue/API and backend forwarding path.
-4. Implement the guest agent receiver without a PTY or terminal stdin.
-5. Test duplicate, unknown, delayed and out-of-order release messages, backend disconnect, and guest shutdown.
-6. Verify each slot becomes reusable exactly once and never before presentation has completed.
+1. Keep all DebAI control independent of PTY; retain existing `con1=pts` console unchanged.
+2. Land the versioned UAPI and Rust wire structures together with unit tests.
+3. Implement Android bidirectional release framing and sequence propagation.
+4. Implement guest `WAIT_RELEASE`/`ACK_RELEASE` without terminal stdin.
+5. Verify bounded queueing, disconnect, duplicate, stale, timeout, and shutdown behavior.
+6. Only then connect `DebaiMemoryBridge` and the presenter to the real release path.
 
-No Hyprland/Omarchy graphical session may start as part of these channel tests. K3 remains the runtime default. No S24+ validation is claimed by this design change.
+No Hyprland/Omarchy graphical session may start as part of these channel tests. K3 remains the runtime default. No S24+ validation is claimed by this design.
