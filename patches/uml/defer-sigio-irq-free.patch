@@ -97,7 +97,7 @@ diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
 index 0000000..0000000 100644
 --- a/arch/um/kernel/irq.c
 +++ b/arch/um/kernel/irq.c
-@@ -457,6 +457,7 @@
+@@ -457,5 +457,6 @@
  	 */
  	os_set_ioignore();
 +	flush_free_irqs();
