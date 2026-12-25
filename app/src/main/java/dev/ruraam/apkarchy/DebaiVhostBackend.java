@@ -302,7 +302,13 @@ final class DebaiVhostBackend {
     }
 
     private void notifyFailure(String reason) {
-        if (listener != null && !stopping) listener.onFailure(reason);
+        if (stopping) return;
+        stopping = true;
+        try {
+            if (listener != null) listener.onFailure(reason);
+        } finally {
+            stop();
+        }
     }
 
     private static String exitDescription(Process process) {
