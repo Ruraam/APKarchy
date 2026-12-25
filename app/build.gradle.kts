@@ -21,7 +21,7 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "GUEST_RELEASE_TAG", "\"$guestReleaseTag\"")
         buildConfigField("String", "GUEST_IMAGE_SHA256", "\"$guestImageSha256\"")
-        buildConfigField("String", "GUEST_IMAGE_URL", "\"https://github.com/Ruraam/APKarchy/releases/download/$guestReleaseTag/rootfs.btrfs.gz\"")
+        buildConfigField("String", "GUEST_IMAGE_URL", "\"https://github.com/Ruraam/APKarchy/releases/download/$guestReleaseTag/manifest.json\"")
     }
     externalNativeBuild {
         cmake {
