@@ -50,7 +50,7 @@ The Rust backend exports two virtqueues (`ctrl`, `event`) and negotiates `VIRTIO
 
 The Android side must preserve FD-to-message association, duplicate received FDs before retaining them, map only validated guest-memory ranges, and close mappings/FDs on region replacement and backend shutdown. APKarchy's controller currently uses an ordered FD queue paired with parsed memory frames; this needs a real Android socket integration test before it can be treated as qualified.
 
-The current reference `DirectImage` rejects non-contiguous slots, out-of-range guest addresses, non-16-KiB-aligned file offsets, invalid geometry and hash mismatches. Keep equivalent bounds checks in APKarchy.
+The current reference `DirectImage` rejects non-contiguous slots, out-of-range guest addresses, non-16-KiB-aligned file offsets, invalid geometry and hash mismatches. APKarchy's new layout helper removes the hard-coded 16-KiB assumption by querying the host page size and mapping from an aligned file offset while preserving the original in-region delta. Slot geometry, hash verification and the equivalent presentation checks remain to be ported.
 
 ## Kernel artifact contract
 
@@ -77,7 +77,8 @@ The device ID is defined by the driver as hexadecimal `0xDEBA1001`, but UML pars
 - [x] Add an Android backend process owner with bounded startup, control-socket readiness, process-death detection, explicit stop/kill and stale-socket cleanup. It is not yet wired into `UmlService`; K3 remains the only runtime path.
 - [ ] Pass the vhost-user socket and device ID to UML only when K5 is selected.
 - [ ] Add the guest UAPI/agent installer and launch contract; the ARM64 agent and keymap are currently packaged as experimental APK assets with checksums, but are not yet copied into hostfs or launched.
-- [ ] Port the shared-memory mapping and Wayland bridge with FD lifetime and bounds validation; the reference `DirectImage.kt` is not yet ported.
+- [x] Add the APKarchy shared-memory mapping foundation: page-size-aware aligned mmap offsets, overflow-safe guest/file range arithmetic, overlapping-region rejection, and reference-counted leases that defer unmap/FD close until consumers release a region. `DebaiMemoryLayoutTest` covers arithmetic and boundaries; CI compiles `DebaiMemoryMap`.
+- [ ] Connect backend memory/slot callbacks to `DebaiMemoryMap`, implement hash verification and buffer-release leases, then port the Wayland client/presentation path. The reference `DirectImage.kt` is not yet ported; the mapping foundation is not wired into `UmlService`.
 - [x] Add JVM contract tests for control-frame parsing, memory-range overflow, slot flags and Unix socket path bounds. [ ] Add device/integration tests for SCM_RIGHTS delivery across fragmented reads, region replacement, hash mismatch, disconnect and cleanup.
 - [ ] Build and inspect the APK payload; verify K3 remains unchanged.
 - [ ] Run S24+ hardware qualification for guest device probe, buffer presentation, touch/input, repeated updates, memory pressure and clean stop.
