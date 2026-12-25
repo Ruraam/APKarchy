@@ -11,15 +11,15 @@ The release path is a distinct, request/response operation over the existing Deb
 
 ## Audit of the pinned ABI
 
-Reference source: DebAI-Launcher `4bb3b6ed49fa6f675b239a8a4efe63b07befb471`.
+Reference source: DebAI-Launcher `6ba262feec28ec5053427a89e33c8f8689e6a4ca` (ABI v2).
 
 - `ctrl` is guest-to-host and carries `debwl_hdr` requests.
 - `event` carries the `debwl_done` response for a request submitted on `ctrl`. The guest driver callback stores that response, wakes the waiting ioctl, then reposts the event buffer.
 - `DEBAI_WL_IOC_SEND` is serialized by `ioctl_lock`; one request/response is in flight at a time.
 - Existing ioctls are `CREATE`, `DESTROY`, `SEND`, and `STATS`. `DESTROY` removes the slot and frees its pages; it is not a reusable-slot release.
-- The Rust backend currently exposes two queues and writes `mem` and `slot` notifications to the Android control socket. The socket is a Unix stream and is bidirectional, but the current implementation only writes on it.
-- The Android control reader currently parses `mem` and `slot`; it does not send releases back.
-- The guest agent currently reads `release <slot>` from stdin. That reference behavior is not an APKarchy requirement.
+- The Rust backend exposes two queues and writes `mem` and `slot2` notifications to the Android control socket. The Unix stream is bidirectional; the Android side sends `release2` records while an independent Rust reader thread enqueues them.
+- The Android control reader parses `mem` and `slot2`; Android writes `release2` records on the same socket.
+- The guest agent no longer uses stdin for slot release. It polls `DEBAI_WL_IOC_WAIT_RELEASE` and acknowledges with `DEBAI_WL_IOC_ACK_RELEASE`.
 
 This means the existing `event` queue must remain a response queue. Treating its buffers as unsolicited commands would race with the driver's completion waiter.
 
@@ -42,11 +42,11 @@ The backend must:
 - preserve the frame sequence from the original guest `debwl_hdr.seq` in the Android `slot` notification;
 - never mark a slot reusable merely because Android submitted a release request.
 
-The existing `slot` notification therefore needs a versioned extension that includes `frame_seq`. Android's `ControlMessage`, `DebaiVhostBackend.Listener`, `DebaiMemoryBridge.Frame`, and `SlotReleaser` must preserve that sequence end-to-end.
+The backend emits `slot2 <slot_id> <gpa> <size> <contiguous> <hash> <flags> <frame_seq>`. Android's `ControlMessage`, `DebaiVhostBackend.Listener`, `DebaiMemoryBridge.Frame`, and `SlotReleaser` must preserve that sequence end-to-end.
 
 ### Guest agent ↔ driver ↔ backend
 
-The pinned transport ABI is bumped to version 2. Add explicit ABI operations, separate from the existing pixel-transfer commands:
+The pinned transport ABI is version 2 and adds explicit operations, separate from the existing pixel-transfer commands:
 
 - `DEBAI_WL_IOC_WAIT_RELEASE`: performs a non-blocking dequeue; returns `-EAGAIN` when no release is queued, otherwise `slot_id` and `frame_seq`. The agent polls this ioctl from its existing event loop (5 ms poll timeout); it does not wait inside the vhost event loop.
 - `DEBAI_WL_IOC_ACK_RELEASE`: acknowledges that the agent consumed the release event. The backend changes the slot state from busy to reusable only after validating the matching slot and sequence.
@@ -54,7 +54,7 @@ The pinned transport ABI is bumped to version 2. Add explicit ABI operations, se
 
 The response to `WAIT_RELEASE` is still a response to a guest request, so the existing `event` queue completion mechanism remains unambiguous. ABI version 2 extends the completion record with explicit `slot` and `frame_seq` fields; it does not overload the existing hash/byte counters. The backend's Android socket reader runs independently of the VirtIO request handler and enqueues bounded release records. `RELEASE_WAIT` is polled and never blocks the vhost event loop or socket reader.
 
-The exact UAPI response layout and timeout/error codes must be defined in the kernel header and mirrored in the Rust backend before implementation. Do not encode slot IDs into unrelated `Done` fields without a named, versioned structure.
+The UAPI v2 completion record is 48 bytes and carries explicit `slot` and `frame_seq` fields. `STATUS_EMPTY` maps to `-EAGAIN`; stale ACKs map to `-ESTALE`. These fields are named in both Rust and kernel structures.
 
 ### Ownership and state machine
 
@@ -80,9 +80,9 @@ Duplicate, stale, unknown, and out-of-order notifications must not release a new
 ## Gates
 
 1. Keep all DebAI control independent of PTY; retain existing `con1=pts` console unchanged.
-2. Land the versioned UAPI and Rust wire structures together with unit tests.
-3. Implement Android bidirectional release framing and sequence propagation.
-4. Implement guest `WAIT_RELEASE`/`ACK_RELEASE` without terminal stdin.
+2. Keep the versioned UAPI and Rust wire structures pinned together; add automated ABI and lifecycle tests.
+3. Implemented Android bidirectional `release2` framing and sequence propagation.
+4. Implemented guest `WAIT_RELEASE`/`ACK_RELEASE` without terminal stdin.
 5. Verify bounded queueing, disconnect, duplicate, stale, timeout, and shutdown behavior.
 6. Only then connect `DebaiMemoryBridge` and the presenter to the real release path.
 
