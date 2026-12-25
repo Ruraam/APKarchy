@@ -11,7 +11,7 @@ The release path is a distinct, request/response operation over the existing Deb
 
 ## Audit of the pinned ABI
 
-Reference source: DebAI-Launcher `6ba262feec28ec5053427a89e33c8f8689e6a4ca` (ABI v2).
+Reference source: DebAI-Launcher `79df2d3104d76c45ca5c003a097f2a60898cd227` (ABI v2).
 
 - `ctrl` is guest-to-host and carries `debwl_hdr` requests.
 - `event` carries the `debwl_done` response for a request submitted on `ctrl`. The guest driver callback stores that response, wakes the waiting ioctl, then reposts the event buffer.
@@ -37,8 +37,8 @@ release2 <slot_id> <frame_seq>\n
 
 The backend must:
 - parse a bounded newline-delimited stream, handling fragmented and coalesced reads;
-- reject malformed, out-of-range, stale, duplicate, or unknown releases;
-- queue accepted release notifications in a bounded FIFO;
+- reject malformed and out-of-range records;
+- queue release notifications in a bounded FIFO; stale/duplicate records are discarded when dequeued or rejected at ACK;
 - preserve the frame sequence from the original guest `debwl_hdr.seq` in the Android `slot` notification;
 - never mark a slot reusable merely because Android submitted a release request.
 
