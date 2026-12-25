@@ -126,8 +126,7 @@ final class UmlKernelCommand {
         command.add("init=" + config.init);
         command.add("con=null");
         command.add("con0=fd:0,fd:1");
-        // Attach UML console 1 (guest tty1/getty) to a host PTY for the Android guest console.
-        command.add("con1=pts");
+        // Console 0 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
         if (KERNEL_K5.equals(config.kernelVariant)) {
             // The DebAI agent control path is a dedicated VirtIO protocol, not a UML console.
