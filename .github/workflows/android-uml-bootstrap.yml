@@ -154,7 +154,7 @@ jobs:
             if [ "${GITHUB_REF}" = "refs/heads/feat/g2-virtio-debai" ]; then
               echo "kernel_variant=K3-default+K5-experimental"
               echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@4bb3b6ed49fa6f675b239a8a4efe63b07befb471"
+              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@6ba262feec28ec5053427a89e33c8f8689e6a4ca"
               sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
               cat uml-binaries-K5.sha256
               cat apkarchy-k5-payload.sha256
@@ -164,7 +164,7 @@ jobs:
             fi
             echo "g2_transport_payload=${{ github.ref == 'refs/heads/feat/g2-virtio-debai' && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@4bb3b6ed49fa6f675b239a8a4efe63b07befb471"
+              echo "g2_reference=Ruraam/DebAI-Launcher@6ba262feec28ec5053427a89e33c8f8689e6a4ca"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
