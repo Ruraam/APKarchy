@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Joins the vhost control stream to guest-RAM mappings and validated image slots.
  *
- * A delivered Frame owns a memory lease. The presenter must close it only after the
- * corresponding wl_buffer release event; closing also returns the slot to the guest agent.
+ * A delivered Frame owns a memory lease. Its consumer must close it only after the
+ * synchronous read/copy is complete; closing also returns the slot to the guest agent.
  */
 final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseable {
     interface SlotReleaser {
@@ -20,7 +20,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
     }
 
     interface FrameListener {
-        /** Ownership transfers to the listener. It must close the frame after buffer release. */
+        /** Ownership transfers to the listener. It must close the frame after synchronous consumption. */
         void onFrame(Frame frame);
         void onRejected(long slotId, long frameSequence, String reason);
         void onFailure(String reason);
@@ -54,12 +54,16 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
 
         @Override public synchronized void close() {
             if (!released.compareAndSet(false, true)) return;
+            RuntimeException releaseFailure = null;
             try {
                 releaser.release(layout.slotId, frameSequence);
-            } catch (RuntimeException ignored) {
-                // A failed guest release must not leak the host mapping or descriptor.
+            } catch (RuntimeException e) {
+                releaseFailure = e;
             } finally {
                 lease.close();
+            }
+            if (releaseFailure != null) {
+                throw new IllegalStateException("DebAI slot release failed; slot remains unavailable", releaseFailure);
             }
         }
     }
@@ -158,7 +162,12 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
     }
 
     private void releaseQuietly(long id, long frameSequence) {
-        try { releaser.release(id, frameSequence); } catch (RuntimeException ignored) {}
+        try {
+            releaser.release(id, frameSequence);
+        } catch (RuntimeException e) {
+            listener.onFailure("Cannot return rejected DebAI slot " + id
+                    + " sequence " + frameSequence + ": " + e.getMessage());
+        }
     }
 
     private static void closeQuietly(ParcelFileDescriptor descriptor) {
