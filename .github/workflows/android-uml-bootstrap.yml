@@ -45,7 +45,42 @@ jobs:
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" >/dev/null
+      - name: Checkout pinned DebAI G2 transport reference
+        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        uses: actions/checkout@v4
+        with:
+          repository: Ruraam/DebAI-Launcher
+          ref: 4bb3b6ed49fa6f675b239a8a4efe63b07befb471
+          path: reference/debai
+          persist-credentials: false
+      - name: Set up Rust for Android ARM64
+        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build experimental G2 vhost backend and guest agent
+        if: github.ref == 'refs/heads/feat/g2-virtio-debai'
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TOOL/aarch64-linux-android29-clang"
+          export CC_aarch64_linux_android="$TOOL/aarch64-linux-android29-clang"
+          export AR_aarch64_linux_android="$TOOL/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOL/aarch64-linux-android29-clang"
+          cargo build --locked --release --target aarch64-linux-android --manifest-path reference/debai/host/vhost/Cargo.toml
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/debai-wl
+          install -m 755 reference/debai/host/vhost/target/aarch64-linux-android/release/debai-vhost app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
+          aarch64-linux-gnu-gcc -O2 -Wall -Wextra -static -I reference/debai/guest/debai-wl -o app/src/main/assets/debai-wl/debai-wl-agent reference/debai/guest/debai-wl/agent.c
+          install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
+          file app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent
+          readelf -h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | grep -q 'Machine:.*AArch64'
+          readelf -h app/src/main/assets/debai-wl/debai-wl-agent | grep -q 'Machine:.*AArch64'
+          readelf -l app/src/main/assets/debai-wl/debai-wl-agent | grep -q 'There is no dynamic section'
+          sha256sum reference/debai/host/vhost/Cargo.lock reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
       - name: Write Android build provenance
         run: |
           {
@@ -53,6 +88,11 @@ jobs:
             echo "uml_kernel_delivery=downloaded precompiled from GitHub Release"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_variant=K3"
+            echo "g2_transport_payload=${{ github.ref == 'refs/heads/feat/g2-virtio-debai' && 'experimental-packaged-not-started' || 'not-included' }}"
+            if [ -f g2-transport.sha256 ]; then
+              echo "g2_reference=Ruraam/DebAI-Launcher@4bb3b6ed49fa6f675b239a8a4efe63b07befb471"
+              cat g2-transport.sha256
+            fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
             echo "guest_release_tag=arch-rootfs-51654181280"
             echo "guest_image_sha256=5d44877818af759de49d6c0b9a886abc132e623c98017da8d4a8fca9e545f0a7"
@@ -81,6 +121,11 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='dev.ruraam.apkarchy'"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/libuml(stub)?\.so'
+          if [ "${GITHUB_REF}" = "refs/heads/feat/g2-virtio-debai" ]; then
+            unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaivhost.so'
+            unzip -l "$APK" | grep -q 'assets/debai-wl/debai-wl-agent'
+            unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
+          fi
           if unzip -l "$APK" | grep -q 'assets/uml/rootfs'; then
             echo "Guest rootfs must be downloaded from the pinned GitHub Release, not bundled in the APK"
             exit 1
@@ -95,6 +140,7 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             apkarchy-provenance.txt
             apkarchy-payload.sha256
+            g2-transport.sha256
             apkarchy-debug.apk.sha256
           if-no-files-found: error
           retention-days: 30
