@@ -83,7 +83,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
         try {
             memory.register(descriptor, gpa, length, fileOffset);
         } catch (IOException e) {
-            listener.onFailure("Cannot register DebAI guest RAM: " + e.getMessage());
+            onFailure("Cannot register DebAI guest RAM: " + e.getMessage());
         }
     }
 
