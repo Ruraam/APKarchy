@@ -53,6 +53,7 @@ public final class UmlKernelCommandTest {
 
         UmlKernelCommand.Result result = UmlKernelCommand.create(config);
 
+        assertEquals("3736735745", UmlKernelCommand.DEBAI_WL_VIRTIO_ID);
         assertEquals(new File(config.nativeDir, "libuml-k5.so").getAbsolutePath(), result.command.get(0));
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub-k5.so").getAbsolutePath()));
         assertTrue(result.command.contains("virtio_uml.device=" + socket + ":" + UmlKernelCommand.DEBAI_WL_VIRTIO_ID));
