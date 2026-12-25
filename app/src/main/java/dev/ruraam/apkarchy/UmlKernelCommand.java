@@ -130,6 +130,9 @@ final class UmlKernelCommand {
         command.add("con1=pts");
         command.add("hostfs=" + hostfs.getAbsolutePath());
         if (KERNEL_K5.equals(config.kernelVariant)) {
+            // Console 2 is reserved for the DebAI agent command stream.
+            // Keep it separate from console 1, which remains the interactive tty1.
+            command.add("con2=pts");
             command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);
         }
         if (config.cpus > 1) {
