@@ -42,3 +42,5 @@ finishing scanout.
 - Add Android instrumentation tests for Surface lifecycle and repeated frame presentation on S24+.
 - Measure frame latency and CPU/memory bandwidth. Treat zero-copy or hardware-buffer
   import as a separate optimization gate; do not claim it based on this copy path.
+
+The Android CI installs the pinned NDK/CMake toolchain, builds `libdebaipresenter.so`, and verifies that the ARM64 library is packaged in the experimental APK.
