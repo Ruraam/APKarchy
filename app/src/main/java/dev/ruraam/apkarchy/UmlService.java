@@ -349,7 +349,15 @@ public final class UmlService extends Service {
 
             boolean systemdReadyLogged = false;
             boolean debaiAgentReadyLogged = false;
+            boolean debaiAgentUnitStartedLogged = false;
+            boolean debaiDeviceReadyLogged = false;
+            boolean debaiDeviceTimeoutLogged = false;
+            boolean debaiAgentLaunchLogged = false;
             File debaiAgentLog = new File(command.hostfsDir, "debai-agent.log");
+            File debaiAgentUnitStarted = new File(command.hostfsDir, "apkarchy-debai-agent-unit-started");
+            File debaiDeviceReady = new File(command.hostfsDir, "apkarchy-debai-device-ready");
+            File debaiDeviceTimeout = new File(command.hostfsDir, "apkarchy-debai-device-timeout");
+            File debaiAgentLaunch = new File(command.hostfsDir, "apkarchy-debai-agent-launch-attempted");
             long debaiAgentLogOffset = 0L;
             boolean shutdownFallbackTriggered = false;
             int exit;
@@ -371,10 +379,30 @@ public final class UmlService extends Service {
                         appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1 source=hostfs-witness");
                     }
                 }
-                if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant) && debaiAgentLog.isFile()) {
-                    // Mirror guest-agent transport diagnostics into the main log so the
-                    // Android "Copier log" action captures both host and guest evidence.
-                    debaiAgentLogOffset = mirrorDebaiAgentLog(debaiAgentLog, log, debaiAgentLogOffset);
+                if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+                    // HostFS witnesses distinguish a missing VirtIO device from an agent
+                    // startup/runtime failure; no console or PTY is used as control transport.
+                    if (!debaiAgentUnitStartedLogged && debaiAgentUnitStarted.isFile()) {
+                        debaiAgentUnitStartedLogged = true;
+                        appendLogLine(log, "APKARCHY_DEBAI_AGENT_UNIT_STARTED=1 source=hostfs-witness");
+                    }
+                    if (!debaiDeviceReadyLogged && debaiDeviceReady.isFile()) {
+                        debaiDeviceReadyLogged = true;
+                        appendLogLine(log, "APKARCHY_DEBAI_DEVICE_READY=1 node=/dev/debai-wl source=hostfs-witness");
+                    }
+                    if (!debaiDeviceTimeoutLogged && debaiDeviceTimeout.isFile()) {
+                        debaiDeviceTimeoutLogged = true;
+                        appendLogLine(log, "APKARCHY_DEBAI_DEVICE_TIMEOUT=1 node=/dev/debai-wl");
+                    }
+                    if (!debaiAgentLaunchLogged && debaiAgentLaunch.isFile()) {
+                        debaiAgentLaunchLogged = true;
+                        appendLogLine(log, "APKARCHY_DEBAI_AGENT_LAUNCH_ATTEMPTED=1 source=hostfs-witness");
+                    }
+                    if (debaiAgentLog.isFile()) {
+                        // Mirror guest-agent transport diagnostics into the main log so the
+                        // Android "Copier log" action captures both host and guest evidence.
+                        debaiAgentLogOffset = mirrorDebaiAgentLog(debaiAgentLog, log, debaiAgentLogOffset);
+                    }
                 }
                 if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)
                         && !debaiAgentReadyLogged && debaiAgentLog.isFile()
