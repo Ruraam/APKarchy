@@ -83,6 +83,7 @@ jobs:
           sha256sum reference/debai/host/vhost/Cargo.lock reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
       - name: Write Android build provenance
         run: |
+          if [ ! -f g2-transport.sha256 ]; then : > g2-transport.sha256; fi
           {
             echo "uml_kernel_release=uml-kernel-k3-v1"
             echo "uml_kernel_delivery=downloaded precompiled from GitHub Release"
