@@ -65,7 +65,7 @@ final class DebaiMemoryMap implements AutoCloseable {
                 ByteBuffer buffer = ByteBuffer.allocateDirect(64 * 1024);
                 long remaining = length;
                 long position = fileOffset;
-                long hash = 1469598103934665603L; // Matches DebAI DirectImage.kt exactly.
+                long hash = DebaiFnv.OFFSET_BASIS; // Matches DebAI DirectImage.kt exactly.
                 while (remaining > 0) {
                     buffer.clear();
                     buffer.limit((int) Math.min(buffer.capacity(), remaining));
@@ -73,8 +73,7 @@ final class DebaiMemoryMap implements AutoCloseable {
                     if (count <= 0) throw new IOException("Unexpected EOF while hashing DebAI slot");
                     buffer.flip();
                     while (buffer.hasRemaining()) {
-                        hash ^= (buffer.get() & 0xffL);
-                        hash *= 1099511628211L;
+                        hash = DebaiFnv.update(hash, buffer.get());
                     }
                     position = DebaiMemoryLayout.checkedAdd(position, count, "hash file position");
                     remaining -= count;
