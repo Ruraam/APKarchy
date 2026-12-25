@@ -6,6 +6,7 @@ on:
       - feat/android-uml-bootstrap
       - feat/g2-virtio-debai
       - fix/clean-k5-console-and-sigio
+      - fix/guest-readiness-hostfs
   workflow_dispatch:
 
 permissions:
