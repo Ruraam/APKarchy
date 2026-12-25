@@ -16,6 +16,9 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.InputStream;
@@ -569,40 +572,52 @@ public final class UmlService extends Service {
             throw new IllegalStateException("Cannot remove stale partial guest image");
         }
 
-        HttpURLConnection connection = null;
         try {
-            java.net.URL url = new java.net.URL(BuildConfig.GUEST_IMAGE_URL);
-            if (!"https".equalsIgnoreCase(url.getProtocol())) {
-                throw new IllegalStateException("Guest image URL must use HTTPS");
+            String manifestUrl = BuildConfig.GUEST_IMAGE_URL;
+            if (!manifestUrl.startsWith("https://") || !manifestUrl.endsWith("/manifest.json")) {
+                throw new IllegalStateException("Guest manifest URL must be HTTPS and end in /manifest.json");
             }
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setInstanceFollowRedirects(true);
-            connection.setConnectTimeout(30000);
-            connection.setReadTimeout(120000);
-            connection.setRequestProperty("Accept", "application/octet-stream");
-            connection.setRequestProperty("User-Agent", "APKarchy/" + BuildConfig.VERSION_NAME);
-            int response = connection.getResponseCode();
-            if (response != HttpURLConnection.HTTP_OK) {
-                throw new IOException("Guest image download failed with HTTP " + response);
+            String manifestText = downloadHttpsText(manifestUrl);
+            JSONObject manifest = new JSONObject(manifestText);
+            if (!"gzip".equals(manifest.getString("format"))
+                    || !"rootfs.btrfs.gz".equals(manifest.getString("archive"))) {
+                throw new IOException("Unsupported Arch guest manifest format or archive name");
             }
-            if (!"https".equalsIgnoreCase(connection.getURL().getProtocol())) {
-                throw new IOException("Guest image redirect left HTTPS");
+            String manifestDigest = manifest.getString("archive_sha256").toLowerCase(Locale.US);
+            if (!expectedDigest.equals(manifestDigest)) {
+                throw new IOException("Pinned guest image digest does not match release manifest");
+            }
+            long expectedArchiveBytes = manifest.getLong("archive_size_bytes");
+            JSONArray segments = manifest.getJSONArray("segments");
+            if (segments.length() == 0 || expectedArchiveBytes <= 0) {
+                throw new IOException("Guest release manifest contains no archive segments");
             }
 
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (InputStream in = connection.getInputStream();
-                 FileOutputStream out = new FileOutputStream(compressed)) {
-                byte[] buffer = new byte[1024 * 1024];
-                int count;
-                while ((count = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, count);
-                    digest.update(buffer, 0, count);
+            MessageDigest archiveDigest = MessageDigest.getInstance("SHA-256");
+            long totalBytes = 0L;
+            String assetBase = manifestUrl.substring(0, manifestUrl.lastIndexOf('/') + 1);
+            try (FileOutputStream out = new FileOutputStream(compressed, false)) {
+                for (int i = 0; i < segments.length(); i++) {
+                    JSONObject segment = segments.getJSONObject(i);
+                    String name = segment.getString("name");
+                    long expectedBytes = segment.getLong("size_bytes");
+                    String expectedPartDigest = segment.getString("sha256").toLowerCase(Locale.US);
+                    if (!name.matches("rootfs\\.btrfs\\.gz\\.part-[0-9]{3}")
+                            || expectedBytes <= 0
+                            || !expectedPartDigest.matches("[0-9a-f]{64}")) {
+                        throw new IOException("Invalid guest release segment metadata at index " + i);
+                    }
+                    totalBytes += downloadVerifiedSegment(assetBase + name, out, archiveDigest,
+                            expectedPartDigest, expectedBytes);
                 }
                 out.getFD().sync();
             }
-            String actualDigest = toHex(digest.digest());
+            if (totalBytes != expectedArchiveBytes) {
+                throw new IOException("Reconstructed guest archive size mismatch");
+            }
+            String actualDigest = toHex(archiveDigest.digest());
             if (!expectedDigest.equals(actualDigest)) {
-                throw new IOException("Downloaded Arch guest release SHA-256 mismatch");
+                throw new IOException("Reconstructed Arch guest release SHA-256 mismatch");
             }
 
             try (InputStream fileIn = new java.util.zip.GZIPInputStream(
@@ -621,7 +636,7 @@ public final class UmlService extends Service {
             }
             try (FileOutputStream out = new FileOutputStream(installedDigest, false)) {
                 out.write(expectedDigest.getBytes(StandardCharsets.US_ASCII));
-                out.write('\n');
+                out.write('\\n');
                 out.getFD().sync();
             }
             return image;
@@ -629,9 +644,73 @@ public final class UmlService extends Service {
             compressed.delete();
             partial.delete();
             throw e;
+        }
+    }
+
+    private static String downloadHttpsText(String url) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new java.net.URL(url).openConnection();
+            connection.setInstanceFollowRedirects(true);
+            connection.setConnectTimeout(30000);
+            connection.setReadTimeout(120000);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "APKarchy/" + BuildConfig.VERSION_NAME);
+            int response = connection.getResponseCode();
+            if (response != HttpURLConnection.HTTP_OK
+                    || !"https".equalsIgnoreCase(connection.getURL().getProtocol())) {
+                throw new IOException("Guest manifest request failed or redirected outside HTTPS");
+            }
+            try (InputStream in = connection.getInputStream();
+                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                return out.toString("UTF-8");
+            }
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private long downloadVerifiedSegment(String url, FileOutputStream destination,
+                                         MessageDigest archiveDigest, String expectedDigest,
+                                         long expectedBytes) throws Exception {
+        HttpURLConnection connection = null;
+        MessageDigest segmentDigest = MessageDigest.getInstance("SHA-256");
+        long countTotal = 0L;
+        try {
+            connection = (HttpURLConnection) new java.net.URL(url).openConnection();
+            connection.setInstanceFollowRedirects(true);
+            connection.setConnectTimeout(30000);
+            connection.setReadTimeout(120000);
+            connection.setRequestProperty("Accept", "application/octet-stream");
+            connection.setRequestProperty("User-Agent", "APKarchy/" + BuildConfig.VERSION_NAME);
+            int response = connection.getResponseCode();
+            if (response != HttpURLConnection.HTTP_OK
+                    || !"https".equalsIgnoreCase(connection.getURL().getProtocol())) {
+                throw new IOException("Guest segment download failed or redirected outside HTTPS: " + url);
+            }
+            try (InputStream in = connection.getInputStream()) {
+                byte[] buffer = new byte[1024 * 1024];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    countTotal += count;
+                    if (countTotal > expectedBytes) {
+                        throw new IOException("Guest segment exceeds its declared size: " + url);
+                    }
+                    segmentDigest.update(buffer, 0, count);
+                    archiveDigest.update(buffer, 0, count);
+                    destination.write(buffer, 0, count);
+                }
+            }
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+        if (countTotal != expectedBytes || !expectedDigest.equals(toHex(segmentDigest.digest()))) {
+            throw new IOException("Guest segment size or SHA-256 mismatch: " + url);
+        }
+        return countTotal;
     }
 
     private static String toHex(byte[] bytes) {
