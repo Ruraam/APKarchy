@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - feat/omarchy-463-arm64-rootfs
+      - feat/g2-virtio-debai
+    paths:
+      - scripts/build-arch-guest.sh
+      - scripts/install-omarchy-guest.sh
+      - .github/workflows/build-arch-guest.yml
   workflow_call:
     outputs:
       release_tag:
