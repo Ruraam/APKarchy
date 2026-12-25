@@ -39,6 +39,18 @@ public final class DebaiVhostBackendTest {
         DebaiVhostBackend.parseControlLine("mem 9223372036854775800 64 0");
     }
 
+    @Test
+    public void acceptsLastUapiSlot() throws Exception {
+        DebaiVhostBackend.ControlMessage message =
+                DebaiVhostBackend.parseControlLine("slot 63 65536 4096 1 1 0");
+        assertEquals(63L, message.a);
+    }
+
+    @Test(expected = IOException.class)
+    public void rejectsSlotOutsideUapiLimit() throws Exception {
+        DebaiVhostBackend.parseControlLine("slot 64 65536 4096 1 1 0");
+    }
+
     @Test(expected = IOException.class)
     public void rejectsMalformedSlotContiguityFlag() throws Exception {
         DebaiVhostBackend.parseControlLine("slot 1 4096 4096 true 1 0");
