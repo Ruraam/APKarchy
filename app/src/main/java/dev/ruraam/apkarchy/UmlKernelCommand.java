@@ -126,7 +126,7 @@ final class UmlKernelCommand {
         command.add("init=" + config.init);
         command.add("con=null");
         command.add("con1=fd:0,fd:1");
-        // Console 0 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
+        // Console 1 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
         if (KERNEL_K5.equals(config.kernelVariant)) {
             // The DebAI agent control path is a dedicated VirtIO protocol, not a UML console.
@@ -149,7 +149,7 @@ final class UmlKernelCommand {
         builder.environment().put("TMPDIR", tmp.getAbsolutePath());
         builder.environment().put("HOME", config.runtimeDir.getAbsolutePath());
         builder.redirectErrorStream(true);
-        // Keep UML stdout piped to the service: console0 is fd:0/fd:1.
+        // Keep UML stdout piped to the service: console1 is fd:0/fd:1.
         // UmlService mirrors this stream to the persistent log.
 
         String requestedMode = config.seccomp ? "seccomp" : "ptrace";
