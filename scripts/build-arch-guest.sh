@@ -328,6 +328,7 @@ DEBAI
 cat > "$rootfs/etc/systemd/system/apkarchy-debai-agent.service" <<'UNIT'
 [Unit]
 Description=APKarchy DebAI Wayland guest agent
+ConditionKernelCommandLine=virtio_uml.device=*
 Requires=apkarchy-ready.service
 After=apkarchy-ready.service systemd-udev-settle.service
 Wants=systemd-udev-settle.service
