@@ -4,7 +4,6 @@ import org.junit.Test;
 
 import java.io.File;
 import java.nio.file.Files;
-import java.util.List;
 
 import static org.junit.Assert.*;
 
@@ -44,11 +43,10 @@ public final class UmlKernelCommandTest {
         assertTrue(result.command.contains("con1=pts"));
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub.so").getAbsolutePath()));
         assertFalse(result.command.stream().anyMatch(arg -> arg.startsWith("virtio_uml.device=")));
-        assertFalse(result.command.contains("con2=pts"));
     }
 
     @Test
-    public void k5SelectsSeparateBinariesAndAddsDebaiDevice() throws Exception {
+    public void k5SelectsSeparateBinariesAndAddsDebaiDeviceWithoutControlConsole() throws Exception {
         File root = Files.createTempDirectory("apkarchy-k5").toFile();
         String socket = new File(root, "vhost.sock").getAbsolutePath();
         UmlKernelCommand.Config config = config(root, UmlKernelCommand.KERNEL_K5, socket);
@@ -59,8 +57,8 @@ public final class UmlKernelCommandTest {
         assertEquals(new File(config.nativeDir, "libuml-k5.so").getAbsolutePath(), result.command.get(0));
         assertTrue(result.command.contains("stub_exe=" + new File(config.nativeDir, "libumlstub-k5.so").getAbsolutePath()));
         assertTrue(result.command.contains("virtio_uml.device=" + socket + ":" + UmlKernelCommand.DEBAI_WL_VIRTIO_ID));
-        assertTrue(result.command.contains("con2=pts"));
         assertTrue(result.command.contains("con1=pts"));
+        assertFalse(result.command.contains("con2=pts"));
     }
 
     @Test(expected = IllegalArgumentException.class)
