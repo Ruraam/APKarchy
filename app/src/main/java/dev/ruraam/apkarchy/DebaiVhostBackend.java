@@ -10,6 +10,7 @@ import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Queue;
@@ -26,13 +27,14 @@ final class DebaiVhostBackend {
     private static final int MAX_CONTROL_BUFFER = 64 * 1024;
     private static final int MAX_PENDING_FDS = 64;
     private static final long MAX_SLOTS = 64L;
+    private final Object controlWriteLock = new Object();
 
     interface Listener {
         /** Ownership of descriptor transfers to the listener. Close it when no longer needed. */
         void onMemoryRegion(ParcelFileDescriptor descriptor, long guestPhysicalStart,
                            long length, long fileOffset);
         void onSlot(long id, long guestPhysicalAddress, long size, boolean contiguous,
-                    long hash, long flags);
+                    long hash, long flags, long frameSequence);
         void onFailure(String reason);
     }
 
@@ -47,9 +49,10 @@ final class DebaiVhostBackend {
         final boolean contiguous;
         final long hash;
         final long flags;
+        final long frameSequence;
 
         private ControlMessage(int type, long a, long b, long c,
-                               boolean contiguous, long hash, long flags) {
+                               boolean contiguous, long hash, long flags, long frameSequence) {
             this.type = type;
             this.a = a;
             this.b = b;
@@ -57,6 +60,7 @@ final class DebaiVhostBackend {
             this.contiguous = contiguous;
             this.hash = hash;
             this.flags = flags;
+            this.frameSequence = frameSequence;
         }
     }
 
@@ -119,9 +123,9 @@ final class DebaiVhostBackend {
                     throw new IOException("Invalid DebAI memory region bounds");
                 }
                 return new ControlMessage(ControlMessage.MEMORY, gpa, length, offset,
-                        false, 0, 0);
+                        false, 0, 0, 0);
             }
-            if (p.length == 7 && "slot".equals(p[0])) {
+            if (p.length == 8 && "slot".equals(p[0])) {
                 long id = Long.parseUnsignedLong(p[1]);
                 long gpa = Long.parseUnsignedLong(p[2]);
                 long size = Long.parseUnsignedLong(p[3]);
@@ -132,8 +136,10 @@ final class DebaiVhostBackend {
                 }
                 long hash = Long.parseUnsignedLong(p[5]);
                 long flags = Long.parseUnsignedLong(p[6]);
+                long frameSequence = Long.parseUnsignedLong(p[7]);
+                if (frameSequence <= 0) throw new IOException("Invalid DebAI frame sequence");
                 return new ControlMessage(ControlMessage.SLOT, id, gpa, size,
-                        "1".equals(p[4]), hash, flags);
+                        "1".equals(p[4]), hash, flags, frameSequence);
             }
         } catch (NumberFormatException e) {
             throw new IOException("Malformed DebAI control number", e);
@@ -214,6 +220,25 @@ final class DebaiVhostBackend {
         }
     }
 
+
+    void sendRelease(long slotId, long frameSequence) throws IOException {
+        if (slotId < 0 || slotId >= MAX_SLOTS || frameSequence <= 0) {
+            throw new IllegalArgumentException("Invalid DebAI slot release identity");
+        }
+        LocalSocket socket = controlSocket;
+        if (socket == null || stopping || !socket.isConnected()) {
+            throw new IOException("DebAI control channel is not connected");
+        }
+        byte[] line = ("release " + slotId + " " + frameSequence + "\\n")
+                .getBytes(StandardCharsets.US_ASCII);
+        synchronized (controlWriteLock) {
+            if (stopping || socket != controlSocket) throw new IOException("DebAI control channel is stopping");
+            OutputStream output = socket.getOutputStream();
+            output.write(line);
+            output.flush();
+        }
+    }
+
     private void startControlReader(LocalSocket socket) {
         controlThread = new Thread(() -> readControl(socket), "apkarchy-debai-control");
         controlThread.setDaemon(true);
@@ -271,7 +296,7 @@ final class DebaiVhostBackend {
                         }
                     } else if (listener != null) {
                         listener.onSlot(message.a, message.b, message.c,
-                                message.contiguous, message.hash, message.flags);
+                                message.contiguous, message.hash, message.flags, message.frameSequence);
                     }
                 }
             }
