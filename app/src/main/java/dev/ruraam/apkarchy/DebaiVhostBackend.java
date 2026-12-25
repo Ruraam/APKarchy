@@ -225,7 +225,7 @@ final class DebaiVhostBackend {
         if (slotId < 0 || slotId >= MAX_SLOTS || frameSequence <= 0) {
             throw new IllegalArgumentException("Invalid DebAI slot release identity");
         }
-        return "release2 " + slotId + " " + frameSequence + "\\n";
+        return "release2 " + slotId + " " + frameSequence + "\n";
     }
 
     void sendRelease(long slotId, long frameSequence) throws IOException {
