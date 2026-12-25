@@ -32,8 +32,6 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
@@ -155,7 +153,7 @@ public final class UmlService extends Service {
             try {
                 byte[] bytes = new byte[8192];
                 int count;
-                while (owner.isAlive() && (count = input.read(bytes)) >= 0) {
+                while ((count = input.read(bytes)) >= 0) {
                     if (count == 0) continue;
                     appendLogBytes(log, bytes, count);
                     publishTerminalData(new String(bytes, 0, count, StandardCharsets.UTF_8));
