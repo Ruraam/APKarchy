@@ -310,6 +310,9 @@ image_size_mib=$image_mib
 filesystem=btrfs
 init=/usr/lib/systemd/systemd
 default_target=multi-user.target
+debai_agent_source=Ruraam/DebAI-Launcher@$DEBAI_SOURCE_COMMIT
+debai_agent_abi=2
+debai_agent_sha256=$(awk '{print $1}' "$rootfs/usr/share/apkarchy/debai-wl-agent.sha256")
 EOF
 sha256sum "$image" > "$OUTPUT_DIR/rootfs.btrfs.sha256"
 chmod 0755 "$OUTPUT_DIR"
