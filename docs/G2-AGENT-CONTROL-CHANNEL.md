@@ -32,7 +32,7 @@ Use the existing control socket for Android → backend release notifications, a
 Extend the existing line protocol with:
 
 ```text
-release <slot_id> <frame_seq>\n
+release2 <slot_id> <frame_seq>\n
 ```
 
 The backend must:
@@ -46,13 +46,13 @@ The existing `slot` notification therefore needs a versioned extension that incl
 
 ### Guest agent ↔ driver ↔ backend
 
-Add explicit ABI operations, separate from the existing pixel-transfer commands:
+The pinned transport ABI is bumped to version 2. Add explicit ABI operations, separate from the existing pixel-transfer commands:
 
-- `DEBAI_WL_IOC_WAIT_RELEASE`: blocks with a bounded timeout until a queued release is available; returns `slot_id` and `frame_seq`.
+- `DEBAI_WL_IOC_WAIT_RELEASE`: performs a non-blocking dequeue; returns `-EAGAIN` when no release is queued, otherwise `slot_id` and `frame_seq`. The agent polls this ioctl from its existing event loop (5 ms poll timeout); it does not wait inside the vhost event loop.
 - `DEBAI_WL_IOC_ACK_RELEASE`: acknowledges that the agent consumed the release event. The backend changes the slot state from busy to reusable only after validating the matching slot and sequence.
 - Internal VirtIO command values for `RELEASE_WAIT` and `RELEASE_ACK`; these are not aliases for `READ`, `WRITE`, or `DESTROY`.
 
-The response to `WAIT_RELEASE` is still a response to a guest request, so the existing `event` queue completion mechanism remains unambiguous. The backend's Android socket reader must run independently of the VirtIO request handler: a waiting `RELEASE_WAIT` must be wakeable when Android submits a release. Do not block the vhost event loop on socket I/O.
+The response to `WAIT_RELEASE` is still a response to a guest request, so the existing `event` queue completion mechanism remains unambiguous. ABI version 2 extends the completion record with explicit `slot` and `frame_seq` fields; it does not overload the existing hash/byte counters. The backend's Android socket reader runs independently of the VirtIO request handler and enqueues bounded release records. `RELEASE_WAIT` is polled and never blocks the vhost event loop or socket reader.
 
 The exact UAPI response layout and timeout/error codes must be defined in the kernel header and mirrored in the Rust backend before implementation. Do not encode slot IDs into unrelated `Done` fields without a named, versioned structure.
 
