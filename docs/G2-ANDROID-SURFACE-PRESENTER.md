@@ -31,14 +31,19 @@ finishing scanout.
 - One CPU copy from guest shared memory to Android gralloc, including channel
   conversion. This is not zero-copy and is not the final optimized transport.
 - The presenter is isolated; it is not instantiated by `UmlService`.
-- No SurfaceView/Activity lifecycle, touch/key forwarding, agent release-channel
-  integration, or graphical-session readiness marker exists yet.
+- The K5 headless service path now starts the vhost backend and connects
+  `DebaiMemoryBridge` to the versioned release channel. Validated frames are
+  currently released without display.
+- No SurfaceView/Activity lifecycle, touch/key forwarding, or graphical-session
+  readiness marker exists yet.
 - K3 remains default. This code does not start K5, Hyprland, or Omarchy.
 
 ## Next integration gates
 
 - Add an experimental graphics Activity/SurfaceView and bind its lifecycle to the presenter.
-- Connect backend, bridge, and agent release channel only in the explicit K5 runtime path.
+- Add a SurfaceView/Activity lifecycle and route validated bridge frames to
+  `DebaiSurfacePresenter`; remove the headless drop policy only when the
+  Surface owns a valid presentation target.
 - Add Android instrumentation tests for Surface lifecycle and repeated frame presentation on S24+.
 - Measure frame latency and CPU/memory bandwidth. Treat zero-copy or hardware-buffer
   import as a separate optimization gate; do not claim it based on this copy path.
