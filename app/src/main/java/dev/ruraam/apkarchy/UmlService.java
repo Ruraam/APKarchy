@@ -361,7 +361,15 @@ public final class UmlService extends Service {
                 if (!systemdReadyLogged && readLog(log).contains("APKARCHY_SYSTEMD_READY")) {
                     systemdReadyLogged = true;
                     setState("guest-ready-systemd");
-                    appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1");
+                    appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1 source=console");
+                }
+                if (!systemdReadyLogged) {
+                    GuestMarkers liveMarkers = GuestMarkers.parse("", command.hostfsDir);
+                    if (liveMarkers.guestReady && liveMarkers.btrfsMounted && liveMarkers.rootRw) {
+                        systemdReadyLogged = true;
+                        setState("guest-ready-systemd");
+                        appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1 source=hostfs-witness");
+                    }
                 }
                 if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant) && debaiAgentLog.isFile()) {
                     // Mirror guest-agent transport diagnostics into the main log so the
