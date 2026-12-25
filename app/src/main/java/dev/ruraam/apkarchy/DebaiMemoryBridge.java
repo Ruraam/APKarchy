@@ -16,25 +16,27 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseable {
     interface SlotReleaser {
-        void release(long slotId);
+        void release(long slotId, long frameSequence);
     }
 
     interface FrameListener {
         /** Ownership transfers to the listener. It must close the frame after buffer release. */
         void onFrame(Frame frame);
-        void onRejected(long slotId, String reason);
+        void onRejected(long slotId, long frameSequence, String reason);
         void onFailure(String reason);
     }
 
     static final class Frame implements AutoCloseable {
         final DebaiSlotLayout.Frame layout;
+        final long frameSequence;
         private final DebaiMemoryMap.Lease lease;
         private final SlotReleaser releaser;
         private final AtomicBoolean released = new AtomicBoolean();
 
-        private Frame(DebaiSlotLayout.Frame layout, DebaiMemoryMap.Lease lease,
-                      SlotReleaser releaser) {
+        private Frame(DebaiSlotLayout.Frame layout, long frameSequence,
+                      DebaiMemoryMap.Lease lease, SlotReleaser releaser) {
             this.layout = layout;
+            this.frameSequence = frameSequence;
             this.lease = lease;
             this.releaser = releaser;
         }
@@ -53,7 +55,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
         @Override public synchronized void close() {
             if (!released.compareAndSet(false, true)) return;
             try {
-                releaser.release(layout.slotId);
+                releaser.release(layout.slotId, frameSequence);
             } catch (RuntimeException ignored) {
                 // A failed guest release must not leak the host mapping or descriptor.
             } finally {
@@ -94,29 +96,30 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
     }
 
     @Override public void onSlot(long id, long gpa, long size, boolean contiguous,
-                                 long hash, long flags) {
+                                 long hash, long flags, long frameSequence) {
         if (closed.get()) {
-            releaseQuietly(id);
+            releaseQuietly(id, frameSequence);
             return;
         }
         DebaiMemoryMap.Lease lease = memory.acquire(gpa, size);
         if (lease == null) {
-            reject(id, "slot is outside a unique registered guest-RAM region");
+            reject(id, frameSequence, "slot is outside a unique registered guest-RAM region");
             return;
         }
         try {
-            slots.execute(() -> processSlot(id, gpa, size, contiguous, hash, flags, lease));
+            slots.execute(() -> processSlot(id, gpa, size, contiguous, hash, flags, frameSequence, lease));
         } catch (RejectedExecutionException e) {
             lease.close();
-            reject(id, "slot processor is shutting down");
+            reject(id, frameSequence, "slot processor is shutting down");
         }
     }
 
     private void processSlot(long id, long gpa, long size, boolean contiguous,
-                             long expectedHash, long flags, DebaiMemoryMap.Lease lease) {
+                             long expectedHash, long flags, long frameSequence,
+                             DebaiMemoryMap.Lease lease) {
         if (closed.get()) {
             lease.close();
-            releaseQuietly(id);
+            releaseQuietly(id, frameSequence);
             return;
         }
         Frame frame = null;
@@ -130,7 +133,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                         + Long.toHexString(expectedHash) + " actual=0x"
                         + Long.toHexString(actualHash));
             }
-            frame = new Frame(layout, lease, releaser);
+            frame = new Frame(layout, frameSequence, lease, releaser);
             if (closed.get()) {
                 frame.close();
                 return;
@@ -141,21 +144,21 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
             if (frame != null) frame.close();
             else {
                 lease.close();
-                reject(id, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                reject(id, frameSequence, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             }
         }
     }
 
-    private void reject(long id, String reason) {
+    private void reject(long id, long frameSequence, String reason) {
         try {
-            listener.onRejected(id, reason);
+            listener.onRejected(id, frameSequence, reason);
         } finally {
-            releaseQuietly(id);
+            releaseQuietly(id, frameSequence);
         }
     }
 
-    private void releaseQuietly(long id) {
-        try { releaser.release(id); } catch (RuntimeException ignored) {}
+    private void releaseQuietly(long id, long frameSequence) {
+        try { releaser.release(id, frameSequence); } catch (RuntimeException ignored) {}
     }
 
     private static void closeQuietly(ParcelFileDescriptor descriptor) {
