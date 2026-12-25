@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(debaipresenter C)
+add_library(debaipresenter SHARED debai_presenter.c)
+target_compile_features(debaipresenter PRIVATE c_std_11)
+target_compile_options(debaipresenter PRIVATE -Wall -Wextra)
+target_link_libraries(debaipresenter PRIVATE android)

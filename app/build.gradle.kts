@@ -11,6 +11,7 @@ require(guestImageSha256.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid guestImag
 android {
     namespace = "dev.ruraam.apkarchy"
     compileSdk = 36
+    ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId = "dev.ruraam.apkarchy"
         minSdk = 29
@@ -21,6 +22,12 @@ android {
         buildConfigField("String", "GUEST_RELEASE_TAG", "\"$guestReleaseTag\"")
         buildConfigField("String", "GUEST_IMAGE_SHA256", "\"$guestImageSha256\"")
         buildConfigField("String", "GUEST_IMAGE_URL", "\"https://github.com/Ruraam/APKarchy/releases/download/$guestReleaseTag/rootfs.btrfs.gz\"")
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
     packaging { jniLibs { useLegacyPackaging = true } }
     buildFeatures { buildConfig = true }

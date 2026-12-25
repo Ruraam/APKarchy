@@ -45,7 +45,7 @@ jobs:
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" >/dev/null
+          yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
         if: github.ref == 'refs/heads/feat/g2-virtio-debai'
         uses: actions/checkout@v4
@@ -199,6 +199,7 @@ jobs:
             unzip -l "$APK" | grep -q 'lib/arm64-v8a/libuml-k5.so'
             unzip -l "$APK" | grep -q 'lib/arm64-v8a/libumlstub-k5.so'
             unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaivhost.so'
+            unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaipresenter.so'
             unzip -l "$APK" | grep -q 'assets/debai-wl/debai-wl-agent'
             unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
           fi

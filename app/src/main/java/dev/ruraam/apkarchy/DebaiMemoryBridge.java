@@ -44,7 +44,13 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
             return lease.duplicateDescriptor();
         }
 
-        @Override public void close() {
+        /** Address remains valid while this frame is owned and has not been closed. */
+        synchronized long mappedAddress() {
+            if (released.get()) throw new IllegalStateException("DebAI frame is already released");
+            return lease.mappedAddressFor(layout.guestPhysicalAddress, layout.size);
+        }
+
+        @Override public synchronized void close() {
             if (!released.compareAndSet(false, true)) return;
             try {
                 releaser.release(layout.slotId);
