@@ -1,0 +1,105 @@
+diff --git a/arch/um/drivers/chan_kern.c b/arch/um/drivers/chan_kern.c
+index 0000000..0000000 100644
+--- a/arch/um/drivers/chan_kern.c
++++ b/arch/um/drivers/chan_kern.c
+@@ -5,6 +5,7 @@
+ 
+ #include <linux/slab.h>
+ #include <linux/tty.h>
++#include <linux/workqueue.h>
+ #include <linux/tty_flip.h>
+ #include "chan.h"
+ #include <os.h>
+@@ -215,6 +216,8 @@
+ static DEFINE_RAW_SPINLOCK(irqs_to_free_lock);
+ static LIST_HEAD(irqs_to_free);
+ 
+-void free_irqs(void)
++static void free_irqs_workfn(struct work_struct *work);
++static DECLARE_WORK(free_irqs_work, free_irqs_workfn);
++
++static void free_irqs_workfn(struct work_struct *work)
+ {
+-	struct chan *chan;
+-	LIST_HEAD(list);
+-	struct list_head *ele;
+-	unsigned long flags;
+-
+-	raw_spin_lock_irqsave(&irqs_to_free_lock, flags);
+-	list_splice_init(&irqs_to_free, &list);
+-	raw_spin_unlock_irqrestore(&irqs_to_free_lock, flags);
+-
+-	list_for_each(ele, &list) {
+-		chan = list_entry(ele, struct chan, free_list);
+-
+-		if (chan->input && chan->enabled)
+-			um_free_irq(chan->line->read_irq, chan);
+-		if (chan->output && chan->enabled &&
+-		    !need_output_blocking())
+-			um_free_irq(chan->line->write_irq, chan);
+-		chan->enabled = 0;
+-	}
++	for (;;) {
++		struct chan *chan;
++		LIST_HEAD(list);
++		struct list_head *ele, *next;
++		unsigned long flags;
++
++		raw_spin_lock_irqsave(&irqs_to_free_lock, flags);
++		if (list_empty(&irqs_to_free)) {
++			raw_spin_unlock_irqrestore(&irqs_to_free_lock, flags);
++			return;
++		}
++		list_splice_init(&irqs_to_free, &list);
++		raw_spin_unlock_irqrestore(&irqs_to_free_lock, flags);
++
++		list_for_each_safe(ele, next, &list) {
++			chan = list_entry(ele, struct chan, free_list);
++			list_del_init(ele);
++			if (chan->input && chan->enabled)
++				um_free_irq(chan->line->read_irq, chan);
++			if (chan->output && chan->enabled &&
++			    !need_output_blocking())
++				um_free_irq(chan->line->write_irq, chan);
++			chan->enabled = 0;
++		}
++	}
++}
++
++/*
++ * SIGIO runs on the UML idle thread. free_irq() may wait for RCU and
++ * therefore must not run in that signal/idle context. Defer destruction
++ * to a normal workqueue context.
++ */
++void free_irqs(void)
++{
++	schedule_work(&free_irqs_work);
++}
++
++void flush_free_irqs(void)
++{
++	flush_work(&free_irqs_work);
+ }
+ 
+ static void close_one_chan(struct chan *chan, int delay_free_irq)
+diff --git a/arch/um/include/shared/irq_kern.h b/arch/um/include/shared/irq_kern.h
+index 0000000..0000000 100644
+--- a/arch/um/include/shared/irq_kern.h
++++ b/arch/um/include/shared/irq_kern.h
+@@ -75,4 +75,5 @@
+ 
+ void um_free_irq(int irq, void *dev_id);
+ void free_irqs(void);
++void flush_free_irqs(void);
+ #endif
+diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
+index 0000000..0000000 100644
+--- a/arch/um/kernel/irq.c
++++ b/arch/um/kernel/irq.c
+@@ -432,6 +432,7 @@
+ 	 */
+ 	os_set_ioignore();
++	flush_free_irqs();
+ 
+ 	/* we can no longer call kfree() here so just deactivate */
+ 	list_for_each_entry(entry, &active_fds, list)
