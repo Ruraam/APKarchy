@@ -12,6 +12,7 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.SystemClock;
 import android.view.Surface;
+import android.graphics.PixelFormat;
 import android.system.Os;
 import android.util.Log;
 
@@ -80,6 +81,9 @@ public final class UmlService extends Service {
         if (surface == null || !surface.isValid()) {
             throw new IllegalArgumentException("A valid presentation Surface is required");
         }
+        if (format != PixelFormat.RGBA_8888) {
+            throw new IllegalArgumentException("APKarchy presenter requires RGBA_8888 Surface buffers");
+        }
         synchronized (presentationLock) {
             DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(surface, width, height, line -> appendLogLine(logFile(), line));
             DebaiSurfacePresenter previous = surfacePresenter;
@@ -94,6 +98,9 @@ public final class UmlService extends Service {
     }
 
     public void resizePresentationSurface(long generation, int width, int height, int format) {
+        if (format != PixelFormat.RGBA_8888) {
+            throw new IllegalArgumentException("APKarchy presenter requires RGBA_8888 Surface buffers");
+        }
         synchronized (presentationLock) {
             if (generation != surfaceGeneration || surfacePresenter == null
                     || presentationSurface == null || !presentationSurface.isValid()) return;
