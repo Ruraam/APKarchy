@@ -1,4 +1,5 @@
 plugins { id("com.android.application") }
+require(listOf("APKARCHY_KEYSTORE_PATH", "APKARCHY_KEYSTORE_PASSWORD", "APKARCHY_KEY_ALIAS", "APKARCHY_KEY_PASSWORD").all { !System.getenv(it).isNullOrBlank() }) { "Permanent APK signing secrets are required." }
 
 // The guest image is a runtime download, never a build input.
 // Pin an immutable release and its compressed-asset digest in the APK.
@@ -12,17 +13,19 @@ android {
     namespace = "dev.ruraam.apkarchy"
     compileSdk = 36
     ndkVersion = "27.2.12479018"
+    signingConfigs { create("apkarchyRelease") { storeFile = file(System.getenv("APKARCHY_KEYSTORE_PATH")!!); storePassword = System.getenv("APKARCHY_KEYSTORE_PASSWORD"); keyAlias = System.getenv("APKARCHY_KEY_ALIAS"); keyPassword = System.getenv("APKARCHY_KEY_PASSWORD") } }
     defaultConfig {
         applicationId = "dev.ruraam.apkarchy"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "GUEST_RELEASE_TAG", "\"$guestReleaseTag\"")
         buildConfigField("String", "GUEST_IMAGE_SHA256", "\"$guestImageSha256\"")
         buildConfigField("String", "GUEST_IMAGE_URL", "\"https://github.com/Ruraam/APKarchy/releases/download/$guestReleaseTag/manifest.json\"")
     }
+    buildTypes { getByName("debug") { signingConfig = signingConfigs.getByName("apkarchyRelease") }; getByName("release") { signingConfig = signingConfigs.getByName("apkarchyRelease"); isMinifyEnabled = false } }
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
