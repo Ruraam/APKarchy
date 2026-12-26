@@ -48,6 +48,7 @@ public final class PresenterLifecycleCoordinatorTest {
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 if (completion != null) finishDestroy();
             }, "fake-native-post");
+            worker.setDaemon(true);
             worker.start();
         }
 
