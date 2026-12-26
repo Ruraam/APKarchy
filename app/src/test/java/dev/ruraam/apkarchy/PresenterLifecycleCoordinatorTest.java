@@ -181,7 +181,7 @@ public final class PresenterLifecycleCoordinatorTest {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         CountDownLatch createEntered = new CountDownLatch(1);
         CountDownLatch allowCreate = new CountDownLatch(1);
-        CountDownLatch destroyed = new CountDownLatch(1);
+        CountDownLatch abandonedDestroyed = new CountDownLatch(1);
         AtomicInteger ready = new AtomicInteger();
         AtomicReference<FakePresenter> made = new AtomicReference<>();
         PresenterLifecycleCoordinator<String, FakePresenter> lifecycle =
@@ -198,7 +198,7 @@ public final class PresenterLifecycleCoordinatorTest {
                                 @Override public void closeAsync(Runnable callback) {
                                     super.closeAsync(callback);
                                     finishDestroy();
-                                    destroyed.countDown();
+                                    abandonedDestroyed.countDown();
                                 }
                             };
                             made.set(p);
@@ -211,7 +211,7 @@ public final class PresenterLifecycleCoordinatorTest {
         assertTrue(createEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
         lifecycle.request(null, 0, 0, null);
         allowCreate.countDown();
-        awaitDestroyOrFail(destroyed, lifecycle, ready, made);
+        awaitDestroyOrFail(abandonedDestroyed, lifecycle, ready, made);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (lifecycle.state() != PresenterLifecycleCoordinator.State.IDLE
                 && System.nanoTime() < deadline) Thread.yield();
