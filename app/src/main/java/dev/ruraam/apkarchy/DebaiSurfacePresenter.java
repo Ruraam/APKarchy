@@ -6,14 +6,13 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Service-owned bounded presenter. Guest memory is copied synchronously into a
  * bounded staging pool; the guest lease is returned before asynchronous Surface posting.
  */
-final class DebaiSurfacePresenter implements AutoCloseable {
+final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCoordinator.Presenter {
     interface Logger { void log(String line); }
 
     private static final int STAGING_BUFFERS = 3;
@@ -283,7 +282,7 @@ final class DebaiSurfacePresenter implements AutoCloseable {
      * Completion is reported only after the presentation worker has executed
      * nativeDestroy(). The callback may run on the presentation thread.
      */
-    void closeAsync(Runnable completion) {
+    @Override public void closeAsync(Runnable completion) {
         boolean initiate = false;
         boolean completeNow = false;
         synchronized (closeCallbackLock) {
