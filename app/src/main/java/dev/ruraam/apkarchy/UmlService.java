@@ -738,9 +738,12 @@ public final class UmlService extends Service {
     }
 
     private void closeDebaiTransport() {
+        // Stop frame ingress before invalidating the Presenter. Any already-copied
+        // frames still queued in the Presenter are dropped with uml-guest-stopped.
         DebaiMemoryBridge bridge = debaiBridge;
         debaiBridge = null;
         if (bridge != null) bridge.close();
+        presenterLifecycle.shutdown();
         DebaiVhostBackend backend = debaiBackend;
         debaiBackend = null;
         if (backend != null) backend.stop();
