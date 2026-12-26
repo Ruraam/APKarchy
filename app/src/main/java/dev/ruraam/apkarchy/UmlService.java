@@ -51,39 +51,22 @@ public final class UmlService extends Service {
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private volatile boolean stopRequested;
-    private final Object presentationLock = new Object();
     private final ExecutorService presentationLifecycle =
             Executors.newSingleThreadExecutor(r -> new Thread(r, "apkarchy-presenter-lifecycle"));
-    private volatile DebaiSurfacePresenter surfacePresenter;
-    private Surface requestedPresentationSurface;
-    private int requestedPresentationWidth;
-    private int requestedPresentationHeight;
-    private long surfaceGeneration;
-    private long presentationRequestId;
-    private boolean presentationRetiring;
-    private boolean presentationCreating;
-    private volatile boolean presentationServiceDestroyed;
-    private PresentationRequest pendingPresentationRequest;
+    private final PresenterLifecycleCoordinator<Surface, DebaiSurfacePresenter> presenterLifecycle =
+            new PresenterLifecycleCoordinator<>(presentationLifecycle, presentationLifecycle,
+                    (surface, width, height, generation, presenterId) -> {
+                        if (surface == null || !surface.isValid()) {
+                            throw new IllegalStateException("Requested Surface is no longer valid");
+                        }
+                        return new DebaiSurfacePresenter(surface, width, height, generation,
+                                line -> appendLogLine(logFile(),
+                                        "presenter_id=" + presenterId + " " + line));
+                    }, line -> appendLogLine(logFile(), line));
 
     public interface PresentationListener {
         void onPresentationReady(Surface surface, int width, int height, long generation);
         void onPresentationFailed(Surface surface, String reason);
-    }
-
-    private static final class PresentationRequest {
-        final long id;
-        final Surface surface;
-        final int width;
-        final int height;
-        final PresentationListener listener;
-        PresentationRequest(long id, Surface surface, int width, int height,
-                            PresentationListener listener) {
-            this.id = id;
-            this.surface = surface;
-            this.width = width;
-            this.height = height;
-            this.listener = listener;
-        }
     }
 
     private volatile long stopRequestedAtMs;
@@ -106,11 +89,7 @@ public final class UmlService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return binder; }
 
-    /**
-     * Replaces the desired Surface state without waiting for native presentation.
-     * The listener receives a generation only after a Presenter is fully created
-     * and published. A newer request supersedes this one.
-     */
+    /** A generation is returned only after the Presenter has been created and published. */
     public void requestPresentationSurface(Surface surface, int width, int height,
                                            int format, PresentationListener listener) {
         if (surface != null && (!surface.isValid() || width <= 0 || height <= 0)) {
@@ -119,157 +98,21 @@ public final class UmlService extends Service {
         if (surface != null && format != PixelFormat.RGBA_8888) {
             throw new IllegalArgumentException("APKarchy presenter requires RGBA_8888 Surface buffers");
         }
-
-        DebaiSurfacePresenter retiring = null;
-        long retiredGeneration = -1L;
-        synchronized (presentationLock) {
-            if (presentationServiceDestroyed) return;
-            long requestId = ++presentationRequestId;
-            PresentationRequest replacedRequest = pendingPresentationRequest;
-            pendingPresentationRequest = surface == null ? null
-                    : new PresentationRequest(requestId, surface, width, height, listener);
-            requestedPresentationSurface = surface;
-            requestedPresentationWidth = surface == null ? 0 : width;
-            requestedPresentationHeight = surface == null ? 0 : height;
-
-            if (surfacePresenter != null) {
-                retiring = surfacePresenter;
-                retiredGeneration = surfaceGeneration;
-                surfacePresenter = null;
-                presentationRetiring = true;
-                appendLogLine(logFile(), "APKARCHY_PRESENTER_RETIRING generation="
-                        + retiredGeneration + " request=" + requestId + " reason=surface-transition");
-            } else {
-                appendLogLine(logFile(), "APKARCHY_PRESENTER_REQUEST_REPLACED request="
-                        + requestId + " replaced_request="
-                        + (replacedRequest == null ? "none" : replacedRequest.id)
-                        + " state=" + (presentationCreating ? "CREATING" :
-                        (presentationRetiring ? "RETIRING" : "IDLE")));
-            }
-            if (surface == null) {
-                appendLogLine(logFile(), "APKARCHY_SURFACE_DETACHED request=" + requestId
-                        + " previous_generation=" + surfaceGeneration);
-            }
-        }
-        if (retiring != null) {
-            final DebaiSurfacePresenter old = retiring;
-            final long oldGeneration = retiredGeneration;
-            old.closeAsync(() -> onPresenterDestroyed(old, oldGeneration));
-        } else {
-            schedulePresentationCreation();
-        }
+        presenterLifecycle.request(surface, width, height, listener == null ? null
+                : new PresenterLifecycleCoordinator.Listener<Surface>() {
+                    @Override public void onReady(Surface ready, int w, int h, long generation) {
+                        listener.onPresentationReady(ready, w, h, generation);
+                    }
+                    @Override public void onFailed(Surface failed, String reason) {
+                        listener.onPresentationFailed(failed, reason);
+                    }
+                });
     }
 
-    /** Compatibility entry point for callers that still detach by published generation. */
     public void detachPresentationSurface(long generation) {
-        synchronized (presentationLock) {
-            if (generation != surfaceGeneration || surfacePresenter == null) return;
-        }
-        requestPresentationSurface(null, 0, 0, PixelFormat.RGBA_8888, null);
-    }
-
-    private void onPresenterDestroyed(DebaiSurfacePresenter presenter, long retiredGeneration) {
-        appendLogLine(logFile(), "APKARCHY_PRESENTER_DESTROY_CONFIRMED generation="
-                + retiredGeneration);
-        synchronized (presentationLock) {
-            presentationRetiring = false;
-            appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state=IDLE");
-        }
-        if (presentationServiceDestroyed) {
-            presentationLifecycle.shutdown();
-            return;
-        }
-        schedulePresentationCreation();
-    }
-
-    private void schedulePresentationCreation() {
-        synchronized (presentationLock) {
-            if (presentationServiceDestroyed || presentationRetiring || presentationCreating
-                    || surfacePresenter != null || pendingPresentationRequest == null) return;
-            presentationCreating = true;
-            appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state=CREATING request="
-                    + pendingPresentationRequest.id);
-        }
-        try {
-            presentationLifecycle.execute(this::createRequestedPresenter);
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            synchronized (presentationLock) { presentationCreating = false; }
-            appendLogLine(logFile(), "APKARCHY_PRESENTER_CREATE_REJECTED error=" + e);
-        }
-    }
-
-    private void createRequestedPresenter() {
-        final PresentationRequest request;
-        synchronized (presentationLock) {
-            request = pendingPresentationRequest;
-            if (presentationServiceDestroyed || request == null) {
-                presentationCreating = false;
-                appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state="
-                        + (presentationServiceDestroyed ? "STOPPED" : "IDLE"));
-                if (presentationServiceDestroyed) presentationLifecycle.shutdown();
-                return;
-            }
-        }
-
-        DebaiSurfacePresenter created = null;
-        try {
-            if (!request.surface.isValid()) {
-                throw new IllegalStateException("Requested Surface is no longer valid");
-            }
-            created = new DebaiSurfacePresenter(request.surface, request.width, request.height,
-                    surfaceGeneration + 1, line -> appendLogLine(logFile(), line));
-        } catch (RuntimeException e) {
-            boolean current;
-            synchronized (presentationLock) {
-                current = !presentationServiceDestroyed
-                        && pendingPresentationRequest != null
-                        && pendingPresentationRequest.id == request.id;
-                presentationCreating = false;
-                if (current) pendingPresentationRequest = null;
-            }
-            if (current && request.listener != null) {
-                request.listener.onPresentationFailed(request.surface, e.toString());
-            }
-            appendLogLine(logFile(), "APKARCHY_PRESENTER_CREATE_FAILED request="
-                    + request.id + " error=" + e);
-            schedulePresentationCreation();
-            return;
-        }
-
-        boolean publish;
-        long publishedGeneration = -1L;
-        synchronized (presentationLock) {
-            publish = !presentationServiceDestroyed
-                    && pendingPresentationRequest != null
-                    && pendingPresentationRequest.id == request.id
-                    && requestedPresentationSurface == request.surface
-                    && request.surface.isValid();
-            presentationCreating = false;
-            if (publish) {
-                publishedGeneration = ++surfaceGeneration;
-                surfacePresenter = created;
-                pendingPresentationRequest = null;
-                appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state=ACTIVE generation="
-                        + publishedGeneration + " request=" + request.id);
-                appendLogLine(logFile(), "APKARCHY_SURFACE_ATTACHED generation="
-                        + publishedGeneration + " request=" + request.id
-                        + " width=" + request.width + " height=" + request.height
-                        + " format=" + PixelFormat.RGBA_8888);
-            } else {
-                presentationRetiring = true;
-                appendLogLine(logFile(), "APKARCHY_PRESENTER_CREATE_ABANDONED request="
-                        + request.id + " reason=stale-or-service-destroyed");
-            }
-        }
-        if (publish) {
-            if (request.listener != null) {
-                request.listener.onPresentationReady(request.surface, request.width,
-                        request.height, publishedGeneration);
-            }
-        } else {
-            final DebaiSurfacePresenter abandoned = created;
-            abandoned.closeAsync(() -> onPresenterDestroyed(abandoned, -1L));
-        }
+        if (presenterLifecycle.publishedGeneration() != generation
+                || presenterLifecycle.activePresenter() == null) return;
+        presenterLifecycle.request(null, 0, 0, null);
     }
 
     public void addTerminalListener(TerminalListener listener) {
@@ -488,12 +331,8 @@ public final class UmlService extends Service {
                     active.releaseSlot(slotId, frameSequence);
                 }, new DebaiMemoryBridge.FrameListener() {
                     @Override public void onFrame(DebaiMemoryBridge.Frame frame) {
-                        DebaiSurfacePresenter presenter;
-                        long generation;
-                        synchronized (presentationLock) {
-                            presenter = surfacePresenter;
-                            generation = surfaceGeneration;
-                        }
+                        DebaiSurfacePresenter presenter = presenterLifecycle.activePresenter();
+                        long generation = presenterLifecycle.publishedGeneration();
                         if (presenter == null) {
                             appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                     + frame.layout.slotId + " seq=" + frame.frameSequence
@@ -1454,31 +1293,7 @@ public final class UmlService extends Service {
     @Override
     public void onDestroy() {
         stopRequested = true;
-        DebaiSurfacePresenter retiring = null;
-        long retiredGeneration = -1L;
-        synchronized (presentationLock) {
-            presentationServiceDestroyed = true;
-            pendingPresentationRequest = null;
-            requestedPresentationSurface = null;
-            requestedPresentationWidth = 0;
-            requestedPresentationHeight = 0;
-            ++presentationRequestId;
-            if (surfacePresenter != null) {
-                retiring = surfacePresenter;
-                retiredGeneration = surfaceGeneration;
-                surfacePresenter = null;
-                presentationRetiring = true;
-            }
-            appendLogLine(logFile(), "APKARCHY_PRESENTER_SERVICE_STOP state="
-                    + (retiring != null ? "RETIRING" : (presentationCreating ? "CREATING" : "IDLE")));
-        }
-        if (retiring != null) {
-            final DebaiSurfacePresenter oldPresenter = retiring;
-            final long oldGeneration = retiredGeneration;
-            oldPresenter.closeAsync(() -> onPresenterDestroyed(oldPresenter, oldGeneration));
-        } else if (!presentationCreating && !presentationRetiring) {
-            presentationLifecycle.shutdown();
-        }
+        presenterLifecycle.shutdown();
         closeGuestConsole("service-destroyed");
         closeDebaiTransport();
         Process current = process;
