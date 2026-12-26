@@ -65,6 +65,18 @@ public final class UmlKernelCommandTest {
         assertFalse(result.command.contains("con2=pts"));
     }
 
+    @Test
+    public void k5SupportsOfflineMaintenanceWithoutDebaiDevice() throws Exception {
+        File root = Files.createTempDirectory("apkarchy-k5-maintenance").toFile();
+        UmlKernelCommand.Config config = config(root, UmlKernelCommand.KERNEL_K5, null);
+
+        UmlKernelCommand.Result result = UmlKernelCommand.create(config);
+
+        assertEquals(new File(config.nativeDir, "libuml-k5.so").getAbsolutePath(), result.command.get(0));
+        assertTrue(result.command.contains("seccomp=on"));
+        assertFalse(result.command.stream().anyMatch(arg -> arg.startsWith("virtio_uml.device=")));
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void k5RequiresAnAbsoluteVhostSocket() throws Exception {
         File root = Files.createTempDirectory("apkarchy-k5-invalid").toFile();
