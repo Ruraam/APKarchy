@@ -40,6 +40,8 @@ public final class MainActivity extends Activity {
     private UmlService umlService;
     private boolean serviceBound;
     private long surfaceGeneration = -1L;
+    private long presentationRequestId;
+    private Surface requestedSurface;
     private int surfaceWidth;
     private int surfaceHeight;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
@@ -61,13 +63,7 @@ public final class MainActivity extends Activity {
             if (surfaceGeneration < 0) {
                 attachCurrentSurface();
             } else if (width != surfaceWidth || height != surfaceHeight) {
-                long nextGeneration = umlService.resizePresentationSurface(
-                        surfaceGeneration, width, height, format);
-                if (nextGeneration >= 0) {
-                    surfaceGeneration = nextGeneration;
-                    surfaceWidth = width;
-                    surfaceHeight = height;
-                }
+                requestCurrentSurface();
             }
         }
         @Override public void surfaceDestroyed(SurfaceHolder holder) { detachCurrentSurface(); }
@@ -208,6 +204,10 @@ public final class MainActivity extends Activity {
     }
 
     private void attachCurrentSurface() {
+        requestCurrentSurface();
+    }
+
+    private void requestCurrentSurface() {
         if (umlService == null || graphicsSurface == null) return;
         SurfaceHolder holder = graphicsSurface.getHolder();
         Surface surface = holder.getSurface();
@@ -216,22 +216,51 @@ public final class MainActivity extends Activity {
         int width = frame.width();
         int height = frame.height();
         if (width <= 0 || height <= 0) return;
-        if (surfaceGeneration >= 0) detachCurrentSurface();
-        try {
-            surfaceGeneration = umlService.attachPresentationSurface(
-                    surface, width, height, PixelFormat.RGBA_8888);
-            surfaceWidth = width;
-            surfaceHeight = height;
-        } catch (RuntimeException e) {
-            surfaceGeneration = -1L;
-            Toast.makeText(this, "Surface APKarchy indisponible : " + e.getMessage(),
-                    Toast.LENGTH_LONG).show();
-        }
+        if (surface == requestedSurface && width == surfaceWidth && height == surfaceHeight
+                && surfaceGeneration >= 0) return;
+
+        final UmlService service = umlService;
+        final long requestId = ++presentationRequestId;
+        requestedSurface = surface;
+        surfaceGeneration = -1L;
+        surfaceWidth = width;
+        surfaceHeight = height;
+        service.requestPresentationSurface(surface, width, height, PixelFormat.RGBA_8888,
+                new UmlService.PresentationListener() {
+                    @Override public void onPresentationReady(
+                            Surface readySurface, int readyWidth, int readyHeight, long generation) {
+                        handler.post(() -> {
+                            if (isFinishing() || isDestroyed() || umlService != service
+                                    || requestId != presentationRequestId
+                                    || requestedSurface != readySurface
+                                    || graphicsSurface == null
+                                    || graphicsSurface.getHolder().getSurface() != readySurface
+                                    || surfaceWidth != readyWidth || surfaceHeight != readyHeight) {
+                                return;
+                            }
+                            surfaceGeneration = generation;
+                        });
+                    }
+
+                    @Override public void onPresentationFailed(Surface failedSurface, String reason) {
+                        handler.post(() -> {
+                            if (isFinishing() || isDestroyed() || umlService != service
+                                    || requestId != presentationRequestId
+                                    || requestedSurface != failedSurface) return;
+                            Toast.makeText(MainActivity.this,
+                                    "Surface APKarchy indisponible : " + reason,
+                                    Toast.LENGTH_LONG).show();
+                        });
+                    }
+                });
     }
 
     private void detachCurrentSurface() {
-        if (umlService != null && surfaceGeneration >= 0) {
-            umlService.detachPresentationSurface(surfaceGeneration);
+        ++presentationRequestId;
+        Surface previous = requestedSurface;
+        requestedSurface = null;
+        if (umlService != null && previous != null) {
+            umlService.requestPresentationSurface(null, 0, 0, PixelFormat.RGBA_8888, null);
         }
         surfaceGeneration = -1L;
         surfaceWidth = 0;
