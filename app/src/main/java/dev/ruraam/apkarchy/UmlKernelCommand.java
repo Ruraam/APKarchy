@@ -33,10 +33,18 @@ final class UmlKernelCommand {
         final File logFile;
         final String kernelVariant;
         final String vhostUserSocket;
+        final List<String> initArgs;
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket) {
+            this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
+                    logFile, kernelVariant, vhostUserSocket, Collections.emptyList());
+        }
+
+        Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
+               boolean seccomp, String init, File logFile, String kernelVariant,
+               String vhostUserSocket, List<String> initArgs) {
             this.nativeDir = nativeDir;
             this.runtimeDir = runtimeDir;
             this.rootfs = rootfs;
@@ -47,6 +55,14 @@ final class UmlKernelCommand {
             this.logFile = logFile;
             this.kernelVariant = kernelVariant == null ? KERNEL_K3 : kernelVariant;
             this.vhostUserSocket = vhostUserSocket;
+            this.initArgs = initArgs == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(initArgs));
+            for (String arg : this.initArgs) {
+                if (arg == null || arg.indexOf('\0') >= 0) {
+                    throw new IllegalArgumentException("Invalid guest init argument");
+                }
+            }
         }
     }
 
@@ -140,6 +156,13 @@ final class UmlKernelCommand {
         // explicitly and never silently fall back to ptrace.
         if (config.seccomp) {
             command.add("seccomp=on");
+        }
+        // Linux passes arguments after "--" to init. This gives maintenance
+        // mode a deterministic non-interactive /bin/sh -c entry point; it
+        // must not depend on racing console stdin while the UML guest boots.
+        if (!config.initArgs.isEmpty()) {
+            command.add("--");
+            command.addAll(config.initArgs);
         }
 
         ProcessBuilder builder = new ProcessBuilder(command);
