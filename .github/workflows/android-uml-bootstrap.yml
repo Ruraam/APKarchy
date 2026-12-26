@@ -228,12 +228,19 @@ jobs:
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/debai-wl
           install -m 755 reference/debai/host/vhost/target/aarch64-linux-android/release/debai-vhost app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
           aarch64-linux-gnu-gcc -O2 -Wall -Wextra -static -I reference/debai/guest/debai-wl -o app/src/main/assets/debai-wl/debai-wl-agent reference/debai/guest/debai-wl/agent.c
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-probe scripts/wayland-probe.c
           install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
-          file app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent
+          # Exercise the probe against the pinned real agent in capture-only mode on the runner.
+          gcc -O2 -Wall -Wextra -I reference/debai/guest/debai-wl -o "$RUNNER_TEMP/debai-wl-agent-host" reference/debai/guest/debai-wl/agent.c
+          gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/wayland-probe-host" scripts/wayland-probe.c
+          scripts/test-wayland-probe.sh "$RUNNER_TEMP/debai-wl-agent-host" "$RUNNER_TEMP/wayland-probe-host" reference/debai/guest/debai-wl/g2-keymap.xkb
+          file app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe
           readelf -h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | grep -q 'Machine:.*AArch64'
           readelf -h app/src/main/assets/debai-wl/debai-wl-agent | grep -q 'Machine:.*AArch64'
           readelf -d app/src/main/assets/debai-wl/debai-wl-agent 2>&1 | grep -q 'There is no dynamic section'
-          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
+          readelf -h app/src/main/assets/debai-wl/wayland-probe | grep -q 'Machine:.*AArch64'
+          readelf -d app/src/main/assets/debai-wl/wayland-probe 2>&1 | grep -q 'There is no dynamic section'
+          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
       - name: Write Android build provenance
         env:
           GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
@@ -321,6 +328,7 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaivhost.so'
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaipresenter.so'
           unzip -l "$APK" | grep -q 'assets/debai-wl/debai-wl-agent'
+          unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
           unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
           if unzip -l "$APK" | grep -q 'assets/uml/rootfs'; then
             echo "Guest rootfs must be downloaded from the pinned GitHub Release, not bundled in the APK"

@@ -275,6 +275,9 @@ public final class UmlService extends Service {
             File guest = ensureGuestImage();
             File runtime = new File(getFilesDir(), "uml-runtime");
             resetHostfs(runtime);
+            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+                stageWaylandProbe(new File(runtime, "hostfs"), log);
+            }
             requireBtrfs(guest);
 
             String vhostSocket = null;
@@ -881,6 +884,24 @@ public final class UmlService extends Service {
         StringBuilder value = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) value.append(String.format(Locale.US, "%02x", b & 0xff));
         return value.toString();
+    }
+
+    private void stageWaylandProbe(File hostfsDir, File log) throws IOException {
+        File probe = new File(hostfsDir, "apkarchy-wayland-probe");
+        try (InputStream input = getAssets().open("debai-wl/wayland-probe");
+             FileOutputStream output = new FileOutputStream(probe, false)) {
+            byte[] buffer = new byte[32 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            output.getFD().sync();
+        }
+        if (!probe.setExecutable(true, false)) {
+            throw new IOException("Cannot mark staged Wayland probe executable: " + probe);
+        }
+        appendLogLine(log, "APKARCHY_WL_PROBE_STAGED=1 path=/mnt/apkarchy-hostfs/apkarchy-wayland-probe bytes="
+                + probe.length());
     }
 
     private static void resetHostfs(File runtimeDir) throws IOException {
