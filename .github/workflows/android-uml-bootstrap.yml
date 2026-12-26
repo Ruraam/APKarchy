@@ -30,7 +30,7 @@ jobs:
     needs: build-guest
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Checkout APKarchy
@@ -166,7 +166,7 @@ jobs:
           install -m 755 ../libuml-k5.so ../app/src/main/jniLibs/arm64-v8a/libuml-k5.so
           install -m 755 ../libumlstub-k5.so ../app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
           cp .config ../K5.config
-          (cd .. && sha256sum libuml-k5.so libumlstub-k5.so > uml-binaries-K5.sha256)
+          (cd .. && sha256sum libuml-k5.so libumlstub-k5.so K5.config > uml-binaries-K5.sha256)
           (cd .. && sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > apkarchy-k5-payload.sha256)
       - name: Save K5 kernel build cache
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
