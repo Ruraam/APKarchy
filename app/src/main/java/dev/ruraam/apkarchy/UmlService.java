@@ -52,6 +52,7 @@ public final class UmlService extends Service {
     private volatile boolean stopRequested;
     private final Object presentationLock = new Object();
     private DebaiSurfacePresenter surfacePresenter;
+    private Surface presentationSurface;
     private long surfaceGeneration;
 
     private volatile long stopRequestedAtMs;
@@ -83,6 +84,7 @@ public final class UmlService extends Service {
             DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(surface, width, height);
             DebaiSurfacePresenter previous = surfacePresenter;
             surfacePresenter = replacement;
+            presentationSurface = surface;
             long generation = ++surfaceGeneration;
             appendLogLine(logFile(), "APKARCHY_SURFACE_ATTACHED generation=" + generation
                     + " width=" + width + " height=" + height + " format=" + format);
@@ -93,8 +95,15 @@ public final class UmlService extends Service {
 
     public void resizePresentationSurface(long generation, int width, int height, int format) {
         synchronized (presentationLock) {
-            if (generation != surfaceGeneration || surfacePresenter == null) return;
-            throw new UnsupportedOperationException("Surface resize is implemented with the staged presenter in S2");
+            if (generation != surfaceGeneration || surfacePresenter == null
+                    || presentationSurface == null || !presentationSurface.isValid()) return;
+            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(
+                    presentationSurface, width, height);
+            DebaiSurfacePresenter previous = surfacePresenter;
+            surfacePresenter = replacement;
+            appendLogLine(logFile(), "APKARCHY_SURFACE_RESIZED generation=" + generation
+                    + " width=" + width + " height=" + height + " format=" + format);
+            previous.close();
         }
     }
 
@@ -103,6 +112,7 @@ public final class UmlService extends Service {
             if (generation != surfaceGeneration) return;
             DebaiSurfacePresenter previous = surfacePresenter;
             surfacePresenter = null;
+            presentationSurface = null;
             ++surfaceGeneration;
             if (previous != null) previous.close();
             appendLogLine(logFile(), "APKARCHY_SURFACE_DETACHED generation=" + generation);
