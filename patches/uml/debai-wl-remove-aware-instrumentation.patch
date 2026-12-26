@@ -252,14 +252,7 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
  		return -ENODEV;
  	switch (cmd) {
  	case DEBAI_WL_IOC_CREATE:
-@@ -524,6 +629,6 @@
- 
- 	virtio_device_ready(vdev);
- 	dev_info(&vdev->dev, "debai-wl ready\n");
- 	return 0;
- 
- err_vqs:
-@@ -542,7 +649,10 @@
+@@ -542,7 +647,10 @@
  
  	if (!d)
  		return;
