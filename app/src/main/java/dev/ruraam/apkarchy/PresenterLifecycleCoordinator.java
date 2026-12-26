@@ -153,11 +153,13 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         try {
             executor.execute(this::createPending);
         } catch (RejectedExecutionException e) {
+            boolean shutdownAfterReject;
             synchronized (lock) {
                 if (state == State.CREATING) state = stopped ? State.STOPPED : State.IDLE;
+                shutdownAfterReject = stopped;
             }
             log("APKARCHY_PRESENTER_CREATE_REJECTED error=" + e);
-            if (stopped) shutdownExecutor();
+            if (shutdownAfterReject) shutdownExecutor();
         }
     }
 
@@ -191,15 +193,17 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
                     candidateGeneration, presenterId);
         } catch (RuntimeException e) {
             boolean notify;
+            boolean shutdownAfterFailure;
             synchronized (lock) {
                 notify = !stopped && pending != null && pending.id == request.id;
                 if (notify) pending = null;
                 state = stopped ? State.STOPPED : State.IDLE;
+                shutdownAfterFailure = stopped;
             }
             log("APKARCHY_PRESENTER_CREATE_FAILED presenter_id=" + presenterId
                     + " request=" + request.id + " error=" + e);
             if (notify && request.listener != null) request.listener.onFailed(request.surface, e.toString());
-            if (stopped) shutdownExecutor(); else scheduleCreation();
+            if (shutdownAfterFailure) shutdownExecutor(); else scheduleCreation();
             return;
         }
 
