@@ -8,6 +8,7 @@ on:
       - fix/clean-k5-console-and-sigio
       - fix/guest-readiness-hostfs
       - feat/permanent-apk-signing
+      - fix/apk-rootfs-patch-button
   workflow_dispatch:
 
 permissions:
@@ -19,11 +20,13 @@ concurrency:
 
 jobs:
   build-guest:
+    if: github.ref != 'refs/heads/fix/apk-rootfs-patch-button'
     permissions:
       contents: write
     uses: ./.github/workflows/build-arch-guest.yml
 
   build-uml-apk:
+    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button')
     needs: build-guest
     permissions:
       contents: read
@@ -56,7 +59,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
@@ -179,8 +182,8 @@ jobs:
           sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
       - name: Write Android build provenance
         env:
-          GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
-          GUEST_IMAGE_SHA256: ${{ needs.build-guest.outputs.release_sha256 }}
+          GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          GUEST_IMAGE_SHA256: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: |
           if [ ! -f g2-transport.sha256 ]; then : > g2-transport.sha256; fi
           {
@@ -199,7 +202,7 @@ jobs:
             else
               echo "kernel_variant=K3"
             fi
-            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing') && 'experimental-packaged-not-started' || 'not-included' }}"
+            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button') && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
               echo "g2_reference=Ruraam/DebAI-Launcher@dbde5f2197716c35aaef3b2b83bd1284fe17c20b"
               cat g2-transport.sha256
