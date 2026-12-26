@@ -62,7 +62,7 @@ public final class UmlService extends Service {
                         return new DebaiSurfacePresenter(surface, width, height, generation,
                                 line -> appendLogLine(logFile(),
                                         "presenter_id=" + presenterId + " " + line));
-                    }, line -> appendLogLine(logFile(), line));
+                    }, Surface::isValid, line -> appendLogLine(logFile(), line));
 
     public interface PresentationListener {
         void onPresentationReady(Surface surface, int width, int height, long generation);
