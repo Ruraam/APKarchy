@@ -48,6 +48,8 @@ public final class DebaiPresenterLifecycleContractTest {
         assertTrue(service.contains("presenterLifecycle.shutdown()"));
         assertFalse(service.contains("synchronized (presentationLock)"));
         assertFalse(service.contains("appendLogLine(logFile(), \"APKARCHY_PRESENTER"));
+        assertTrue(service.contains("presentationLogWriter.execute"));
+        assertTrue(service.contains("this::logPresentation, presentationLogWriter::shutdown"));
     }
 
     @Test public void creatingRequestCanBeSupersededAndServiceStopIsTerminal() throws Exception {
