@@ -6,7 +6,6 @@ on:
       - feat/omarchy-463-arm64-rootfs
       - feat/g2-virtio-debai
       - fix/guest-readiness-hostfs
-      - fix/g2-agent-startup-diagnostics
     paths:
       - scripts/build-arch-guest.sh
       - scripts/install-omarchy-guest.sh
