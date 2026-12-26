@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     private long surfaceGeneration = -1L;
     private long presentationRequestId;
     private Surface requestedSurface;
+    private boolean presentationRequestPending;
     private int surfaceWidth;
     private int surfaceHeight;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
@@ -54,6 +55,8 @@ public final class MainActivity extends Activity {
             umlService = null;
             serviceBound = false;
             surfaceGeneration = -1L;
+            requestedSurface = null;
+            presentationRequestPending = false;
         }
     };
     private final SurfaceHolder.Callback surfaceCallback = new SurfaceHolder.Callback() {
@@ -217,11 +220,12 @@ public final class MainActivity extends Activity {
         int height = frame.height();
         if (width <= 0 || height <= 0) return;
         if (surface == requestedSurface && width == surfaceWidth && height == surfaceHeight
-                && surfaceGeneration >= 0) return;
+                && (surfaceGeneration >= 0 || presentationRequestPending)) return;
 
         final UmlService service = umlService;
         final long requestId = ++presentationRequestId;
         requestedSurface = surface;
+        presentationRequestPending = true;
         surfaceGeneration = -1L;
         surfaceWidth = width;
         surfaceHeight = height;
@@ -238,6 +242,7 @@ public final class MainActivity extends Activity {
                                     || surfaceWidth != readyWidth || surfaceHeight != readyHeight) {
                                 return;
                             }
+                            presentationRequestPending = false;
                             surfaceGeneration = generation;
                         });
                     }
@@ -247,6 +252,9 @@ public final class MainActivity extends Activity {
                             if (isFinishing() || isDestroyed() || umlService != service
                                     || requestId != presentationRequestId
                                     || requestedSurface != failedSurface) return;
+                            presentationRequestPending = false;
+                            requestedSurface = null;
+                            surfaceGeneration = -1L;
                             Toast.makeText(MainActivity.this,
                                     "Surface APKarchy indisponible : " + reason,
                                     Toast.LENGTH_LONG).show();
@@ -259,6 +267,7 @@ public final class MainActivity extends Activity {
         ++presentationRequestId;
         Surface previous = requestedSurface;
         requestedSurface = null;
+        presentationRequestPending = false;
         if (umlService != null && previous != null) {
             umlService.requestPresentationSurface(null, 0, 0, PixelFormat.RGBA_8888, null);
         }
