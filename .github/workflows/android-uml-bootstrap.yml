@@ -155,6 +155,7 @@ jobs:
               [ "$((align))" -ge 16384 ] || { echo "LOAD alignment below 16 KiB: $align"; exit 1; }
             done
           done
+          mkdir -p ../app/src/main/jniLibs/arm64-v8a
           install -m 755 ../libuml-k5.so ../app/src/main/jniLibs/arm64-v8a/libuml-k5.so
           install -m 755 ../libumlstub-k5.so ../app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
           cp .config ../K5.config
