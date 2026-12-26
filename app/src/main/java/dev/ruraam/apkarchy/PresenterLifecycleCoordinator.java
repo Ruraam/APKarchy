@@ -1,0 +1,230 @@
+package dev.ruraam.apkarchy;
+
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+
+/**
+ * Serialized, last-request-wins lifecycle for a single Surface Presenter.
+ * All logging and listener callbacks occur outside the internal monitor.
+ */
+final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordinator.Presenter> {
+    interface Presenter { void closeAsync(Runnable completion); }
+    interface Factory<S, P> {
+        P create(S surface, int width, int height, long generation, long presenterId);
+    }
+    interface Listener<S> {
+        void onReady(S surface, int width, int height, long generation);
+        void onFailed(S surface, String reason);
+    }
+    interface Logger { void log(String message); }
+
+    enum State { IDLE, CREATING, ACTIVE, RETIRING, STOPPED }
+
+    private static final class Request<S> {
+        final long id;
+        final S surface;
+        final int width;
+        final int height;
+        final Listener<S> listener;
+        Request(long id, S surface, int width, int height, Listener<S> listener) {
+            this.id = id; this.surface = surface; this.width = width;
+            this.height = height; this.listener = listener;
+        }
+    }
+
+    private final Object lock = new Object();
+    private final Executor executor;
+    private final ExecutorService ownedExecutor;
+    private final Factory<S, P> factory;
+    private final Logger logger;
+    private Request<S> pending;
+    private P active;
+    private State state = State.IDLE;
+    private long requestSequence;
+    private long presenterSequence;
+    private long publishedGeneration;
+    private boolean stopped;
+
+    PresenterLifecycleCoordinator(Executor executor, ExecutorService ownedExecutor,
+                                   Factory<S, P> factory, Logger logger) {
+        this.executor = executor;
+        this.ownedExecutor = ownedExecutor;
+        this.factory = factory;
+        this.logger = logger;
+    }
+
+    void request(S surface, int width, int height, Listener<S> listener) {
+        P retire = null;
+        long retireId = -1;
+        String event;
+        synchronized (lock) {
+            if (stopped) return;
+            long id = ++requestSequence;
+            Request<S> replaced = pending;
+            pending = surface == null ? null : new Request<>(id, surface, width, height, listener);
+            if (active != null) {
+                retire = active;
+                active = null;
+                retireId = presenterSequence;
+                state = State.RETIRING;
+                event = "APKARCHY_PRESENTER_RETIRING presenter_id=" + retireId
+                        + " request=" + id;
+            } else {
+                event = "APKARCHY_PRESENTER_REQUEST request=" + id
+                        + " replaced=" + (replaced == null ? "none" : replaced.id)
+                        + " state=" + state;
+            }
+            if (surface == null) {
+                event += " action=detach";
+            }
+        }
+        log(event);
+        if (retire != null) {
+            final long id = retireId;
+            retire.closeAsync(() -> retired(id));
+        } else {
+            scheduleCreation();
+        }
+    }
+
+    P activePresenter() {
+        synchronized (lock) { return active; }
+    }
+
+    long publishedGeneration() {
+        synchronized (lock) { return publishedGeneration; }
+    }
+
+    State state() {
+        synchronized (lock) { return state; }
+    }
+
+    void shutdown() {
+        P retire = null;
+        long retireId = -1;
+        boolean shutdownNow = false;
+        synchronized (lock) {
+            if (stopped) return;
+            stopped = true;
+            pending = null;
+            if (active != null) {
+                retire = active;
+                active = null;
+                retireId = presenterSequence;
+                state = State.RETIRING;
+            } else if (state != State.CREATING && state != State.RETIRING) {
+                state = State.STOPPED;
+                shutdownNow = true;
+            }
+        }
+        log("APKARCHY_PRESENTER_SERVICE_STOP state=" + state());
+        if (retire != null) {
+            final long id = retireId;
+            retire.closeAsync(() -> retired(id));
+        } else if (shutdownNow) {
+            shutdownExecutor();
+        }
+    }
+
+    private void scheduleCreation() {
+        boolean submit = false;
+        long requestId = -1;
+        synchronized (lock) {
+            if (!stopped && state != State.CREATING && state != State.RETIRING
+                    && active == null && pending != null) {
+                state = State.CREATING;
+                requestId = pending.id;
+                submit = true;
+            }
+        }
+        if (!submit) return;
+        log("APKARCHY_PRESENTER_STATE state=CREATING request=" + requestId);
+        try {
+            executor.execute(this::createPending);
+        } catch (RejectedExecutionException e) {
+            synchronized (lock) {
+                if (state == State.CREATING) state = stopped ? State.STOPPED : State.IDLE;
+            }
+            log("APKARCHY_PRESENTER_CREATE_REJECTED error=" + e);
+            if (stopped) shutdownExecutor();
+        }
+    }
+
+    private void createPending() {
+        final Request<S> request;
+        final long candidateGeneration;
+        final long presenterId;
+        synchronized (lock) {
+            request = pending;
+            if (stopped || request == null) {
+                state = stopped ? State.STOPPED : State.IDLE;
+                if (stopped) shutdownExecutor();
+                return;
+            }
+            candidateGeneration = publishedGeneration + 1;
+            presenterId = ++presenterSequence;
+        }
+
+        P created;
+        try {
+            created = factory.create(request.surface, request.width, request.height,
+                    candidateGeneration, presenterId);
+        } catch (RuntimeException e) {
+            boolean notify;
+            synchronized (lock) {
+                notify = !stopped && pending != null && pending.id == request.id;
+                if (notify) pending = null;
+                state = stopped ? State.STOPPED : State.IDLE;
+            }
+            log("APKARCHY_PRESENTER_CREATE_FAILED presenter_id=" + presenterId
+                    + " request=" + request.id + " error=" + e);
+            if (notify && request.listener != null) request.listener.onFailed(request.surface, e.toString());
+            if (stopped) shutdownExecutor(); else scheduleCreation();
+            return;
+        }
+
+        boolean publish;
+        synchronized (lock) {
+            publish = !stopped && pending != null && pending.id == request.id;
+            if (publish) {
+                active = created;
+                pending = null;
+                publishedGeneration = candidateGeneration;
+                state = State.ACTIVE;
+            } else {
+                state = State.RETIRING;
+            }
+        }
+        if (publish) {
+            log("APKARCHY_PRESENTER_CREATED presenter_id=" + presenterId
+                    + " generation=" + candidateGeneration + " request=" + request.id);
+            if (request.listener != null) {
+                request.listener.onReady(request.surface, request.width, request.height,
+                        candidateGeneration);
+            }
+        } else {
+            log("APKARCHY_PRESENTER_CREATE_ABANDONED presenter_id=" + presenterId
+                    + " request=" + request.id + " reason=stale-or-service-stopped");
+            created.closeAsync(() -> retired(presenterId));
+        }
+    }
+
+    private void retired(long presenterId) {
+        boolean stopNow;
+        synchronized (lock) {
+            state = stopped ? State.STOPPED : State.IDLE;
+            stopNow = stopped;
+        }
+        log("APKARCHY_PRESENTER_DESTROY_CONFIRMED presenter_id=" + presenterId);
+        if (stopNow) shutdownExecutor(); else scheduleCreation();
+    }
+
+    private void shutdownExecutor() {
+        if (ownedExecutor != null) ownedExecutor.shutdown();
+    }
+
+    private void log(String message) {
+        if (logger != null) logger.log(message);
+    }
+}
