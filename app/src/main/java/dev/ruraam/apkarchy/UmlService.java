@@ -594,9 +594,10 @@ public final class UmlService extends Service {
             maintenance = command.builder.start();
             process = maintenance;
             setState("rootfs-patching");
-            // No console input is used for control. Close the host stdin pipe;
-            // the complete maintenance program is already argv to /bin/sh -c.
-            maintenance.getOutputStream().close();
+            // con1=fd:0,fd:1 maps the guest console to the host process stdin/stdout.
+            // Keep stdin open for the entire UML lifetime: closing this pipe here
+            // disconnects the configured console before the guest has booted.
+            // Maintenance is non-interactive, so no bytes are written to this stream.
 
             final Process active = maintenance;
             reader = new Thread(() -> {
@@ -669,6 +670,10 @@ public final class UmlService extends Service {
                     active.destroyForcibly();
                 }
             }
+            // Close the console input only after UML has exited; closing it while
+            // UML is alive breaks the fd-backed con1 channel (fd:0,fd:1).
+            try { if (active != null) active.getOutputStream().close(); }
+            catch (IOException ignored) {}
             if (reader != null && reader.isAlive()) reader.interrupt();
             process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
