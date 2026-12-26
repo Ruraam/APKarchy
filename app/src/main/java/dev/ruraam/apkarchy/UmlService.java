@@ -40,6 +40,7 @@ public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
     public static final String ACTION_START_K5 = "dev.ruraam.apkarchy.action.START_K5";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
+    public static final String ACTION_PATCH_ROOTFS = "dev.ruraam.apkarchy.action.PATCH_ROOTFS";
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
     private static final String CHANNEL = "apkarchy-uml";
@@ -181,6 +182,26 @@ public final class UmlService extends Service {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             requestStop(startId);
+            return START_NOT_STICKY;
+        }
+        if (ACTION_PATCH_ROOTFS.equals(action)) {
+            Process current = process;
+            if (current != null && current.isAlive()) {
+                stopRequested = true;
+                stopRequestedAtMs = SystemClock.elapsedRealtime();
+                File request = new File(new File(new File(getFilesDir(), "uml-runtime"), "hostfs"),
+                        "apkarchy-shutdown.request");
+                try (FileOutputStream out = new FileOutputStream(request, false)) {
+                    out.write("poweroff\\n".getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                    appendLogLine(logFile(), "APKARCHY_PATCH_WAITING_FOR_GUEST_SHUTDOWN=1");
+                } catch (IOException e) {
+                    appendLogLine(logFile(), "APKARCHY_PATCH_SHUTDOWN_REQUEST_FAILED=" + e);
+                    current.destroy();
+                }
+            }
+            startForegroundCompat();
+            worker.execute(() -> patchGuestRootfs(startId));
             return START_NOT_STICKY;
         }
         stopRequested = false;
@@ -492,6 +513,101 @@ public final class UmlService extends Service {
             if (current != null && current.isAlive()) {
                 current.destroy();
             }
+            process = null;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelfResult(startId);
+        }
+    }
+
+    /**
+     * Applies the G2 guest-unit fix to the already-installed Btrfs image.
+     * This path is intentionally offline: it never calls ensureGuestImage(),
+     * never downloads/replaces the image, and never starts the DebAI host backend.
+     */
+    private void patchGuestRootfs(int startId) {
+        File log = logFile();
+        Process maintenance = null;
+        try {
+            startForegroundCompat();
+            appendSessionHeader(log);
+            File guestDir = new File(getFilesDir(), "guest");
+            File guest = new File(guestDir, "rootfs.btrfs");
+            File digestFile = new File(guestDir, "rootfs.release.sha256");
+            String expected = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile()) {
+                throw new IllegalStateException("Rootfs existant ou marqueur SHA-256 absent; aucun téléchargement ne sera lancé.");
+            }
+            String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
+                    .trim().toLowerCase(Locale.US);
+            if (!expected.equals(installed)) {
+                throw new IllegalStateException("SHA-256 installé différent du rootfs attendu; image conservée sans modification.");
+            }
+            requireBtrfs(guest);
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_TARGET=" + guest.getAbsolutePath()
+                    + " bytes=" + guest.length() + " sha256_marker=" + installed);
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 256, 1, false, "/bin/sh", log,
+                    UmlKernelCommand.KERNEL_K3, null));
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_MODE=offline-uml-shell");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_CMD=" + join(command.command));
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState("rootfs-patching");
+            final Process active = maintenance;
+            Thread reader = new Thread(() -> {
+                try (InputStream input = active.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        appendLogBytes(log, buffer, count);
+                    }
+                } catch (IOException e) {
+                    appendLogLine(log, "APKARCHY_ROOTFS_PATCH_LOG_READ_FAILED=" + e);
+                }
+            }, "apkarchy-rootfs-patch-log");
+            reader.setDaemon(true);
+            reader.start();
+
+            String script = "set -eu\n"
+                    + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\n"
+                    + "[ -f \"$UNIT\" ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_MISSING; exit 20; }\n"
+                    + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \"$UNIT\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_AGENT_UNIT_INVALID; exit 21; }\n"
+                    + "if grep -q '^ConditionKernelCommandLine=' \"$UNIT\"; then\n"
+                    + "  cp -an \"$UNIT\" \"$UNIT.apkarchy-backup\"\n"
+                    + "  sed -i '/^ConditionKernelCommandLine=/d' \"$UNIT\"\n"
+                    + "fi\n"
+                    + "! grep -q '^ConditionKernelCommandLine=' \"$UNIT\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_CONDITION_REMAINS; exit 22; }\n"
+                    + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_NOT_ENABLED; exit 23; }\n"
+                    + "sync\n"
+                    + "echo APKARCHY_ROOTFS_PATCH_OK\n";
+            try (OutputStream stdin = maintenance.getOutputStream()) {
+                stdin.write(script.getBytes(StandardCharsets.UTF_8));
+                stdin.flush();
+            }
+            boolean exited = maintenance.waitFor(45, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                maintenance.destroy();
+                if (!maintenance.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) maintenance.destroyForcibly();
+                throw new IllegalStateException("Maintenance UML timeout; rootfs patch result is unconfirmed.");
+            }
+            reader.join(3000L);
+            String output = readLog(log);
+            if (!output.contains("APKARCHY_ROOTFS_PATCH_OK")) {
+                throw new IllegalStateException("Maintenance script did not confirm the patch. Exit=" + maintenance.exitValue());
+            }
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_VERIFIED=1");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_SHA256_MARKER_UNCHANGED=" + installed);
+            setState("rootfs-patched");
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_FAILED=" + e);
+            setState("rootfs-patch-failed");
+            Log.e(TAG, "Rootfs maintenance patch failed", e);
+        } finally {
+            Process active = maintenance;
+            if (active != null && active.isAlive()) active.destroy();
             process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
