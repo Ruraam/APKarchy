@@ -118,11 +118,28 @@ public final class PresenterLifecycleCoordinatorTest {
 
         backend.startBlockedPost();
         assertTrue(backend.postEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
-        long start = System.nanoTime();
-        lifecycle.request(null, 0, 0, null);
-        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        CountDownLatch detachReturned = new CountDownLatch(1);
+        AtomicReference<Throwable> detachFailure = new AtomicReference<>();
+        Thread detachCaller = new Thread(() -> {
+            try {
+                lifecycle.request(null, 0, 0, null);
+            } catch (Throwable failure) {
+                detachFailure.set(failure);
+            } finally {
+                detachReturned.countDown();
+            }
+        }, "test-detach-caller");
+        detachCaller.setDaemon(true);
+        detachCaller.start();
 
-        assertTrue("detach must return without waiting for native post", elapsedMs < 250);
+        boolean returnedWhilePostBlocked = detachReturned.await(WAIT_SECONDS, TimeUnit.SECONDS);
+        if (!returnedWhilePostBlocked) {
+            backend.releasePost.countDown();
+            fail("detach did not return while the native post remained blocked");
+        }
+        assertNull("detach callback must not fail", detachFailure.get());
+        assertEquals("native post must still be blocked when detach returns",
+                1L, backend.releasePost.getCount());
         assertTrue(backend.closeReturned.await(WAIT_SECONDS, TimeUnit.SECONDS));
         assertEquals(PresenterLifecycleCoordinator.State.RETIRING, lifecycle.state());
         assertEquals(1L, backend.destroyed.getCount());
