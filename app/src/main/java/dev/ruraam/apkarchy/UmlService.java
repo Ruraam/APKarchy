@@ -335,22 +335,33 @@ public final class UmlService extends Service {
                     active.releaseSlot(slotId, frameSequence);
                 }, new DebaiMemoryBridge.FrameListener() {
                     @Override public void onFrame(DebaiMemoryBridge.Frame frame) {
-                        try {
+                        DebaiSurfacePresenter presenter;
+                        long generation;
+                        synchronized (presentationLock) {
+                            presenter = surfacePresenter;
+                            generation = surfaceGeneration;
+                        }
+                        if (presenter == null) {
                             appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                     + frame.layout.slotId + " seq=" + frame.frameSequence
                                     + " size=" + frame.layout.size
                                     + " action=release-without-surface");
-                        } finally {
-                            // G2 transport qualification is deliberately headless. Do not
-                            // claim graphical presentation until a Surface lifecycle is wired.
                             try {
                                 frame.close();
+                                appendLogLine(log, "APKARCHY_BUFFER_RELEASED seq=" + frame.frameSequence
+                                        + " generation=" + generation
+                                        + " action=slot-return reason=no-surface");
                             } catch (RuntimeException e) {
                                 appendLogLine(log, "APKARCHY_DEBAI_RELEASE_FAILED slot="
                                         + frame.layout.slotId + " seq=" + frame.frameSequence
                                         + " error=" + e.getMessage());
                             }
+                            return;
                         }
+                        appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
+                                + frame.layout.slotId + " seq=" + frame.frameSequence
+                                + " size=" + frame.layout.size + " action=surface-copy");
+                        presenter.present(frame, generation);
                     }
 
                     @Override public void onRejected(long slotId, long frameSequence, String reason) {

@@ -1,22 +1,36 @@
-# G2 Android Surface Presentation — implementation decisions
+# G2 Android Surface Presentation — implementation report
 
 Base: `6ece54f153a0d3dea629aee7a1a002ba139d3b16`
 
-## Frozen pixel contract
+## Frozen pixel decisions
 
-- Guest source pixels are XRGB8888 in little-endian memory order (byte sequence B, G, R, X).
-- Android presentation buffers use `WINDOW_FORMAT_RGBA_8888` (byte sequence R, G, B, A).
-- Conversion is explicit: copy B/G/R into R/G/B and force alpha to 0xff. The guest X byte is ignored.
-- Scaling policy: centered letterbox. Preserve source aspect ratio, use uniform scale, center the image, and clear unused destination pixels to opaque black. Never stretch non-uniformly or crop.
+- Guest source: XRGB8888, little-endian bytes B,G,R,X.
+- Android destination: `WINDOW_FORMAT_RGBA_8888`, bytes R,G,B,A.
+- Conversion: R=source[2], G=source[1], B=source[0], A=0xff; guest X is ignored.
+- Scaling: centered letterbox, uniform aspect-preserving scale, no crop or distortion, opaque-black bars. Nearest-neighbor sampling is used for the initial deterministic CPU path.
 
-## Ownership and ordering
+## S1 — Activity / service ownership
 
-- `UmlService` owns the presenter; `MainActivity` owns its `SurfaceView` and `Surface`.
-- Surface attach/resize/detach uses a monotonically increasing generation. Stale callbacks cannot detach or resize a newer Surface.
-- The guest frame lease is held only through the synchronous copy into an independent Android staging buffer. `Frame.close()` and slot return happen immediately after that copy, independently of `ANativeWindow_unlockAndPost`.
-- Presentation runs on a dedicated thread with a bounded staging pool and latest-frame-wins queue. Dropped staging frames are logged and their already-returned guest slots are not reacquired.
-- No Surface means journal `release-without-surface` and close the frame so transport cannot stall.
+- `UmlService` owns the presenter and exposes attach/resize/detach through its existing LocalBinder.
+- `MainActivity` owns a `SurfaceView` and `SurfaceHolder.Callback`; it binds while visible, attaches on create/change, and detaches on pause/destroy.
+- Each attach receives a monotonically increasing generation. Resize retains that generation; detach invalidates it. Stale resize/detach callbacks are ignored.
+- Surface loss does not stop UML or the vhost transport.
 
-## Current implementation gate
+## S2 — bounded copy and asynchronous post
 
-S1 wires Activity/Surface lifecycle to a service-owned presenter. S2 implements staging, asynchronous presentation, conversion and letterboxing. S3 routes validated bridge frames through the presenter and retains the headless release path.
+- The bridge callback copies mapped guest memory synchronously into a bounded pool of three staging arrays.
+- `Frame.close()` runs immediately after the copy attempt, before any ANativeWindow post. Slot release is independent of post success.
+- A dedicated `apkarchy-surface-present` thread consumes a queue bounded to two pending frames.
+- On queue pressure, the oldest pending staging frame is discarded (latest-frame-wins); drops and post failures are logged.
+- The JNI copy validates the byte count and copies the full validated stride. JNI presentation converts XRGB8888 to RGBA8888 and applies centered letterboxing.
+- `APKARCHY_PRESENT_COPIED` precedes `APKARCHY_BUFFER_RELEASED`; `APKARCHY_PRESENT_POSTED` is emitted only after successful `ANativeWindow_unlockAndPost`. This marker is not proof of SurfaceFlinger scanout.
+
+## S3 — bridge integration and headless fallback
+
+- Validated frames use the service-owned presenter when a valid Surface is attached.
+- Without a Surface, the service logs `action=release-without-surface` and closes the frame immediately so the guest slot cannot remain occupied.
+- Presenter closure rejects new frames, interrupts the presentation worker, drains pending work, and releases the native window on the worker thread.
+
+## Validation boundary
+
+No Gradle build, Android build, CI, or S24+ runtime test was run as part of this preparation. This branch is implementation work awaiting Muse review. In particular, Surface lifecycle races, native compilation, memory-pressure behavior, and visible pixel output remain unqualified until local/build and device tests are separately authorized.
