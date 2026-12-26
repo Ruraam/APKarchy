@@ -36,6 +36,17 @@ android {
     buildFeatures { buildConfig = true }
 }
 
+
+// Keep JVM test diagnostics visible in GitHub Actions, including stderr emitted
+// immediately before an assertion failure.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    testLogging {
+        events("failed", "standardOut", "standardError")
+        showStandardStreams = true
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
 }
