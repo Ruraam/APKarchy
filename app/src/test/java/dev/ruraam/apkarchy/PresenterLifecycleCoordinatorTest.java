@@ -307,10 +307,7 @@ public final class PresenterLifecycleCoordinatorTest {
                             return p;
                         }, surface -> true, message -> {}, () -> {});
         lifecycle.request("surface-A", 640, 480, null);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-        while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
-                && System.nanoTime() < deadline) Thread.yield();
-        assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
+        awaitState(lifecycle, PresenterLifecycleCoordinator.State.ACTIVE);
 
         lifecycle.request("surface-B", 800, 600, null);
         FakePresenter retiring = first.get();
