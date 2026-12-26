@@ -583,7 +583,7 @@ public final class UmlService extends Service {
                     nativeDir, runtime, guest, 256, 1, true, "/bin/sh", log,
                     UmlKernelCommand.KERNEL_K3, null,
                     java.util.Arrays.asList("-c",
-                            "mkdir -p /hostfs && mount -t hostfs hostfs /hostfs && "
+                            "mkdir -p /hostfs && mount -t hostfs none /hostfs && "
                                     + "echo APKARCHY_MAINTENANCE_HOSTFS_MOUNTED=1 && "
                                     + "exec /bin/sh /hostfs/apkarchy-maintenance.sh")));
             File hostfsScript = new File(command.hostfsDir, "apkarchy-maintenance.sh");
