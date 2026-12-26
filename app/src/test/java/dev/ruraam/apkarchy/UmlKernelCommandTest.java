@@ -75,6 +75,6 @@ public final class UmlKernelCommandTest {
     @Test(expected = IllegalArgumentException.class)
     public void rejectsUnknownKernelVariant() throws Exception {
         File root = Files.createTempDirectory("apkarchy-unknown-kernel").toFile();
-        UmlKernelCommand.create(config(root, "K3", null));
+        UmlKernelCommand.create(config(root, "legacy-removed", null));
     }
 }
