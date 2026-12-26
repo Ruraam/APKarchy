@@ -221,7 +221,7 @@ int main(int argc, char **argv) {
     uint8_t buffer[24]; put32(buffer, 7); put32(buffer + 4, 0); put32(buffer + 8, WIDTH);
     put32(buffer + 12, HEIGHT); put32(buffer + 16, STRIDE); put32(buffer + 20, 1); /* XRGB8888 */
     if (send_request(fd, 6, 0, buffer, sizeof(buffer), -1) < 0) { perror("create_buffer"); munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1; }
-    fprintf(stderr, "APKARCHY_WL_PROBE_SURFACE id=5 buffer=7 size=%ux%u\\n", WIDTH, HEIGHT);
+    fprintf(stderr, "APKARCHY_WL_PROBE_SURFACE id=5 buffer=7 size=%ux%u\n", WIDTH, HEIGHT);
 
     for (unsigned frame = 1; frame <= frames; frame++) {
         uint32_t *pixels = mapping;
@@ -248,7 +248,7 @@ int main(int argc, char **argv) {
     put32(empty, 5); (void)send_request(fd, 5, 0, empty, 0, -1);
     put32(empty, 2); (void)send_request(fd, 2, 1, empty, 0, -1);
     if (sync_roundtrip(fd, 92, timeout_ms) < 0) {
-        fprintf(stderr, "APKARCHY_WL_PROBE_FAIL cleanup-sync\\n");
+        fprintf(stderr, "APKARCHY_WL_PROBE_FAIL cleanup-sync\n");
         munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1;
     }
     munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd);
