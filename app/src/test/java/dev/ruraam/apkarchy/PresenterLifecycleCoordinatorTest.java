@@ -96,6 +96,22 @@ public final class PresenterLifecycleCoordinatorTest {
         }
     }
 
+    private static void awaitDestroyOrFail(
+            CountDownLatch destroyed,
+            PresenterLifecycleCoordinator<String, FakePresenter> lifecycle,
+            AtomicInteger ready,
+            AtomicReference<FakePresenter> made) throws InterruptedException {
+        if (destroyed.await(WAIT_SECONDS, TimeUnit.SECONDS)) return;
+        FakePresenter presenter = made.get();
+        fail("Timed out waiting for abandoned Presenter destruction"
+                + ", coordinatorState=" + lifecycle.state()
+                + ", ready=" + ready.get()
+                + ", made=" + (presenter != null)
+                + ", destroyCount=" + (presenter == null
+                        ? "unavailable" : presenter.destroyCount.get())
+                + ", destroyedLatchCount=" + destroyed.getCount());
+    }
+
     @Test public void blockedNativePostDoesNotBlockDetachAndDestroyWaitsForPost() throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         BlockingPostPresenter backend = new BlockingPostPresenter();
@@ -171,8 +187,7 @@ public final class PresenterLifecycleCoordinatorTest {
                         (surface, width, height, generation, id) -> {
                             createEntered.countDown();
                             try {
-                                if (!allowCreate.await(WAIT_SECONDS, TimeUnit.SECONDS))
-                                    throw new IllegalStateException("test create timeout");
+                                allowCreate.await();
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
                                 throw new IllegalStateException(e);
@@ -194,7 +209,7 @@ public final class PresenterLifecycleCoordinatorTest {
         assertTrue(createEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
         lifecycle.request(null, 0, 0, null);
         allowCreate.countDown();
-        assertTrue(destroyed.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        awaitDestroyOrFail(destroyed, lifecycle, ready, made);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (lifecycle.state() != PresenterLifecycleCoordinator.State.IDLE
                 && System.nanoTime() < deadline) Thread.yield();
@@ -225,7 +240,7 @@ public final class PresenterLifecycleCoordinatorTest {
                             presenterIds.add(id);
                             if (ordinal == 1) {
                                 firstCreateEntered.countDown();
-                                try { allowFirstCreate.await(WAIT_SECONDS, TimeUnit.SECONDS); }
+                                try { allowFirstCreate.await(); }
                                 catch (InterruptedException e) {
                                     Thread.currentThread().interrupt();
                                     throw new IllegalStateException(e);
