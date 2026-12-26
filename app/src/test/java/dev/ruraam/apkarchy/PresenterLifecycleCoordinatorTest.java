@@ -147,8 +147,8 @@ public final class PresenterLifecycleCoordinatorTest {
                             FakePresenter p = new FakePresenter() {
                                 @Override public void closeAsync(Runnable callback) {
                                     super.closeAsync(callback);
+                                    finishDestroy();
                                     destroyed.countDown();
-                                    callback.run();
                                 }
                             };
                             made.set(p);
@@ -170,6 +170,70 @@ public final class PresenterLifecycleCoordinatorTest {
         assertNotNull(made.get());
         assertEquals(1, made.get().destroyCount.get());
         assertEquals(PresenterLifecycleCoordinator.State.IDLE, lifecycle.state());
+        lifecycle.shutdown();
+        executor.shutdown();
+    }
+
+
+    @Test public void creatingRequestsAreLastWinsAndAbandonedIdsStayUnique() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch firstCreateEntered = new CountDownLatch(1);
+        CountDownLatch allowFirstCreate = new CountDownLatch(1);
+        AtomicInteger ready = new AtomicInteger();
+        AtomicInteger creations = new AtomicInteger();
+        java.util.List<Long> generations = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<Long> presenterIds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicReference<String> publishedSurface = new AtomicReference<>();
+        PresenterLifecycleCoordinator<String, FakePresenter> lifecycle =
+                new PresenterLifecycleCoordinator<>(executor, executor,
+                        (surface, width, height, generation, id) -> {
+                            int ordinal = creations.incrementAndGet();
+                            generations.add(generation);
+                            presenterIds.add(id);
+                            if (ordinal == 1) {
+                                firstCreateEntered.countDown();
+                                try { allowFirstCreate.await(WAIT_SECONDS, TimeUnit.SECONDS); }
+                                catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                    throw new IllegalStateException(e);
+                                }
+                            }
+                            FakePresenter p = new FakePresenter() {
+                                @Override public void closeAsync(Runnable callback) {
+                                    super.closeAsync(callback);
+                                    finishDestroy();
+                                }
+                            };
+                            return p;
+                        }, message -> {});
+        lifecycle.request("surface-A", 640, 480, new PresenterLifecycleCoordinator.Listener<String>() {
+            @Override public void onReady(String s, int w, int h, long g) {
+                ready.incrementAndGet(); publishedSurface.set(s);
+            }
+            @Override public void onFailed(String s, String reason) { fail(reason); }
+        });
+        assertTrue(firstCreateEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        lifecycle.request("surface-B", 800, 600, null);
+        lifecycle.request("surface-C", 1024, 768,
+                new PresenterLifecycleCoordinator.Listener<String>() {
+                    @Override public void onReady(String s, int w, int h, long g) {
+                        ready.incrementAndGet(); publishedSurface.set(s);
+                    }
+                    @Override public void onFailed(String s, String reason) { fail(reason); }
+                });
+        allowFirstCreate.countDown();
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while ((lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
+                || ready.get() == 0) && System.nanoTime() < deadline) Thread.yield();
+        assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
+        assertEquals("surface-C", publishedSurface.get());
+        assertEquals(1, ready.get());
+        assertEquals(2, creations.get());
+        assertEquals("unpublished candidate and replacement may share the next public generation",
+                generations.get(0), generations.get(1));
+        assertNotEquals("each native Presenter instance has a unique diagnostic identity",
+                presenterIds.get(0), presenterIds.get(1));
         lifecycle.shutdown();
         executor.shutdown();
     }
