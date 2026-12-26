@@ -147,7 +147,7 @@ final class UmlKernelCommand {
         if (config.cpus > 1) {
             command.add("ncpus=" + config.cpus);
         }
-        // DebAI-Launcher reference (same K3/zalexdev kernel family) enables
+        // DebAI-Launcher reference for the pinned UML ARM64 kernel enables
         // seccomp userspace with the kernel cmdline "seccomp=on". We request it
         // explicitly and never silently fall back to ptrace.
         if (config.seccomp) {
