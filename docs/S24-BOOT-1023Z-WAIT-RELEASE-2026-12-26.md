@@ -67,14 +67,37 @@ Le log complet suivant corrige et complète la lecture ci-dessus :
   l'extrait transmis. Le log s'arrête au prompt : idle de 60 s et
   arrêt propre pas encore rapportés pour cette session.
 
+## Fin de la session 10:27:53Z (log transmis à 11:31 CET)
+
+- Session terminée proprement : `APKARCHY_PROCESS_EXIT=0`,
+  `APKARCHY_ELAPSED_MS=213645`, `stopped-by-user`. Durée totale 213 s,
+  donc idle au prompt largement supérieur à 60 s après l'agent prêt.
+- **Mais** la ligne `DEBAI_AGENT: transport: wait release: Protocol
+  error` est présente, une fois, **après** `APKARCHY_STATE=stopping` /
+  `STOP_REQUESTED pid=16104 method=hostfs-systemd-poweroff`, avant la
+  sortie du processus.
+- Motif commun aux trois sessions avec agent (04:01Z, 10:23Z, 10:27Z,
+  ancien et nouvel APK) : une seule ligne, toujours en fin de session,
+  au voisinage immédiat de l'arrêt demandé ; jamais de répétition en
+  idle dans les logs transmis. Le filtrage par séquence n'a donc pas
+  supprimé cette occurrence d'arrêt, ou l'APK installé ne contient pas
+  le driver filtré — les deux restent à distinguer par le code/les
+  artefacts, pas par ce log seul.
+- Hypothèse à diagnostiquer avant tout nouveau correctif : course
+  d'arrêt (backend vhost fermé ou complétion d'arrêt consommée par un
+  `WAIT_RELEASE` en vol pendant le poweroff), plutôt que défaut d'idle.
+  Le critère de clôture « aucune ligne wait release » n'est pas rempli
+  en l'état ; en revanche l'idle long sans erreur est prouvé.
+
 ## Preuve encore requise (ordre de Rom)
 
 1. ~~Installer l'APK du run vert~~ — fait entre 10:23Z et 10:27Z
    (nouveau chemin d'installation).
 2. ~~Boot normal, quatre témoins agent~~ — prouvé à 10:27:53Z.
-3. Idle explicite d'au moins 60 s sans ligne `wait release` sur la
-   session 10:27Z (ou suivante), fin de log rapportée.
-4. Arrêt propre `APKARCHY_PROCESS_EXIT=0` rapporté pour cette session.
-5. Vrai client Wayland : connexion, surface, frame présentée,
+3. ~~Idle ≥ 60 s~~ — prouvé (213 s de session) ; ligne `wait release`
+   présente une fois à l'arrêt, critère strict non rempli.
+4. ~~Arrêt propre exit 0~~ — prouvé à 10:27Z.
+5. Diagnostic de l'occurrence d'arrêt, correctif borné, retest S24+.
+6. Vrai client Wayland : connexion, surface, frame présentée,
    release/ACK sans erreur transport.
-6. Seulement ensuite : APK final, maintenance désactivée par défaut.
+7. Seulement ensuite : APK final, maintenance désactivée par défaut.
