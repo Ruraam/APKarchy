@@ -1444,10 +1444,30 @@ public final class UmlService extends Service {
     @Override
     public void onDestroy() {
         stopRequested = true;
+        DebaiSurfacePresenter retiring = null;
+        long retiredGeneration = -1L;
         synchronized (presentationLock) {
-            if (surfacePresenter != null) surfacePresenter.close();
-            surfacePresenter = null;
-            ++surfaceGeneration;
+            presentationServiceDestroyed = true;
+            pendingPresentationRequest = null;
+            requestedPresentationSurface = null;
+            requestedPresentationWidth = 0;
+            requestedPresentationHeight = 0;
+            ++presentationRequestId;
+            if (surfacePresenter != null) {
+                retiring = surfacePresenter;
+                retiredGeneration = surfaceGeneration;
+                surfacePresenter = null;
+                presentationRetiring = true;
+            }
+            appendLogLine(logFile(), "APKARCHY_PRESENTER_SERVICE_STOP state="
+                    + (retiring != null ? "RETIRING" : (presentationCreating ? "CREATING" : "IDLE")));
+        }
+        if (retiring != null) {
+            final DebaiSurfacePresenter oldPresenter = retiring;
+            final long oldGeneration = retiredGeneration;
+            oldPresenter.closeAsync(() -> onPresenterDestroyed(oldPresenter, oldGeneration));
+        } else if (!presentationCreating && !presentationRetiring) {
+            presentationLifecycle.shutdown();
         }
         closeGuestConsole("service-destroyed");
         closeDebaiTransport();
