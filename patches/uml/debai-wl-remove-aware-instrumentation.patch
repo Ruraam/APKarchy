@@ -1,7 +1,7 @@
 diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 --- a/drivers/virtio/virtio_debai_wl.c
 +++ b/drivers/virtio/virtio_debai_wl.c
-@@ -1,574 +1,675 @@
+@@ -1,574 +1,684 @@
 -// SPDX-License-Identifier: GPL-2.0-only
 -#include <linux/device.h>
 -#include <linux/fs.h>
@@ -654,6 +654,8 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 +		u64 wake_seq;
 +		struct debwl_done last_event;
 +		bool last_event_valid;
++		struct debwl_done last_unmatched;
++		bool last_unmatched_valid;
 +		struct debwl_done value;
 +	} completion;
 +	struct idr slots;
@@ -709,6 +711,9 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 +			d->completion.done = true;
 +		} else {
 +			d->stale_completions++;
++			d->completion.last_unmatched_valid = len >= sizeof(*buf);
++			if (d->completion.last_unmatched_valid)
++				d->completion.last_unmatched = *buf;
 +		}
 +		spin_unlock(&d->lock);
 +		/* Wake for every event, including stale and undersized buffers. */
@@ -769,6 +774,8 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 +	spin_lock(&d->lock);
 +	d->completion.done = false;
 +	d->completion.expected_seq = msg->seq;
++	d->completion.last_event_valid = false;
++	d->completion.last_unmatched_valid = false;
 +	seen_wake_seq = d->completion.wake_seq;
 +	spin_unlock(&d->lock);
 +
@@ -801,10 +808,12 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 +		completion_done = d->completion.done;
 +		current_wake_seq = d->completion.wake_seq;
 +		wake_delta = current_wake_seq - seen_wake_seq;
-+		observed_seq = d->completion.last_event_valid ?
-+			d->completion.last_event.seq : 0;
-+		observed_magic = d->completion.last_event_valid ?
-+			d->completion.last_event.magic : 0;
++		observed_seq = d->completion.last_unmatched_valid ?
++			d->completion.last_unmatched.seq :
++			(d->completion.last_event_valid ? d->completion.last_event.seq : 0);
++		observed_magic = d->completion.last_unmatched_valid ?
++			d->completion.last_unmatched.magic :
++			(d->completion.last_event_valid ? d->completion.last_event.magic : 0);
 +
 +		if (removed) {
 +			if (d->completion.expected_seq == msg->seq) {
