@@ -88,7 +88,7 @@ jobs:
           ref: 32e5e10b81d8882bdaf77b71e4106a941840c750
           path: kernel
           persist-credentials: false
-      - name: Build experimental K5 kernel with DebAI VirtIO driver
+      - name: Build K5 kernel with DebAI VirtIO driver
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         working-directory: kernel
         run: |
@@ -115,11 +115,10 @@ jobs:
           export HOSTCXX=clang++
           export PATH="$TOOL:$PATH"
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
-          # K5 is the proven K3 recipe plus the DebAI VirtIO driver. Keep this
-          # list byte-for-byte aligned with .github/workflows/uml-kernel.yml.
+          # Keep the K5 build configuration aligned with .github/workflows/uml-kernel.yml.
           ../reference/debai/scripts/uml-kernel-variant.sh K5 .
           scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
-          # K5 uses the K3 baseline plus only the requested runtime additions:
+          # K5 enables the required runtime features and DebAI VirtIO support:
           # Btrfs, OverlayFS, cgroups/namespaces and DebAI VirtIO; ZRAM is
           # enabled as requested for the guest memory profile.
           scripts/config --enable ZRAM --enable ZRAM_BACKEND_LZ4 --enable ZRAM_DEF_COMP_LZ4
