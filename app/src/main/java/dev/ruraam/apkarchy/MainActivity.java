@@ -40,6 +40,8 @@ public final class MainActivity extends Activity {
     private UmlService umlService;
     private boolean serviceBound;
     private long surfaceGeneration = -1L;
+    private int surfaceWidth;
+    private int surfaceHeight;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
             umlService = ((UmlService.LocalBinder) service).getService();
@@ -56,8 +58,17 @@ public final class MainActivity extends Activity {
         @Override public void surfaceCreated(SurfaceHolder holder) { attachCurrentSurface(); }
         @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             if (umlService == null || !holder.getSurface().isValid()) return;
-            if (surfaceGeneration < 0) attachCurrentSurface();
-            else umlService.resizePresentationSurface(surfaceGeneration, width, height, format);
+            if (surfaceGeneration < 0) {
+                attachCurrentSurface();
+            } else if (width != surfaceWidth || height != surfaceHeight) {
+                long nextGeneration = umlService.resizePresentationSurface(
+                        surfaceGeneration, width, height, format);
+                if (nextGeneration >= 0) {
+                    surfaceGeneration = nextGeneration;
+                    surfaceWidth = width;
+                    surfaceHeight = height;
+                }
+            }
         }
         @Override public void surfaceDestroyed(SurfaceHolder holder) { detachCurrentSurface(); }
     };
@@ -209,6 +220,8 @@ public final class MainActivity extends Activity {
         try {
             surfaceGeneration = umlService.attachPresentationSurface(
                     surface, width, height, PixelFormat.RGBA_8888);
+            surfaceWidth = width;
+            surfaceHeight = height;
         } catch (RuntimeException e) {
             surfaceGeneration = -1L;
             Toast.makeText(this, "Surface APKarchy indisponible : " + e.getMessage(),
@@ -221,6 +234,8 @@ public final class MainActivity extends Activity {
             umlService.detachPresentationSurface(surfaceGeneration);
         }
         surfaceGeneration = -1L;
+        surfaceWidth = 0;
+        surfaceHeight = 0;
     }
 
     private int dp(int value) {

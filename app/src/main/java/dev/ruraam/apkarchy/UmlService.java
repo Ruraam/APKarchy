@@ -54,6 +54,8 @@ public final class UmlService extends Service {
     private final Object presentationLock = new Object();
     private DebaiSurfacePresenter surfacePresenter;
     private Surface presentationSurface;
+    private int presentationWidth;
+    private int presentationHeight;
     private long surfaceGeneration;
 
     private volatile long stopRequestedAtMs;
@@ -85,11 +87,14 @@ public final class UmlService extends Service {
             throw new IllegalArgumentException("APKarchy presenter requires RGBA_8888 Surface buffers");
         }
         synchronized (presentationLock) {
-            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(surface, width, height, line -> appendLogLine(logFile(), line));
+            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(surface, width, height,
+                    line -> appendLogLine(logFile(), line));
             DebaiSurfacePresenter previous = surfacePresenter;
+            long generation = ++surfaceGeneration;
             surfacePresenter = replacement;
             presentationSurface = surface;
-            long generation = ++surfaceGeneration;
+            presentationWidth = width;
+            presentationHeight = height;
             appendLogLine(logFile(), "APKARCHY_SURFACE_ATTACHED generation=" + generation
                     + " width=" + width + " height=" + height + " format=" + format);
             if (previous != null) previous.close();
@@ -97,20 +102,27 @@ public final class UmlService extends Service {
         }
     }
 
-    public void resizePresentationSurface(long generation, int width, int height, int format) {
+    public long resizePresentationSurface(long generation, int width, int height, int format) {
         if (format != PixelFormat.RGBA_8888) {
             throw new IllegalArgumentException("APKarchy presenter requires RGBA_8888 Surface buffers");
         }
         synchronized (presentationLock) {
             if (generation != surfaceGeneration || surfacePresenter == null
-                    || presentationSurface == null || !presentationSurface.isValid()) return;
+                    || presentationSurface == null || !presentationSurface.isValid()) return -1L;
+            if (width == presentationWidth && height == presentationHeight) return surfaceGeneration;
             DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(presentationSurface, width, height,
                     line -> appendLogLine(logFile(), line));
             DebaiSurfacePresenter previous = surfacePresenter;
+            long previousGeneration = surfaceGeneration;
+            long nextGeneration = ++surfaceGeneration;
             surfacePresenter = replacement;
-            appendLogLine(logFile(), "APKARCHY_SURFACE_RESIZED generation=" + generation
+            presentationWidth = width;
+            presentationHeight = height;
+            appendLogLine(logFile(), "APKARCHY_SURFACE_RESIZED previous_generation="
+                    + previousGeneration + " generation=" + nextGeneration
                     + " width=" + width + " height=" + height + " format=" + format);
             previous.close();
+            return nextGeneration;
         }
     }
 
@@ -120,6 +132,8 @@ public final class UmlService extends Service {
             DebaiSurfacePresenter previous = surfacePresenter;
             surfacePresenter = null;
             presentationSurface = null;
+            presentationWidth = 0;
+            presentationHeight = 0;
             ++surfaceGeneration;
             if (previous != null) previous.close();
             appendLogLine(logFile(), "APKARCHY_SURFACE_DETACHED generation=" + generation);
