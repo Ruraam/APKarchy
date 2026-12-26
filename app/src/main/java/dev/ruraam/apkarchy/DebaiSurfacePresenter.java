@@ -22,6 +22,8 @@ final class DebaiSurfacePresenter implements AutoCloseable {
 
     private final long nativeHandle;
     private final Logger logger;
+    private final long presenterGeneration;
+    private final Object presentationLock = new Object();
     private final ArrayBlockingQueue<byte[]> pool = new ArrayBlockingQueue<>(STAGING_BUFFERS);
     private final ArrayBlockingQueue<StagedFrame> pending = new ArrayBlockingQueue<>(PENDING_FRAMES);
     private final Object poolLock = new Object();
@@ -49,7 +51,7 @@ final class DebaiSurfacePresenter implements AutoCloseable {
         }
     }
 
-    DebaiSurfacePresenter(Surface surface, int width, int height, Logger logger) {
+    DebaiSurfacePresenter(Surface surface, int width, int height, long generation, Logger logger) {
         if (surface == null || !surface.isValid()) {
             throw new IllegalArgumentException("A valid Android Surface is required");
         }
@@ -57,6 +59,7 @@ final class DebaiSurfacePresenter implements AutoCloseable {
             throw new IllegalArgumentException("Unsupported DebAI Surface dimensions");
         }
         this.logger = logger;
+        this.presenterGeneration = generation;
         nativeHandle = nativeCreate(surface, width, height);
         if (nativeHandle == 0) {
             throw new IllegalStateException("Could not create the DebAI Android Surface presenter");
@@ -73,7 +76,9 @@ final class DebaiSurfacePresenter implements AutoCloseable {
         byte[] staging = null;
         boolean copied = false;
         try {
-            if (closed) throw new IllegalStateException("Surface presenter is closed");
+            if (closed || generation != presenterGeneration) {
+                throw new IllegalStateException("Surface presenter generation is invalid");
+            }
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
             staging = acquire((int) layout.size);
             if (staging == null) {
@@ -110,10 +115,10 @@ final class DebaiSurfacePresenter implements AutoCloseable {
         StagedFrame next = new StagedFrame(staging, layout.width, layout.height,
                 layout.stride, frame.frameSequence, generation);
         synchronized (queueLock) {
-            if (closed) {
+            if (closed || generation != presenterGeneration) {
                 recycle(staging);
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
-                        + " generation=" + generation + " reason=presenter-closed");
+                        + " generation=" + generation + " reason=presenter-invalidated");
                 return;
             }
             if (!pending.offer(next)) {
@@ -196,13 +201,17 @@ final class DebaiSurfacePresenter implements AutoCloseable {
                 }
                 if (frame == null) continue;
                 try {
-                    if (closed) {
-                        log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
-                                + " generation=" + frame.generation + " reason=presenter-closed");
-                        continue;
+                    int status;
+                    synchronized (presentationLock) {
+                        if (closed || frame.generation != presenterGeneration) {
+                            log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
+                                    + " generation=" + frame.generation
+                                    + " reason=presenter-invalidated-before-post");
+                            continue;
+                        }
+                        status = nativePresent(nativeHandle, frame.pixels,
+                                frame.width, frame.height, frame.stride);
                     }
-                    int status = nativePresent(nativeHandle, frame.pixels,
-                            frame.width, frame.height, frame.stride);
                     if (status == 0) {
                         log("APKARCHY_PRESENT_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
@@ -258,7 +267,23 @@ final class DebaiSurfacePresenter implements AutoCloseable {
             pool.clear();
             allocatedBuffers = 0;
         }
+        // Linearization barrier: once closed is visible, no new native post can
+        // enter. A post already inside nativePresent completes before close returns.
+        synchronized (presentationLock) {
+            // Waiting for this monitor drains any post that acquired it first.
+        }
         presentationThread.interrupt();
+        if (Thread.currentThread() != presentationThread) {
+            boolean interrupted = false;
+            while (presentationThread.isAlive()) {
+                try {
+                    presentationThread.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     private static native long nativeCreate(Surface surface, int width, int height);
