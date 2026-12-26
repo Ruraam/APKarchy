@@ -21,6 +21,15 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
 
     enum State { IDLE, CREATING, ACTIVE, RETIRING, STOPPED }
 
+    static final class Snapshot<P> {
+        final P presenter;
+        final long generation;
+        Snapshot(P presenter, long generation) {
+            this.presenter = presenter;
+            this.generation = generation;
+        }
+    }
+
     private static final class Request<S> {
         final long id;
         final S surface;
@@ -85,6 +94,12 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
             retire.closeAsync(() -> retired(id));
         } else {
             scheduleCreation();
+        }
+    }
+
+    Snapshot<P> snapshot() {
+        synchronized (lock) {
+            return active == null ? null : new Snapshot<>(active, publishedGeneration);
         }
     }
 
