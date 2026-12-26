@@ -1,137 +1,54 @@
 diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 --- a/drivers/virtio/virtio_debai_wl.c
 +++ b/drivers/virtio/virtio_debai_wl.c
-@@ -1,574 +1,684 @@
--// SPDX-License-Identifier: GPL-2.0-only
--#include <linux/device.h>
--#include <linux/fs.h>
--#include <linux/idr.h>
--#include <linux/ktime.h>
--#include <linux/miscdevice.h>
--#include <linux/mm.h>
--#include <linux/module.h>
--#include <linux/mutex.h>
--#include <linux/scatterlist.h>
--#include <linux/slab.h>
--#include <linux/uaccess.h>
--#include <linux/virtio.h>
--#include <linux/virtio_config.h>
--#include <linux/vmalloc.h>
--#include <linux/wait.h>
--#include <uapi/linux/debai_wl.h>
--
--#define DEBWL_MSG_MAGIC 0x314c5742u
--#define DEBWL_DONE_MAGIC 0x314c5744u
--#define DEBWL_VERSION 2
--#define DEBWL_MAX_EVENTS 8
--#define DEBWL_MAX_SLOT (64ULL << 20)
--#define DEBWL_TIMEOUT HZ
--#define DEBWL_STATUS_EMPTY 7
--
--struct debwl_sg {
--	__u64 gpa;
--	__u64 len;
--};
--
--struct debwl_hdr {
--	__u32 magic;
--	__u32 version;
--	__u32 cmd;
--	__u32 flags;
--	__u32 slot;
--	__u32 sg_count;
--	__u64 size;
--	__u64 seed;
--	__u64 seq;
--};
--
--struct debwl_done {
--	__u32 magic;
--	__u32 status;
--	__u64 seq;
--	__u64 hash;
--	__u64 bytes;
--	__u32 slot;
--	__u32 pad;
--	__u64 frame_seq;
--};
--
--struct debwl_slot {
--	u32 id;
--	void *addr;
--	size_t size;
--	struct page **pages;
--	unsigned int npages;
--	struct debwl_sg *sg;
--	unsigned int sg_count;
--};
--
--struct debwl {
--	struct virtio_device *vdev;
--	struct virtqueue *ctrl;
--	struct virtqueue *event;
--	struct miscdevice misc;
--	struct mutex ioctl_lock;
--	spinlock_t lock;
--	wait_queue_head_t wait;
--	struct {
--		bool done;
--		u64 expected_seq;
--		struct debwl_done value;
--	} completion;
--	struct idr slots;
--	unsigned long opened;
--	u64 seq;
--	struct debai_wl_stats stats;
--	u64 stale_completions;
--	bool removed;
--	bool failed;
--	unsigned int timeouts;
--};
--
--
--static bool debwl_completion_matches(const struct debwl_done *done,
--				     u64 expected_seq)
--{
--	return expected_seq && done->magic == DEBWL_DONE_MAGIC &&
--	       done->seq == expected_seq;
--}
--
--static void debwl_ctrl_done(struct virtqueue *vq)
--{
--	unsigned int len;
--	void *buf;
--
--	while ((buf = virtqueue_get_buf(vq, &len)))
--		kvfree(buf);
--}
--
--static void debwl_event_done(struct virtqueue *vq)
--{
--	struct debwl *d = vq->vdev->priv;
--	struct scatterlist sg;
--	struct debwl_done *buf;
--	unsigned int len;
--	int posted = 0;
--
--	while ((buf = virtqueue_get_buf(vq, &len))) {
+@@ -73,6 +73,11 @@
+ 	struct {
+ 		bool done;
+ 		u64 expected_seq;
++		u64 wake_seq;
++		struct debwl_done last_event;
++		bool last_event_valid;
++		struct debwl_done last_unmatched;
++		bool last_unmatched_valid;
+ 		struct debwl_done value;
+ 	} completion;
+ 	struct idr slots;
+@@ -111,35 +116,30 @@
+ 	int posted = 0;
+ 
+ 	while ((buf = virtqueue_get_buf(vq, &len))) {
++		u64 expected_seq;
 -		bool matched = false;
 -		u64 expected_seq = 0;
 -		u64 stale_count = 0;
--
--		spin_lock(&d->lock);
--		expected_seq = d->completion.expected_seq;
+ 
+ 		spin_lock(&d->lock);
+ 		expected_seq = d->completion.expected_seq;
++		d->completion.wake_seq++;
++		d->completion.last_event_valid = len >= sizeof(*buf);
++		if (d->completion.last_event_valid) {
++			d->completion.last_event = *buf;
 -		if (len >= sizeof(*buf))
--			d->stats.completions++;
+ 			d->stats.completions++;
++		}
++		if (len >= sizeof(*buf) && expected_seq &&
++		    !d->completion.done && buf->seq == expected_seq) {
++			/* Sequence match is authoritative; waiter validates magic. */
 -		if (len >= sizeof(*buf) && !d->completion.done &&
 -		    debwl_completion_matches(buf, expected_seq)) {
--			d->completion.value = *buf;
--			d->completion.done = true;
+ 			d->completion.value = *buf;
+ 			d->completion.done = true;
 -			matched = true;
--		} else {
+ 		} else {
++			d->stale_completions++;
++			d->completion.last_unmatched_valid = len >= sizeof(*buf);
++			if (d->completion.last_unmatched_valid)
++				d->completion.last_unmatched = *buf;
 -			stale_count = ++d->stale_completions;
--		}
--		spin_unlock(&d->lock);
+ 		}
+ 		spin_unlock(&d->lock);
++		/* Wake for every event, including stale and undersized buffers. */
++		wake_up(&d->wait);
 -		if (matched)
 -			wake_up(&d->wait);
 -		else if (len >= sizeof(*buf))
@@ -144,655 +61,47 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 -			dev_warn_ratelimited(&d->vdev->dev,
 -				"debai-wl: ignored short completion count=%llu len=%u\n",
 -				(unsigned long long)stale_count, len);
--		sg_init_one(&sg, buf, sizeof(*buf));
--		if (!virtqueue_add_inbuf(vq, &sg, 1, buf, GFP_ATOMIC))
--			posted++;
--		else
--			kfree(buf);
--	}
--	if (posted)
--		virtqueue_kick(vq);
--}
--
--static struct debwl *debwl_of(struct file *file)
--{
--	return container_of(file->private_data, struct debwl, misc);
--}
--
--static void debwl_free_slot(struct debwl *d, struct debwl_slot *slot)
--{
--	idr_remove(&d->slots, slot->id);
--	d->stats.slots--;
--	free_pages_exact(slot->addr, slot->size);
--	kvfree(slot->pages);
--	kvfree(slot->sg);
--	kfree(slot);
--}
--
--static int debwl_send_locked(struct debwl *d, struct debwl_hdr *hdr,
--			    struct debwl_sg *sg, unsigned int sg_count,
--			    struct debwl_done *done, u64 *latency)
--{
--	struct scatterlist sgl;
--	struct debwl_hdr *msg;
--	size_t len = sizeof(*hdr) + sg_count * sizeof(*sg);
--	ktime_t start;
--	long left;
--	int ret;
--
--	if (d->failed || virtqueue_is_broken(d->ctrl))
--		return -ENODEV;
--	msg = kvmalloc(len, GFP_KERNEL);
--	if (!msg)
--		return -ENOMEM;
--	memcpy(msg, hdr, sizeof(*hdr));
--	if (sg_count)
--		memcpy(msg + 1, sg, sg_count * sizeof(*sg));
--	hdr->seq = ++d->seq;
--	msg->seq = hdr->seq;
--
--	spin_lock(&d->lock);
--	d->completion.done = false;
--	d->completion.expected_seq = msg->seq;
--	spin_unlock(&d->lock);
--
--	sg_init_one(&sgl, msg, len);
--	ret = virtqueue_add_outbuf(d->ctrl, &sgl, 1, msg, GFP_KERNEL);
--	if (ret) {
--		spin_lock(&d->lock);
--		if (d->completion.expected_seq == msg->seq)
--			d->completion.expected_seq = 0;
--		spin_unlock(&d->lock);
--		kvfree(msg);
--		return ret;
--	}
--	start = ktime_get();
--	virtqueue_kick(d->ctrl);
--	d->stats.sends++;
--	left = wait_event_interruptible_timeout(d->wait,
--					       READ_ONCE(d->completion.done),
--					       DEBWL_TIMEOUT);
--	*latency = ktime_to_ns(ktime_sub(ktime_get(), start));
--	spin_lock(&d->lock);
--	if (d->completion.done &&
--	    debwl_completion_matches(&d->completion.value, msg->seq)) {
--		*done = d->completion.value;
--		d->completion.done = false;
--		left = max_t(long, left, 1);
--	}
--	if (d->completion.expected_seq == msg->seq)
--		d->completion.expected_seq = 0;
--	spin_unlock(&d->lock);
--	if (left == 0) {
--		d->stats.timeouts++;
--		if (++d->timeouts >= 3)
--			d->failed = true;
--		return -ETIMEDOUT;
--	}
--	d->timeouts = 0;
--	if (left < 0)
--		return -ERESTARTSYS;
--	if (!debwl_completion_matches(done, msg->seq))
--		return -EPROTO;
--	return 0;
--}
--
--static struct debwl_slot *debwl_addr(struct debwl *d, unsigned long offset)
--{
--	u32 id = offset / DEBAI_WL_SLOT_STRIDE;
--
--	if (offset % DEBAI_WL_SLOT_STRIDE)
--		return ERR_PTR(-EINVAL);
--	return idr_find(&d->slots, id);
--}
--
--static int debwl_mmap(struct file *file, struct vm_area_struct *vma)
--{
--	struct debwl *d = debwl_of(file);
--	struct debwl_slot *slot = debwl_addr(d, vma->vm_pgoff << PAGE_SHIFT);
--	unsigned long addr = vma->vm_start;
--	unsigned int i;
--	int ret;
--
--	if (IS_ERR(slot))
--		return PTR_ERR(slot);
--	if (!slot)
--		return -ENOENT;
--	if (vma->vm_end - vma->vm_start != slot->size)
--		return -EINVAL;
--	vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
--	for (i = 0; i < slot->npages; i++, addr += PAGE_SIZE) {
--		ret = vm_insert_page(vma, addr, slot->pages[i]);
--		if (ret)
--			return ret;
--	}
--	return 0;
--}
--
--static long debwl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
--{
--	struct debwl *d = debwl_of(file);
--	void __user *ptr = (void __user *)arg;
--	struct debai_wl_slot req;
--	struct debai_wl_send send;
--	struct debai_wl_release release;
--	struct debwl_slot *slot;
--	struct debwl_done done;
--	struct debwl_hdr hdr;
--	struct debai_wl_stats stats;
--	unsigned int sg_count;
--	u64 latency = 0;
--	long ret = 0;
--
--	if (d->removed)
--		return -ENODEV;
--	switch (cmd) {
--	case DEBAI_WL_IOC_CREATE:
--		if (copy_from_user(&req, ptr, sizeof(req)))
--			return -EFAULT;
--		if (!req.size || req.size > DEBWL_MAX_SLOT)
--			return -EINVAL;
--		req.size = PAGE_ALIGN(req.size);
--		slot = kzalloc(sizeof(*slot), GFP_KERNEL);
--		if (!slot)
--			return -ENOMEM;
--		slot->size = req.size;
--		slot->npages = req.size >> PAGE_SHIFT;
--		slot->addr = alloc_pages_exact(slot->size, GFP_KERNEL | __GFP_ZERO);
--		slot->pages = kvmalloc_array(slot->npages, sizeof(*slot->pages), GFP_KERNEL);
--		slot->sg = kvmalloc_array(slot->npages, sizeof(*slot->sg), GFP_KERNEL);
--		if (!slot->addr || !slot->pages || !slot->sg) {
--			if (slot->addr)
--				free_pages_exact(slot->addr, slot->size);
--			kvfree(slot->pages);
--			kvfree(slot->sg);
--			kfree(slot);
--			return -ENOMEM;
--		}
--		mutex_lock(&d->ioctl_lock);
--		ret = idr_alloc(&d->slots, slot, 0, DEBAI_WL_MAX_SLOTS, GFP_KERNEL);
--		mutex_unlock(&d->ioctl_lock);
--		if (ret < 0) {
--			free_pages_exact(slot->addr, slot->size);
--			kvfree(slot->pages);
--			kvfree(slot->sg);
--			kfree(slot);
--			return ret;
--		}
--		slot->id = ret;
--		d->stats.slots++;
--		slot->sg_count = slot->npages;
--		for (sg_count = 0; sg_count < slot->npages; sg_count++) {
--			slot->pages[sg_count] = virt_to_page(slot->addr + (sg_count << PAGE_SHIFT));
--			slot->sg[sg_count].gpa = page_to_phys(slot->pages[sg_count]);
--			slot->sg[sg_count].len = PAGE_SIZE;
--		}
--		req.id = slot->id;
--		if (copy_to_user(ptr, &req, sizeof(req)))
--			return -EFAULT;
--		return 0;
--
--	case DEBAI_WL_IOC_DESTROY:
--		if (copy_from_user(&req, ptr, sizeof(req)))
--			return -EFAULT;
--		mutex_lock(&d->ioctl_lock);
--		slot = idr_find(&d->slots, req.id);
--		if (!slot) {
--			mutex_unlock(&d->ioctl_lock);
--			return -ENOENT;
--		}
--		memset(&hdr, 0, sizeof(hdr));
--		hdr.magic = DEBWL_MSG_MAGIC;
--		hdr.version = DEBWL_VERSION;
--		hdr.cmd = DEBAI_WL_CMD_DESTROY;
--		hdr.slot = slot->id;
--		hdr.sg_count = 0;
--		debwl_send_locked(d, &hdr, NULL, 0, &done, &latency);
--		debwl_free_slot(d, slot);
--		mutex_unlock(&d->ioctl_lock);
--		return 0;
--
--	case DEBAI_WL_IOC_SEND:
--		if (copy_from_user(&send, ptr, sizeof(send)))
--			return -EFAULT;
--		mutex_lock(&d->ioctl_lock);
--		slot = idr_find(&d->slots, send.slot);
--		if (!slot) {
--			mutex_unlock(&d->ioctl_lock);
--			return -ENOENT;
--		}
--		if (!send.size || send.size > slot->size) {
--			mutex_unlock(&d->ioctl_lock);
--			return -EINVAL;
--		}
--		if (send.cmd != DEBAI_WL_CMD_READ && send.cmd != DEBAI_WL_CMD_WRITE) {
--			mutex_unlock(&d->ioctl_lock);
--			return -EINVAL;
--		}
--		sg_count = DIV_ROUND_UP(send.size, PAGE_SIZE);
--		memset(&hdr, 0, sizeof(hdr));
--		hdr.magic = DEBWL_MSG_MAGIC;
--		hdr.version = DEBWL_VERSION;
--		hdr.cmd = send.cmd;
--		hdr.flags = send.flags;
--		hdr.slot = slot->id;
--		hdr.sg_count = sg_count;
--		hdr.size = send.size;
--		hdr.seed = send.seed;
--		ret = debwl_send_locked(d, &hdr, slot->sg, sg_count, &done, &latency);
--		if (!ret) {
--			send.seq = done.seq;
--			send.hash = done.hash;
--			send.bytes = done.bytes;
--			send.status = done.status;
--			send.latency_ns = latency;
--			if (copy_to_user(ptr, &send, sizeof(send)))
--				ret = -EFAULT;
--			d->stats.bytes += done.bytes;
--		}
--		mutex_unlock(&d->ioctl_lock);
--		return ret;
--
--	case DEBAI_WL_IOC_WAIT_RELEASE:
--		mutex_lock(&d->ioctl_lock);
--		memset(&hdr, 0, sizeof(hdr));
--		hdr.magic = DEBWL_MSG_MAGIC;
--		hdr.version = DEBWL_VERSION;
--		hdr.cmd = DEBAI_WL_CMD_RELEASE_WAIT;
--		ret = debwl_send_locked(d, &hdr, NULL, 0, &done, &latency);
--		if (!ret && done.status == DEBWL_STATUS_EMPTY)
--			ret = -EAGAIN;
--		else if (!ret && done.status != 0)
--			ret = -EIO;
--		if (!ret) {
--			release.slot = done.slot;
--			release.frame_seq = done.frame_seq;
--			if (copy_to_user(ptr, &release, sizeof(release)))
--				ret = -EFAULT;
--		}
--		mutex_unlock(&d->ioctl_lock);
--		return ret;
--
--	case DEBAI_WL_IOC_ACK_RELEASE:
--		if (copy_from_user(&release, ptr, sizeof(release)))
--			return -EFAULT;
--		if (release.slot >= DEBAI_WL_MAX_SLOTS || !release.frame_seq)
--			return -EINVAL;
--		mutex_lock(&d->ioctl_lock);
--		memset(&hdr, 0, sizeof(hdr));
--		hdr.magic = DEBWL_MSG_MAGIC;
--		hdr.version = DEBWL_VERSION;
--		hdr.cmd = DEBAI_WL_CMD_RELEASE_ACK;
--		hdr.slot = release.slot;
--		hdr.seed = release.frame_seq;
--		ret = debwl_send_locked(d, &hdr, NULL, 0, &done, &latency);
--		if (!ret && done.status != 0)
--			ret = -ESTALE;
--		mutex_unlock(&d->ioctl_lock);
--		return ret;
--
--	case DEBAI_WL_IOC_STATS:
--		mutex_lock(&d->ioctl_lock);
--		memcpy(&stats, &d->stats, sizeof(stats));
--		mutex_unlock(&d->ioctl_lock);
--		if (copy_to_user(ptr, &stats, sizeof(stats)))
--			return -EFAULT;
--		return 0;
--	}
--	return -ENOTTY;
--}
--
--static int debwl_open(struct inode *inode, struct file *file)
--{
--	struct debwl *d = debwl_of(file);
--
--	if (test_and_set_bit(0, &d->opened))
--		return -EBUSY;
--	return 0;
--}
--
--static int debwl_release(struct inode *inode, struct file *file)
--{
--	struct debwl *d = debwl_of(file);
--	struct debwl_slot *slot;
--	int id;
--
--	mutex_lock(&d->ioctl_lock);
--	idr_for_each_entry(&d->slots, slot, id)
--		debwl_free_slot(d, slot);
--	mutex_unlock(&d->ioctl_lock);
--	clear_bit(0, &d->opened);
--	return 0;
--}
--
--static const struct file_operations debwl_fops = {
--	.owner = THIS_MODULE,
--	.open = debwl_open,
--	.release = debwl_release,
--	.unlocked_ioctl = debwl_ioctl,
--	.mmap = debwl_mmap,
--	.llseek = noop_llseek,
--};
--
--static int debwl_probe(struct virtio_device *vdev)
--{
--	struct virtqueue *vqs[2];
--	struct virtqueue_info info[2] = {
--		{ .name = "ctrl", .callback = debwl_ctrl_done },
--		{ .name = "event", .callback = debwl_event_done },
--	};
--	struct debwl *d;
--	struct scatterlist sg;
--	struct debwl_done *buf;
--	int i, ret;
--
--	d = kzalloc(sizeof(*d), GFP_KERNEL);
--	if (!d)
--		return -ENOMEM;
--	d->vdev = vdev;
--	mutex_init(&d->ioctl_lock);
--	spin_lock_init(&d->lock);
--	init_waitqueue_head(&d->wait);
--	idr_init(&d->slots);
--	vdev->priv = d;
--
--	ret = virtio_find_vqs(vdev, 2, vqs, info, NULL);
--	if (ret)
--		goto err_free;
--	d->ctrl = vqs[0];
--	d->event = vqs[1];
--
--	for (i = 0; i < DEBWL_MAX_EVENTS; i++) {
--		buf = kzalloc(sizeof(*buf), GFP_KERNEL);
--		if (!buf) {
--			ret = -ENOMEM;
--			goto err_vqs;
--		}
--		sg_init_one(&sg, buf, sizeof(*buf));
--		ret = virtqueue_add_inbuf(d->event, &sg, 1, buf, GFP_KERNEL);
--		if (ret) {
--			kfree(buf);
--			goto err_vqs;
--		}
--	}
--	virtqueue_kick(d->event);
--
--	d->misc.minor = MISC_DYNAMIC_MINOR;
--	d->misc.name = "debai-wl";
--	d->misc.fops = &debwl_fops;
--	d->misc.parent = &vdev->dev;
--	d->misc.mode = 0600;
--	ret = misc_register(&d->misc);
--	if (ret)
--		goto err_vqs;
--
--	virtio_device_ready(vdev);
--	dev_info(&vdev->dev, "debai-wl ready\n");
--	return 0;
--
--err_vqs:
--	vdev->config->del_vqs(vdev);
--err_free:
--	kfree(d);
--	vdev->priv = NULL;
--	return ret;
--}
--
--static void debwl_remove(struct virtio_device *vdev)
--{
--	struct debwl *d = vdev->priv;
--	struct debwl_slot *slot;
--	int id;
--
--	if (!d)
--		return;
--	d->removed = true;
--	misc_deregister(&d->misc);
--	virtio_break_device(vdev);
--	mutex_lock(&d->ioctl_lock);
--	idr_for_each_entry(&d->slots, slot, id)
--		debwl_free_slot(d, slot);
--	mutex_unlock(&d->ioctl_lock);
--	vdev->config->del_vqs(vdev);
--	idr_destroy(&d->slots);
--	kfree(d);
--	vdev->priv = NULL;
--}
--
--static const struct virtio_device_id debwl_id_table[] = {
--	{ VIRTIO_ID_DEBAI_WL, VIRTIO_DEV_ANY_ID },
--	{ 0 },
--};
--
--static struct virtio_driver debwl_driver = {
--	.driver.name = "virtio_debai_wl",
--	.driver.owner = THIS_MODULE,
--	.id_table = debwl_id_table,
--	.probe = debwl_probe,
--	.remove = debwl_remove,
--};
--
--module_virtio_driver(debwl_driver);
--MODULE_DEVICE_TABLE(virtio, debwl_id_table);
--MODULE_DESCRIPTION("DebAI shared-memory Wayland transport for UML");
--MODULE_LICENSE("GPL");
-+// SPDX-License-Identifier: GPL-2.0-only
-+#include <linux/device.h>
-+#include <linux/fs.h>
-+#include <linux/idr.h>
-+#include <linux/ktime.h>
-+#include <linux/miscdevice.h>
-+#include <linux/mm.h>
-+#include <linux/module.h>
-+#include <linux/mutex.h>
-+#include <linux/scatterlist.h>
-+#include <linux/slab.h>
-+#include <linux/uaccess.h>
-+#include <linux/virtio.h>
-+#include <linux/virtio_config.h>
-+#include <linux/vmalloc.h>
-+#include <linux/wait.h>
-+#include <uapi/linux/debai_wl.h>
-+
-+#define DEBWL_MSG_MAGIC 0x314c5742u
-+#define DEBWL_DONE_MAGIC 0x314c5744u
-+#define DEBWL_VERSION 2
-+#define DEBWL_MAX_EVENTS 8
-+#define DEBWL_MAX_SLOT (64ULL << 20)
-+#define DEBWL_TIMEOUT HZ
-+#define DEBWL_STATUS_EMPTY 7
-+
-+struct debwl_sg {
-+	__u64 gpa;
-+	__u64 len;
-+};
-+
-+struct debwl_hdr {
-+	__u32 magic;
-+	__u32 version;
-+	__u32 cmd;
-+	__u32 flags;
-+	__u32 slot;
-+	__u32 sg_count;
-+	__u64 size;
-+	__u64 seed;
-+	__u64 seq;
-+};
-+
-+struct debwl_done {
-+	__u32 magic;
-+	__u32 status;
-+	__u64 seq;
-+	__u64 hash;
-+	__u64 bytes;
-+	__u32 slot;
-+	__u32 pad;
-+	__u64 frame_seq;
-+};
-+
-+struct debwl_slot {
-+	u32 id;
-+	void *addr;
-+	size_t size;
-+	struct page **pages;
-+	unsigned int npages;
-+	struct debwl_sg *sg;
-+	unsigned int sg_count;
-+};
-+
-+struct debwl {
-+	struct virtio_device *vdev;
-+	struct virtqueue *ctrl;
-+	struct virtqueue *event;
-+	struct miscdevice misc;
-+	struct mutex ioctl_lock;
-+	spinlock_t lock;
-+	wait_queue_head_t wait;
-+	struct {
-+		bool done;
-+		u64 expected_seq;
-+		u64 wake_seq;
-+		struct debwl_done last_event;
-+		bool last_event_valid;
-+		struct debwl_done last_unmatched;
-+		bool last_unmatched_valid;
-+		struct debwl_done value;
-+	} completion;
-+	struct idr slots;
-+	unsigned long opened;
-+	u64 seq;
-+	struct debai_wl_stats stats;
-+	u64 stale_completions;
-+	bool removed;
-+	bool failed;
-+	unsigned int timeouts;
-+};
-+
-+
-+static bool debwl_completion_matches(const struct debwl_done *done,
-+				     u64 expected_seq)
-+{
-+	return expected_seq && done->magic == DEBWL_DONE_MAGIC &&
-+	       done->seq == expected_seq;
-+}
-+
-+static void debwl_ctrl_done(struct virtqueue *vq)
-+{
-+	unsigned int len;
-+	void *buf;
-+
-+	while ((buf = virtqueue_get_buf(vq, &len)))
-+		kvfree(buf);
-+}
-+
-+static void debwl_event_done(struct virtqueue *vq)
-+{
-+	struct debwl *d = vq->vdev->priv;
-+	struct scatterlist sg;
-+	struct debwl_done *buf;
-+	unsigned int len;
-+	int posted = 0;
-+
-+	while ((buf = virtqueue_get_buf(vq, &len))) {
-+		u64 expected_seq;
-+
-+		spin_lock(&d->lock);
-+		expected_seq = d->completion.expected_seq;
-+		d->completion.wake_seq++;
-+		d->completion.last_event_valid = len >= sizeof(*buf);
-+		if (d->completion.last_event_valid) {
-+			d->completion.last_event = *buf;
-+			d->stats.completions++;
-+		}
-+		if (len >= sizeof(*buf) && expected_seq &&
-+		    !d->completion.done && buf->seq == expected_seq) {
-+			/* Sequence match is authoritative; waiter validates magic. */
-+			d->completion.value = *buf;
-+			d->completion.done = true;
-+		} else {
-+			d->stale_completions++;
-+			d->completion.last_unmatched_valid = len >= sizeof(*buf);
-+			if (d->completion.last_unmatched_valid)
-+				d->completion.last_unmatched = *buf;
-+		}
-+		spin_unlock(&d->lock);
-+		/* Wake for every event, including stale and undersized buffers. */
-+		wake_up(&d->wait);
-+		sg_init_one(&sg, buf, sizeof(*buf));
-+		if (!virtqueue_add_inbuf(vq, &sg, 1, buf, GFP_ATOMIC))
-+			posted++;
-+		else
-+			kfree(buf);
-+	}
-+	if (posted)
-+		virtqueue_kick(vq);
-+}
-+
-+static struct debwl *debwl_of(struct file *file)
-+{
-+	return container_of(file->private_data, struct debwl, misc);
-+}
-+
-+static void debwl_free_slot(struct debwl *d, struct debwl_slot *slot)
-+{
-+	idr_remove(&d->slots, slot->id);
-+	d->stats.slots--;
-+	free_pages_exact(slot->addr, slot->size);
-+	kvfree(slot->pages);
-+	kvfree(slot->sg);
-+	kfree(slot);
-+}
-+
-+static int debwl_send_locked(struct debwl *d, struct debwl_hdr *hdr,
-+			    struct debwl_sg *sg, unsigned int sg_count,
-+			    struct debwl_done *done, u64 *latency)
-+{
-+	struct scatterlist sgl;
-+	struct debwl_hdr *msg;
+ 		sg_init_one(&sg, buf, sizeof(*buf));
+ 		if (!virtqueue_add_inbuf(vq, &sg, 1, buf, GFP_ATOMIC))
+ 			posted++;
+@@ -171,12 +171,18 @@
+ {
+ 	struct scatterlist sgl;
+ 	struct debwl_hdr *msg;
 +	struct debwl_done completion_value;
-+	size_t len = sizeof(*hdr) + sg_count * sizeof(*sg);
-+	ktime_t start;
+ 	size_t len = sizeof(*hdr) + sg_count * sizeof(*sg);
+ 	ktime_t start;
 +	unsigned long deadline;
-+	long left;
+ 	long left;
 +	int ret = 0;
 +	u64 seen_wake_seq;
 +	u64 observed_seq = 0;
 +	u32 observed_magic = 0;
 +	unsigned int unmatched_wakeups = 0;
-+
+-	int ret;
+ 
 +	if (READ_ONCE(d->removed) || d->failed || virtqueue_is_broken(d->ctrl))
-+		return -ENODEV;
-+	msg = kvmalloc(len, GFP_KERNEL);
-+	if (!msg)
-+		return -ENOMEM;
-+	memcpy(msg, hdr, sizeof(*hdr));
-+	if (sg_count)
-+		memcpy(msg + 1, sg, sg_count * sizeof(*sg));
-+	hdr->seq = ++d->seq;
-+	msg->seq = hdr->seq;
-+
-+	spin_lock(&d->lock);
-+	d->completion.done = false;
-+	d->completion.expected_seq = msg->seq;
+-	if (d->failed || virtqueue_is_broken(d->ctrl))
+ 		return -ENODEV;
+ 	msg = kvmalloc(len, GFP_KERNEL);
+ 	if (!msg)
+@@ -190,6 +196,9 @@
+ 	spin_lock(&d->lock);
+ 	d->completion.done = false;
+ 	d->completion.expected_seq = msg->seq;
 +	d->completion.last_event_valid = false;
 +	d->completion.last_unmatched_valid = false;
 +	seen_wake_seq = d->completion.wake_seq;
-+	spin_unlock(&d->lock);
-+
-+	sg_init_one(&sgl, msg, len);
-+	ret = virtqueue_add_outbuf(d->ctrl, &sgl, 1, msg, GFP_KERNEL);
-+	if (ret) {
-+		spin_lock(&d->lock);
-+		if (d->completion.expected_seq == msg->seq)
-+			d->completion.expected_seq = 0;
-+		spin_unlock(&d->lock);
-+		kvfree(msg);
-+		return ret;
-+	}
-+	start = ktime_get();
+ 	spin_unlock(&d->lock);
+ 
+ 	sg_init_one(&sgl, msg, len);
+@@ -203,34 +212,130 @@
+ 		return ret;
+ 	}
+ 	start = ktime_get();
 +	deadline = jiffies + DEBWL_TIMEOUT;
-+	virtqueue_kick(d->ctrl);
-+	d->stats.sends++;
+ 	virtqueue_kick(d->ctrl);
+ 	d->stats.sends++;
 +
 +	for (;;) {
 +		long remaining;
@@ -899,364 +208,68 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
 +		}
 +	}
 +
-+	*latency = ktime_to_ns(ktime_sub(ktime_get(), start));
-+	spin_lock(&d->lock);
+-	left = wait_event_interruptible_timeout(d->wait,
+-					       READ_ONCE(d->completion.done),
+-					       DEBWL_TIMEOUT);
+ 	*latency = ktime_to_ns(ktime_sub(ktime_get(), start));
+ 	spin_lock(&d->lock);
 +	if (d->completion.expected_seq == msg->seq) {
 +		d->completion.expected_seq = 0;
-+		d->completion.done = false;
-+	}
-+	spin_unlock(&d->lock);
+-	if (d->completion.done &&
+-	    debwl_completion_matches(&d->completion.value, msg->seq)) {
+-		*done = d->completion.value;
+ 		d->completion.done = false;
+-		left = max_t(long, left, 1);
+ 	}
+-	if (d->completion.expected_seq == msg->seq)
+-		d->completion.expected_seq = 0;
+ 	spin_unlock(&d->lock);
 +	if (ret == -ETIMEDOUT) {
-+		d->stats.timeouts++;
-+		if (++d->timeouts >= 3)
-+			d->failed = true;
+-	if (left == 0) {
+ 		d->stats.timeouts++;
+ 		if (++d->timeouts >= 3)
+ 			d->failed = true;
 +	} else if (ret != -ERESTARTSYS && ret != -ENODEV) {
 +		d->timeouts = 0;
-+	}
+-		return -ETIMEDOUT;
+ 	}
 +	return ret;
-+}
-+
-+static struct debwl_slot *debwl_addr(struct debwl *d, unsigned long offset)
-+{
-+	u32 id = offset / DEBAI_WL_SLOT_STRIDE;
-+
-+	if (offset % DEBAI_WL_SLOT_STRIDE)
-+		return ERR_PTR(-EINVAL);
-+	return idr_find(&d->slots, id);
-+}
-+
-+static int debwl_mmap(struct file *file, struct vm_area_struct *vma)
-+{
-+	struct debwl *d = debwl_of(file);
-+	struct debwl_slot *slot = debwl_addr(d, vma->vm_pgoff << PAGE_SHIFT);
-+	unsigned long addr = vma->vm_start;
-+	unsigned int i;
-+	int ret;
-+
-+	if (IS_ERR(slot))
-+		return PTR_ERR(slot);
-+	if (!slot)
-+		return -ENOENT;
-+	if (vma->vm_end - vma->vm_start != slot->size)
-+		return -EINVAL;
-+	vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
-+	for (i = 0; i < slot->npages; i++, addr += PAGE_SIZE) {
-+		ret = vm_insert_page(vma, addr, slot->pages[i]);
-+		if (ret)
-+			return ret;
-+	}
-+	return 0;
-+}
-+
-+static long debwl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
-+{
-+	struct debwl *d = debwl_of(file);
-+	void __user *ptr = (void __user *)arg;
-+	struct debai_wl_slot req;
-+	struct debai_wl_send send;
-+	struct debai_wl_release release;
-+	struct debwl_slot *slot;
-+	struct debwl_done done;
-+	struct debwl_hdr hdr;
-+	struct debai_wl_stats stats;
-+	unsigned int sg_count;
-+	u64 latency = 0;
-+	long ret = 0;
-+
+-	d->timeouts = 0;
+-	if (left < 0)
+-		return -ERESTARTSYS;
+-	if (!debwl_completion_matches(done, msg->seq))
+-		return -EPROTO;
+-	return 0;
+ }
+ 
+ static struct debwl_slot *debwl_addr(struct debwl *d, unsigned long offset)
+@@ -280,7 +385,7 @@
+ 	u64 latency = 0;
+ 	long ret = 0;
+ 
 +	if (READ_ONCE(d->removed))
-+		return -ENODEV;
-+	switch (cmd) {
-+	case DEBAI_WL_IOC_CREATE:
-+		if (copy_from_user(&req, ptr, sizeof(req)))
-+			return -EFAULT;
-+		if (!req.size || req.size > DEBWL_MAX_SLOT)
-+			return -EINVAL;
-+		req.size = PAGE_ALIGN(req.size);
-+		slot = kzalloc(sizeof(*slot), GFP_KERNEL);
-+		if (!slot)
-+			return -ENOMEM;
-+		slot->size = req.size;
-+		slot->npages = req.size >> PAGE_SHIFT;
-+		slot->addr = alloc_pages_exact(slot->size, GFP_KERNEL | __GFP_ZERO);
-+		slot->pages = kvmalloc_array(slot->npages, sizeof(*slot->pages), GFP_KERNEL);
-+		slot->sg = kvmalloc_array(slot->npages, sizeof(*slot->sg), GFP_KERNEL);
-+		if (!slot->addr || !slot->pages || !slot->sg) {
-+			if (slot->addr)
-+				free_pages_exact(slot->addr, slot->size);
-+			kvfree(slot->pages);
-+			kvfree(slot->sg);
-+			kfree(slot);
-+			return -ENOMEM;
-+		}
-+		mutex_lock(&d->ioctl_lock);
-+		ret = idr_alloc(&d->slots, slot, 0, DEBAI_WL_MAX_SLOTS, GFP_KERNEL);
-+		mutex_unlock(&d->ioctl_lock);
-+		if (ret < 0) {
-+			free_pages_exact(slot->addr, slot->size);
-+			kvfree(slot->pages);
-+			kvfree(slot->sg);
-+			kfree(slot);
-+			return ret;
-+		}
-+		slot->id = ret;
-+		d->stats.slots++;
-+		slot->sg_count = slot->npages;
-+		for (sg_count = 0; sg_count < slot->npages; sg_count++) {
-+			slot->pages[sg_count] = virt_to_page(slot->addr + (sg_count << PAGE_SHIFT));
-+			slot->sg[sg_count].gpa = page_to_phys(slot->pages[sg_count]);
-+			slot->sg[sg_count].len = PAGE_SIZE;
-+		}
-+		req.id = slot->id;
-+		if (copy_to_user(ptr, &req, sizeof(req)))
-+			return -EFAULT;
-+		return 0;
-+
-+	case DEBAI_WL_IOC_DESTROY:
-+		if (copy_from_user(&req, ptr, sizeof(req)))
-+			return -EFAULT;
-+		mutex_lock(&d->ioctl_lock);
-+		slot = idr_find(&d->slots, req.id);
-+		if (!slot) {
-+			mutex_unlock(&d->ioctl_lock);
-+			return -ENOENT;
-+		}
-+		memset(&hdr, 0, sizeof(hdr));
-+		hdr.magic = DEBWL_MSG_MAGIC;
-+		hdr.version = DEBWL_VERSION;
-+		hdr.cmd = DEBAI_WL_CMD_DESTROY;
-+		hdr.slot = slot->id;
-+		hdr.sg_count = 0;
-+		debwl_send_locked(d, &hdr, NULL, 0, &done, &latency);
-+		debwl_free_slot(d, slot);
-+		mutex_unlock(&d->ioctl_lock);
-+		return 0;
-+
-+	case DEBAI_WL_IOC_SEND:
-+		if (copy_from_user(&send, ptr, sizeof(send)))
-+			return -EFAULT;
-+		mutex_lock(&d->ioctl_lock);
-+		slot = idr_find(&d->slots, send.slot);
-+		if (!slot) {
-+			mutex_unlock(&d->ioctl_lock);
-+			return -ENOENT;
-+		}
-+		if (!send.size || send.size > slot->size) {
-+			mutex_unlock(&d->ioctl_lock);
-+			return -EINVAL;
-+		}
-+		if (send.cmd != DEBAI_WL_CMD_READ && send.cmd != DEBAI_WL_CMD_WRITE) {
-+			mutex_unlock(&d->ioctl_lock);
-+			return -EINVAL;
-+		}
-+		sg_count = DIV_ROUND_UP(send.size, PAGE_SIZE);
-+		memset(&hdr, 0, sizeof(hdr));
-+		hdr.magic = DEBWL_MSG_MAGIC;
-+		hdr.version = DEBWL_VERSION;
-+		hdr.cmd = send.cmd;
-+		hdr.flags = send.flags;
-+		hdr.slot = slot->id;
-+		hdr.sg_count = sg_count;
-+		hdr.size = send.size;
-+		hdr.seed = send.seed;
-+		ret = debwl_send_locked(d, &hdr, slot->sg, sg_count, &done, &latency);
-+		if (!ret) {
-+			send.seq = done.seq;
-+			send.hash = done.hash;
-+			send.bytes = done.bytes;
-+			send.status = done.status;
-+			send.latency_ns = latency;
-+			if (copy_to_user(ptr, &send, sizeof(send)))
-+				ret = -EFAULT;
-+			d->stats.bytes += done.bytes;
-+		}
-+		mutex_unlock(&d->ioctl_lock);
-+		return ret;
-+
-+	case DEBAI_WL_IOC_WAIT_RELEASE:
-+		mutex_lock(&d->ioctl_lock);
-+		memset(&hdr, 0, sizeof(hdr));
-+		hdr.magic = DEBWL_MSG_MAGIC;
-+		hdr.version = DEBWL_VERSION;
-+		hdr.cmd = DEBAI_WL_CMD_RELEASE_WAIT;
-+		ret = debwl_send_locked(d, &hdr, NULL, 0, &done, &latency);
-+		if (!ret && done.status == DEBWL_STATUS_EMPTY)
-+			ret = -EAGAIN;
-+		else if (!ret && done.status != 0)
-+			ret = -EIO;
-+		if (!ret) {
-+			release.slot = done.slot;
-+			release.frame_seq = done.frame_seq;
-+			if (copy_to_user(ptr, &release, sizeof(release)))
-+				ret = -EFAULT;
-+		}
-+		mutex_unlock(&d->ioctl_lock);
-+		return ret;
-+
-+	case DEBAI_WL_IOC_ACK_RELEASE:
-+		if (copy_from_user(&release, ptr, sizeof(release)))
-+			return -EFAULT;
-+		if (release.slot >= DEBAI_WL_MAX_SLOTS || !release.frame_seq)
-+			return -EINVAL;
-+		mutex_lock(&d->ioctl_lock);
-+		memset(&hdr, 0, sizeof(hdr));
-+		hdr.magic = DEBWL_MSG_MAGIC;
-+		hdr.version = DEBWL_VERSION;
-+		hdr.cmd = DEBAI_WL_CMD_RELEASE_ACK;
-+		hdr.slot = release.slot;
-+		hdr.seed = release.frame_seq;
-+		ret = debwl_send_locked(d, &hdr, NULL, 0, &done, &latency);
-+		if (!ret && done.status != 0)
-+			ret = -ESTALE;
-+		mutex_unlock(&d->ioctl_lock);
-+		return ret;
-+
-+	case DEBAI_WL_IOC_STATS:
-+		mutex_lock(&d->ioctl_lock);
-+		memcpy(&stats, &d->stats, sizeof(stats));
-+		mutex_unlock(&d->ioctl_lock);
-+		if (copy_to_user(ptr, &stats, sizeof(stats)))
-+			return -EFAULT;
-+		return 0;
-+	}
-+	return -ENOTTY;
-+}
-+
-+static int debwl_open(struct inode *inode, struct file *file)
-+{
-+	struct debwl *d = debwl_of(file);
-+
-+	if (test_and_set_bit(0, &d->opened))
-+		return -EBUSY;
-+	return 0;
-+}
-+
-+static int debwl_release(struct inode *inode, struct file *file)
-+{
-+	struct debwl *d = debwl_of(file);
-+	struct debwl_slot *slot;
-+	int id;
-+
-+	mutex_lock(&d->ioctl_lock);
-+	idr_for_each_entry(&d->slots, slot, id)
-+		debwl_free_slot(d, slot);
-+	mutex_unlock(&d->ioctl_lock);
-+	clear_bit(0, &d->opened);
-+	return 0;
-+}
-+
-+static const struct file_operations debwl_fops = {
-+	.owner = THIS_MODULE,
-+	.open = debwl_open,
-+	.release = debwl_release,
-+	.unlocked_ioctl = debwl_ioctl,
-+	.mmap = debwl_mmap,
-+	.llseek = noop_llseek,
-+};
-+
-+static int debwl_probe(struct virtio_device *vdev)
-+{
-+	struct virtqueue *vqs[2];
-+	struct virtqueue_info info[2] = {
-+		{ .name = "ctrl", .callback = debwl_ctrl_done },
-+		{ .name = "event", .callback = debwl_event_done },
-+	};
-+	struct debwl *d;
-+	struct scatterlist sg;
-+	struct debwl_done *buf;
-+	int i, ret;
-+
-+	d = kzalloc(sizeof(*d), GFP_KERNEL);
-+	if (!d)
-+		return -ENOMEM;
-+	d->vdev = vdev;
-+	mutex_init(&d->ioctl_lock);
-+	spin_lock_init(&d->lock);
-+	init_waitqueue_head(&d->wait);
-+	idr_init(&d->slots);
-+	vdev->priv = d;
-+
-+	ret = virtio_find_vqs(vdev, 2, vqs, info, NULL);
-+	if (ret)
-+		goto err_free;
-+	d->ctrl = vqs[0];
-+	d->event = vqs[1];
-+
-+	for (i = 0; i < DEBWL_MAX_EVENTS; i++) {
-+		buf = kzalloc(sizeof(*buf), GFP_KERNEL);
-+		if (!buf) {
-+			ret = -ENOMEM;
-+			goto err_vqs;
-+		}
-+		sg_init_one(&sg, buf, sizeof(*buf));
-+		ret = virtqueue_add_inbuf(d->event, &sg, 1, buf, GFP_KERNEL);
-+		if (ret) {
-+			kfree(buf);
-+			goto err_vqs;
-+		}
-+	}
-+	virtqueue_kick(d->event);
-+
-+	d->misc.minor = MISC_DYNAMIC_MINOR;
-+	d->misc.name = "debai-wl";
-+	d->misc.fops = &debwl_fops;
-+	d->misc.parent = &vdev->dev;
-+	d->misc.mode = 0600;
-+	ret = misc_register(&d->misc);
-+	if (ret)
-+		goto err_vqs;
-+
-+	virtio_device_ready(vdev);
-+	dev_info(&vdev->dev, "debai-wl ready\n");
+-	if (d->removed)
+ 		return -ENODEV;
+ 	switch (cmd) {
+ 	case DEBAI_WL_IOC_CREATE:
+@@ -524,6 +629,8 @@
+ 
+ 	virtio_device_ready(vdev);
+ 	dev_info(&vdev->dev, "debai-wl ready\n");
 +	dev_err(&vdev->dev,
 +		"debai-wl: diagnostic visibility marker=APKARCHY_G2_WAIT_RELEASE_V1\n");
-+	return 0;
-+
-+err_vqs:
-+	vdev->config->del_vqs(vdev);
-+err_free:
-+	kfree(d);
-+	vdev->priv = NULL;
-+	return ret;
-+}
-+
-+static void debwl_remove(struct virtio_device *vdev)
-+{
-+	struct debwl *d = vdev->priv;
-+	struct debwl_slot *slot;
-+	int id;
-+
-+	if (!d)
-+		return;
+ 	return 0;
+ 
+ err_vqs:
+@@ -542,7 +649,10 @@
+ 
+ 	if (!d)
+ 		return;
 +	spin_lock(&d->lock);
 +	WRITE_ONCE(d->removed, true);
 +	spin_unlock(&d->lock);
 +	wake_up_all(&d->wait);
-+	misc_deregister(&d->misc);
-+	virtio_break_device(vdev);
-+	mutex_lock(&d->ioctl_lock);
-+	idr_for_each_entry(&d->slots, slot, id)
-+		debwl_free_slot(d, slot);
-+	mutex_unlock(&d->ioctl_lock);
-+	vdev->config->del_vqs(vdev);
-+	idr_destroy(&d->slots);
-+	kfree(d);
-+	vdev->priv = NULL;
-+}
-+
-+static const struct virtio_device_id debwl_id_table[] = {
-+	{ VIRTIO_ID_DEBAI_WL, VIRTIO_DEV_ANY_ID },
-+	{ 0 },
-+};
-+
-+static struct virtio_driver debwl_driver = {
-+	.driver.name = "virtio_debai_wl",
-+	.driver.owner = THIS_MODULE,
-+	.id_table = debwl_id_table,
-+	.probe = debwl_probe,
-+	.remove = debwl_remove,
-+};
-+
-+module_virtio_driver(debwl_driver);
-+MODULE_DEVICE_TABLE(virtio, debwl_id_table);
-+MODULE_DESCRIPTION("DebAI shared-memory Wayland transport for UML");
-+MODULE_LICENSE("GPL");
+-	d->removed = true;
+ 	misc_deregister(&d->misc);
+ 	virtio_break_device(vdev);
+ 	mutex_lock(&d->ioctl_lock);
