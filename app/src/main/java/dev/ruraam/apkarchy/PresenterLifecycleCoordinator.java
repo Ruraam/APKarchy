@@ -49,6 +49,7 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
     private final Factory<S, P> factory;
     private final Validator<S> validator;
     private final Logger logger;
+    private final Runnable onStopped;
     private Request<S> pending;
     private P active;
     private State state = State.IDLE;
@@ -56,14 +57,17 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
     private long presenterSequence;
     private long publishedGeneration;
     private boolean stopped;
+    private boolean terminalNotified;
 
     PresenterLifecycleCoordinator(Executor executor, ExecutorService ownedExecutor,
-                                   Factory<S, P> factory, Validator<S> validator, Logger logger) {
+                                   Factory<S, P> factory, Validator<S> validator,
+                                   Logger logger, Runnable onStopped) {
         this.executor = executor;
         this.ownedExecutor = ownedExecutor;
         this.factory = factory;
         this.validator = validator;
         this.logger = logger;
+        this.onStopped = onStopped;
     }
 
     void request(S surface, int width, int height, Listener<S> listener) {
@@ -257,7 +261,12 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
     }
 
     private void shutdownExecutor() {
+        synchronized (lock) {
+            if (terminalNotified) return;
+            terminalNotified = true;
+        }
         if (ownedExecutor != null) ownedExecutor.shutdown();
+        if (onStopped != null) onStopped.run();
     }
 
     private void log(String message) {
