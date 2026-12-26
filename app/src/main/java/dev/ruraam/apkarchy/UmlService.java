@@ -192,7 +192,7 @@ public final class UmlService extends Service {
                 File request = new File(new File(new File(getFilesDir(), "uml-runtime"), "hostfs"),
                         "apkarchy-shutdown.request");
                 try (FileOutputStream out = new FileOutputStream(request, false)) {
-                    out.write("poweroff\\n".getBytes(StandardCharsets.UTF_8));
+                    out.write("poweroff\n".getBytes(StandardCharsets.UTF_8));
                     out.getFD().sync();
                     appendLogLine(logFile(), "APKARCHY_PATCH_WAITING_FOR_GUEST_SHUTDOWN=1");
                 } catch (IOException e) {
@@ -530,6 +530,7 @@ public final class UmlService extends Service {
         try {
             startForegroundCompat();
             appendSessionHeader(log);
+            long patchLogOffset = log.isFile() ? log.length() : 0L;
             File guestDir = new File(getFilesDir(), "guest");
             File guest = new File(guestDir, "rootfs.btrfs");
             File digestFile = new File(guestDir, "rootfs.release.sha256");
@@ -594,7 +595,9 @@ public final class UmlService extends Service {
                 throw new IllegalStateException("Maintenance UML timeout; rootfs patch result is unconfirmed.");
             }
             reader.join(3000L);
-            String output = readLog(log);
+            byte[] patchLogBytes = Files.readAllBytes(log.toPath());
+            int patchStart = (int) Math.min(patchLogOffset, patchLogBytes.length);
+            String output = new String(patchLogBytes, patchStart, patchLogBytes.length - patchStart, StandardCharsets.UTF_8);
             if (!output.contains("APKARCHY_ROOTFS_PATCH_OK")) {
                 throw new IllegalStateException("Maintenance script did not confirm the patch. Exit=" + maintenance.exitValue());
             }
