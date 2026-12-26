@@ -580,6 +580,7 @@ public final class UmlService extends Service {
                     UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
                     java.util.Arrays.asList(
                             "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
                             "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\"",
                             "systemd.run_success_action=poweroff",
                             "systemd.run_failure_action=poweroff"
