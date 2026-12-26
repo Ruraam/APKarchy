@@ -5,7 +5,6 @@ import android.view.Surface;
 import java.io.IOException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Service-owned bounded presenter. Guest memory is copied synchronously into a
@@ -16,6 +15,7 @@ final class DebaiSurfacePresenter implements AutoCloseable {
 
     private static final int STAGING_BUFFERS = 3;
     private static final int PENDING_FRAMES = 2;
+    private static final int MAX_STAGING_ALLOCATIONS = STAGING_BUFFERS;
 
     static { System.loadLibrary("debaipresenter"); }
 
@@ -23,7 +23,10 @@ final class DebaiSurfacePresenter implements AutoCloseable {
     private final Logger logger;
     private final ArrayBlockingQueue<byte[]> pool = new ArrayBlockingQueue<>(STAGING_BUFFERS);
     private final ArrayBlockingQueue<StagedFrame> pending = new ArrayBlockingQueue<>(PENDING_FRAMES);
-    private final AtomicBoolean closed = new AtomicBoolean();
+    private final Object poolLock = new Object();
+    private final Object queueLock = new Object();
+    private volatile boolean closed;
+    private int allocatedBuffers;
     private final Thread presentationThread;
 
     private static final class StagedFrame {
@@ -72,6 +75,11 @@ final class DebaiSurfacePresenter implements AutoCloseable {
             if (closed.get()) throw new IllegalStateException("Surface presenter is closed");
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
             staging = acquire((int) layout.size);
+            if (staging == null) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                        + " generation=" + generation + " reason=staging-pool-exhausted");
+                throw new IOException("Staging pool exhausted");
+            }
             log("APKARCHY_PRESENT_COPY_BEGIN seq=" + frame.frameSequence
                     + " generation=" + generation + " bytes=" + layout.size);
             int status = nativeCopyFrame(frame.mappedAddress(), staging,
@@ -100,52 +108,85 @@ final class DebaiSurfacePresenter implements AutoCloseable {
         }
         StagedFrame next = new StagedFrame(staging, layout.width, layout.height,
                 layout.stride, frame.frameSequence, generation);
-        if (closed.get()) {
-            recycle(staging);
-            log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
-                    + " generation=" + generation + " reason=presenter-closed");
-            return;
-        }
-        if (!pending.offer(next)) {
-            StagedFrame stale = pending.poll();
-            if (stale != null) {
-                recycle(stale.pixels);
-                log("APKARCHY_PRESENT_DROPPED seq=" + stale.sequence
-                        + " generation=" + stale.generation + " reason=latest-frame-wins");
-            }
-            if (!pending.offer(next)) {
+        synchronized (queueLock) {
+            if (closed) {
                 recycle(staging);
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
-                        + " generation=" + generation + " reason=queue-full");
+                        + " generation=" + generation + " reason=presenter-closed");
+                return;
+            }
+            if (!pending.offer(next)) {
+                StagedFrame stale = pending.poll();
+                if (stale != null) {
+                    recycle(stale.pixels);
+                    log("APKARCHY_PRESENT_DROPPED seq=" + stale.sequence
+                            + " generation=" + stale.generation + " reason=latest-frame-wins");
+                }
+                if (!pending.offer(next)) {
+                    recycle(staging);
+                    log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                            + " generation=" + generation + " reason=queue-full");
+                }
             }
         }
     }
 
+    /**
+     * Reuses oversized buffers across dimension changes. At most three arrays may
+     * exist across the free pool, pending queue, and active copy/post operation.
+     * If all three are in flight, the incoming frame is dropped rather than
+     * allocating a fourth array.
+     */
     private byte[] acquire(int required) {
-        byte[] candidate;
-        while ((candidate = pool.poll()) != null) {
-            if (candidate.length == required) return candidate;
+        synchronized (poolLock) {
+            byte[] candidate;
+            while ((candidate = pool.poll()) != null) {
+                if (candidate.length >= required) return candidate;
+                // Keep undersized buffers available while allocation budget remains.
+                if (!pool.offer(candidate)) {
+                    allocatedBuffers--;
+                }
+            }
+            if (allocatedBuffers < MAX_STAGING_ALLOCATIONS) {
+                allocatedBuffers++;
+                return new byte[required];
+            }
+            // All three allocations exist; replace one idle undersized buffer.
+            candidate = pool.poll();
+            if (candidate != null) {
+                allocatedBuffers--;
+                allocatedBuffers++;
+                return new byte[required];
+            }
+            return null;
         }
-        return new byte[required];
     }
 
     private void recycle(byte[] pixels) {
-        if (pixels != null && !closed.get()) pool.offer(pixels);
+        if (pixels == null) return;
+        synchronized (poolLock) {
+            if (closed) return;
+            if (!pool.offer(pixels)) {
+                // Defensive accounting: never retain more than the fixed pool size.
+                allocatedBuffers--;
+                log("APKARCHY_PRESENT_POOL_ACCOUNTING_ERROR");
+            }
+        }
     }
 
     private void runPresentation() {
         try {
-            while (!closed.get()) {
+            while (!closed) {
                 StagedFrame frame;
                 try {
                     frame = pending.poll(250, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException e) {
-                    if (closed.get()) break;
+                    if (closed) break;
                     continue;
                 }
                 if (frame == null) continue;
                 try {
-                    if (closed.get()) {
+                    if (closed) {
                         log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                                 + " generation=" + frame.generation + " reason=presenter-closed");
                         continue;
@@ -180,9 +221,15 @@ final class DebaiSurfacePresenter implements AutoCloseable {
     }
 
     @Override public void close() {
-        if (!closed.compareAndSet(false, true)) return;
+        synchronized (queueLock) {
+            if (closed) return;
+            closed = true;
+        }
+        synchronized (poolLock) {
+            pool.clear();
+            allocatedBuffers = 0;
+        }
         presentationThread.interrupt();
-        pool.clear();
     }
 
     private static native long nativeCreate(Surface surface, int width, int height);
