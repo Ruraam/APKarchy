@@ -162,7 +162,13 @@ Java_dev_ruraam_apkarchy_DebaiSurfacePresenter_nativePresent(
     }
     int postStatus = ANativeWindow_unlockAndPost(presenter->window);
     (*env)->ReleaseByteArrayElements(env, pixels, sourceBytes, JNI_ABORT);
-    return result != 0 ? result : postStatus;
+    if (postStatus != 0) {
+        if (result == -10001) return -10002; /* black fallback prepared, post failed */
+        if (result == -EINVAL) return -10004; /* buffer unwritable, unlock/post failed */
+        return postStatus;
+    }
+    if (result == -EINVAL) return -10003; /* unlock posted unchanged/undefined contents */
+    return result;
 }
 
 JNIEXPORT void JNICALL

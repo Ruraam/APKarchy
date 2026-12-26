@@ -211,10 +211,24 @@ final class DebaiSurfacePresenter implements AutoCloseable {
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-posted");
+                    } else if (status == -10002) {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " status=invalid-buffer fallback=opaque-black-unlock-failed");
+                    } else if (status == -10003) {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " status=invalid-buffer fallback=unwritable-buffer-posted"
+                                + " contents=previous-or-undefined");
+                    } else if (status == -10004) {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " status=invalid-buffer fallback=unwritable-buffer-unlock-failed"
+                                + " contents=previous-or-undefined");
                     } else {
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation + " status=" + status
-                                + " fallback=unwritable-buffer-post-required");
+                                + " fallback=post-not-confirmed");
                     }
                 } finally {
                     recycle(frame.pixels);
