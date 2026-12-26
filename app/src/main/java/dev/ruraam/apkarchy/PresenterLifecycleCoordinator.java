@@ -166,8 +166,10 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         final long candidateGeneration;
         final long presenterId;
         boolean stopBeforeCreate;
+        boolean shutdownBeforeCreate;
         synchronized (lock) {
             request = pending;
+            shutdownBeforeCreate = stopped;
             stopBeforeCreate = stopped || request == null;
             if (stopBeforeCreate) {
                 state = stopped ? State.STOPPED : State.IDLE;
@@ -179,7 +181,7 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
             }
         }
         if (stopBeforeCreate) {
-            if (stopped) shutdownExecutor();
+            if (shutdownBeforeCreate) shutdownExecutor();
             return;
         }
 
@@ -201,7 +203,14 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
             return;
         }
 
-        boolean surfaceValid = validator.isValid(request.surface);
+        boolean surfaceValid;
+        try {
+            surfaceValid = validator.isValid(request.surface);
+        } catch (RuntimeException e) {
+            surfaceValid = false;
+            log("APKARCHY_PRESENTER_SURFACE_VALIDATION_FAILED presenter_id="
+                    + presenterId + " error=" + e);
+        }
         boolean publish;
         synchronized (lock) {
             publish = !stopped && pending != null && pending.id == request.id
