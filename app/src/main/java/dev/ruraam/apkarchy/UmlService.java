@@ -559,25 +559,25 @@ public final class UmlService extends Service {
             resetHostfs(runtime);
             File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
 
-            String script = "set -eu\\n"
-                    + "echo APKARCHY_MAINTENANCE_HOSTFS_SCRIPT_STARTED=1\\n"
-                    + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\\n"
-                    + "[ -f \\"$UNIT\\" ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_MISSING; exit 20; }\\n"
-                    + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \\"$UNIT\\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_AGENT_UNIT_INVALID; exit 21; }\\n"
-                    + "if grep -q '^ConditionKernelCommandLine=' \\"$UNIT\\"; then\\n"
-                    + "  cp -an \\"$UNIT\\" \\"$UNIT.apkarchy-backup\\"\\n"
-                    + "  sed -i '/^ConditionKernelCommandLine=/d' \\"$UNIT\\"\\n"
-                    + "fi\\n"
-                    + "! grep -q '^ConditionKernelCommandLine=' \\"$UNIT\\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_CONDITION_REMAINS; exit 22; }\\n"
-                    + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_NOT_ENABLED; exit 23; }\\n"
-                    + "sync\\n"
-                    + "echo APKARCHY_ROOTFS_PATCH_OK\\n"
-                    + "echo APKARCHY_MAINTENANCE_SHUTDOWN_REQUESTED=poweroff\\n"
-                    + "if [ -x /usr/bin/systemctl ]; then /usr/bin/systemctl poweroff --force --force; fi\\n"
-                    + "if [ -x /usr/bin/busybox ]; then /usr/bin/busybox poweroff -f; fi\\n"
-                    + "if [ -x /usr/bin/poweroff ]; then /usr/bin/poweroff -f; fi\\n"
-                    + "echo APKARCHY_MAINTENANCE_SHUTDOWN_COMMAND_FAILED=1\\n"
-                    + "exit 24\\n";
+            String script = "set -eu\n"
+                    + "echo APKARCHY_MAINTENANCE_HOSTFS_SCRIPT_STARTED=1\n"
+                    + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\n"
+                    + "[ -f \\"$UNIT\\" ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_MISSING; exit 20; }\n"
+                    + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \\"$UNIT\\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_AGENT_UNIT_INVALID; exit 21; }\n"
+                    + "if grep -q '^ConditionKernelCommandLine=' \\"$UNIT\\"; then\n"
+                    + "  cp -an \\"$UNIT\\" \\"$UNIT.apkarchy-backup\\"\n"
+                    + "  sed -i '/^ConditionKernelCommandLine=/d' \\"$UNIT\\"\n"
+                    + "fi\n"
+                    + "! grep -q '^ConditionKernelCommandLine=' \\"$UNIT\\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_CONDITION_REMAINS; exit 22; }\n"
+                    + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_NOT_ENABLED; exit 23; }\n"
+                    + "sync\n"
+                    + "echo APKARCHY_ROOTFS_PATCH_OK\n"
+                    + "echo APKARCHY_MAINTENANCE_SHUTDOWN_REQUESTED=poweroff\n"
+                    + "if [ -x /usr/bin/systemctl ]; then /usr/bin/systemctl poweroff --force --force; fi\n"
+                    + "if [ -x /usr/bin/busybox ]; then /usr/bin/busybox poweroff -f; fi\n"
+                    + "if [ -x /usr/bin/poweroff ]; then /usr/bin/poweroff -f; fi\n"
+                    + "echo APKARCHY_MAINTENANCE_SHUTDOWN_COMMAND_FAILED=1\n"
+                    + "exit 24\n";
 
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, 256, 1, true, "/bin/sh", log,
@@ -1138,14 +1138,14 @@ public final class UmlService extends Service {
         }
 
         private static boolean hasLine(String text, String expected) {
-            for (String line : text.split("\\r?\\n")) {
+            for (String line : text.split("\\r?\n")) {
                 if (expected.equals(line.trim())) return true;
             }
             return false;
         }
 
         private static String valueAfter(String text, String key) {
-            for (String line : text.split("\\r?\\n")) {
+            for (String line : text.split("\\r?\n")) {
                 if (line.startsWith(key)) return line.substring(key.length()).trim();
             }
             return "";
