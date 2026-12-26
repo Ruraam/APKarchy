@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Service-owned bounded presenter. Guest memory is copied synchronously into a
@@ -31,6 +33,9 @@ final class DebaiSurfacePresenter implements AutoCloseable {
     private volatile boolean closed;
     private int allocatedBuffers;
     private final Thread presentationThread;
+    private final Object closeCallbackLock = new Object();
+    private final List<Runnable> closeCallbacks = new ArrayList<>();
+    private boolean destroyComplete;
 
     private static final class StagedFrame {
         final byte[] pixels;
@@ -250,7 +255,22 @@ final class DebaiSurfacePresenter implements AutoCloseable {
                         + " generation=" + frame.generation + " reason=presenter-closed");
                 recycle(frame.pixels);
             }
-            nativeDestroy(nativeHandle);
+            try {
+                nativeDestroy(nativeHandle);
+            } finally {
+                List<Runnable> callbacks;
+                synchronized (closeCallbackLock) {
+                    destroyComplete = true;
+                    callbacks = new ArrayList<>(closeCallbacks);
+                    closeCallbacks.clear();
+                }
+                for (Runnable callback : callbacks) {
+                    try { callback.run(); } catch (RuntimeException e) {
+                        log("APKARCHY_PRESENTER_CLOSE_CALLBACK_FAILED error=" + e);
+                    }
+                }
+                log("APKARCHY_PRESENTER_DESTROYED generation=" + presenterGeneration);
+            }
         }
     }
 
@@ -258,32 +278,47 @@ final class DebaiSurfacePresenter implements AutoCloseable {
         if (logger != null) logger.log(line);
     }
 
-    @Override public void close() {
+    /**
+     * Invalidates immediately and returns without waiting for nativePresent().
+     * Completion is reported only after the presentation worker has executed
+     * nativeDestroy(). The callback may run on the presentation thread.
+     */
+    void closeAsync(Runnable completion) {
+        boolean initiate = false;
+        boolean completeNow = false;
+        synchronized (closeCallbackLock) {
+            if (destroyComplete) {
+                completeNow = true;
+            } else {
+                if (completion != null) closeCallbacks.add(completion);
+                if (!closed) {
+                    closed = true;
+                    initiate = true;
+                }
+            }
+        }
+        if (completeNow) {
+            if (completion != null) completion.run();
+            return;
+        }
+        if (!initiate) return;
         synchronized (queueLock) {
-            if (closed) return;
-            closed = true;
+            StagedFrame frame;
+            while ((frame = pending.poll()) != null) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
+                        + " generation=" + frame.generation + " reason=presenter-closed");
+                recycle(frame.pixels);
+            }
         }
         synchronized (poolLock) {
             pool.clear();
             allocatedBuffers = 0;
         }
-        // Linearization barrier: once closed is visible, no new native post can
-        // enter. A post already inside nativePresent completes before close returns.
-        synchronized (presentationLock) {
-            // Waiting for this monitor drains any post that acquired it first.
-        }
         presentationThread.interrupt();
-        if (Thread.currentThread() != presentationThread) {
-            boolean interrupted = false;
-            while (presentationThread.isAlive()) {
-                try {
-                    presentationThread.join();
-                } catch (InterruptedException e) {
-                    interrupted = true;
-                }
-            }
-            if (interrupted) Thread.currentThread().interrupt();
-        }
+    }
+
+    @Override public void close() {
+        closeAsync(null);
     }
 
     private static native long nativeCreate(Surface surface, int width, int height);
