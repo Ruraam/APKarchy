@@ -581,7 +581,7 @@ public final class UmlService extends Service {
 
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, 256, 1, true, "/bin/sh", log,
-                    UmlKernelCommand.KERNEL_K3, null,
+                    UmlKernelCommand.KERNEL_K5, null,
                     java.util.Arrays.asList("-c",
                             "mkdir -p /hostfs && mount -t hostfs none /hostfs && "
                                     + "echo APKARCHY_MAINTENANCE_HOSTFS_MOUNTED=1 && "
