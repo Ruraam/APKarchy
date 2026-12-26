@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: dbde5f2197716c35aaef3b2b83bd1284fe17c20b
+          ref: d626aa669d2deef4b977a7abd867280db988446f
           path: reference/debai
           persist-credentials: false
       - name: Verify pinned DebAI release ABI v2 source
@@ -64,6 +64,14 @@ jobs:
           grep -Fq 'release2' reference/debai/host/vhost/src/main.rs
           ! grep -Fq 'fgets(line, sizeof(line), stdin)' reference/debai/guest/debai-wl/agent.c
           ! grep -Fq 'fds[1].fd = 0' reference/debai/guest/debai-wl/agent.c
+          DRIVER_PATCH=reference/debai/patches/uml/debai-wl-g1.patch
+          grep -Fq 'static bool debwl_completion_matches' "$DRIVER_PATCH"
+          grep -Fq 'debwl_completion_matches(buf, expected_seq)' "$DRIVER_PATCH"
+          grep -Fq 'd->completion.expected_seq = msg->seq;' "$DRIVER_PATCH"
+          grep -Fq 'd->stale_completions' "$DRIVER_PATCH"
+          grep -Fq 'dev_warn_ratelimited' "$DRIVER_PATCH"
+          grep -Fq 'return -ETIMEDOUT;' "$DRIVER_PATCH"
+          grep -Fq 'return -EPROTO;' "$DRIVER_PATCH"
       # Reuse the verified K5 binary for APK-only builds. Bump k5-r1 in the
       # cache key when the K5 build recipe changes.
       - name: Restore verified K5 kernel build
@@ -79,7 +87,7 @@ jobs:
             K5.config
             uml-binaries-K5.sha256
             apkarchy-k5-payload.sha256
-          key: apkarchy-k5-r1-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-dbde5f2197716c35aaef3b2b83bd1284fe17c20b-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
+          key: apkarchy-k5-r1-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-d626aa669d2deef4b977a7abd867280db988446f-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
       - name: Checkout pinned K5 kernel source
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -215,7 +223,7 @@ jobs:
             echo "uml_kernel_delivery=verified cached build or pinned source build"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@dbde5f2197716c35aaef3b2b83bd1284fe17c20b"
+            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@d626aa669d2deef4b977a7abd867280db988446f"
             sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
             sha256sum patches/uml/defer-sigio-irq-free.patch
             cat uml-binaries-K5.sha256
@@ -223,7 +231,7 @@ jobs:
             sha256sum K5.config
             echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button') && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@dbde5f2197716c35aaef3b2b83bd1284fe17c20b"
+              echo "g2_reference=Ruraam/DebAI-Launcher@d626aa669d2deef4b977a7abd867280db988446f"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
