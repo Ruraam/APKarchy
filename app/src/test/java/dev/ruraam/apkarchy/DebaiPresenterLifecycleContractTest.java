@@ -32,26 +32,32 @@ public final class DebaiPresenterLifecycleContractTest {
                         < presenter.indexOf("for (Runnable callback : callbacks)"));
     }
 
-    @Test public void generationIsPublishedOnlyAfterSuccessfulCreation() throws Exception {
+    @Test public void generationAndPresenterIdentityAreAllocatedSeparately() throws Exception {
+        String coordinator = source("src/main/java/dev/ruraam/apkarchy/PresenterLifecycleCoordinator.java");
+        assertTrue(coordinator.contains("candidateGeneration = publishedGeneration + 1"));
+        assertTrue(coordinator.contains("presenterId = ++presenterSequence"));
+        assertTrue(coordinator.contains("publishedGeneration = candidateGeneration"));
+        assertTrue(coordinator.contains("APKARCHY_PRESENTER_CREATED presenter_id="));
+        assertTrue(coordinator.contains("APKARCHY_PRESENTER_CREATE_ABANDONED presenter_id="));
+    }
+
+    @Test public void serviceDelegatesLifecycleWithoutFileIoUnderTransitionMonitor() throws Exception {
         String service = source("src/main/java/dev/ruraam/apkarchy/UmlService.java");
-        int create = service.indexOf("private void createRequestedPresenter()");
-        int publish = service.indexOf("publishedGeneration = ++surfaceGeneration", create);
-        int callback = service.indexOf("request.listener.onPresentationReady", publish);
-        assertTrue(create >= 0);
-        assertTrue("generation must be assigned at publication, not request time",
-                publish > create);
-        assertTrue("Activity callback must follow publication", callback > publish);
-        assertTrue(service.contains("created.closeAsync(() -> onPresenterDestroyed"));
+        assertTrue(service.contains("presenterLifecycle.request(surface, width, height"));
+        assertTrue(service.contains("presenterLifecycle.activePresenter()"));
+        assertTrue(service.contains("presenterLifecycle.shutdown()"));
+        assertFalse(service.contains("synchronized (presentationLock)"));
+        assertFalse(service.contains("appendLogLine(logFile(), \"APKARCHY_PRESENTER"));
     }
 
     @Test public void creatingRequestCanBeSupersededAndServiceStopIsTerminal() throws Exception {
-        String service = source("src/main/java/dev/ruraam/apkarchy/UmlService.java");
-        assertTrue(service.contains("pendingPresentationRequest = surface == null ? null"));
-        assertTrue(service.contains("pendingPresentationRequest.id == request.id"));
-        assertTrue(service.contains("reason=stale-or-service-destroyed"));
-        assertTrue(service.contains("presentationServiceDestroyed = true"));
-        assertTrue(service.contains("pendingPresentationRequest = null"));
-        assertTrue(service.contains("if (presentationServiceDestroyed)"));
+        String coordinator = source("src/main/java/dev/ruraam/apkarchy/PresenterLifecycleCoordinator.java");
+        assertTrue(coordinator.contains("pending = surface == null ? null"));
+        assertTrue(coordinator.contains("pending.id == request.id"));
+        assertTrue(coordinator.contains("reason=stale-or-service-stopped"));
+        assertTrue(coordinator.contains("stopped = true"));
+        assertTrue(coordinator.contains("pending = null"));
+        assertTrue(coordinator.contains("if (!stopped"));
     }
 
     @Test public void activityMarshalsCallbacksToUiAndRejectsLateActivityCallbacks() throws Exception {
