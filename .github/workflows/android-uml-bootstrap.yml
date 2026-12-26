@@ -72,6 +72,14 @@ jobs:
           grep -Fq 'dev_warn_ratelimited' "$DRIVER_PATCH"
           grep -Fq 'return -ETIMEDOUT;' "$DRIVER_PATCH"
           grep -Fq 'return -EPROTO;' "$DRIVER_PATCH"
+      - name: Apply bounded RELEASE_WAIT host diagnostics
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button"]'), github.ref)
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/patch-debai-release-wait-diagnostics.py reference/debai/host/vhost/src/main.rs
+          grep -Fq 'release_wait_rx seq={} pending={}' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'release_wait_tx seq={} done_seq={} status={} posted={} error={}' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'fn post_done(&self, event: &VringRwLock, done: &Done) -> io::Result<bool>' reference/debai/host/vhost/src/main.rs
       # Reuse the verified K5 binary for APK-only builds. Bump k5-r2 in the
       # cache key when the K5 build recipe changes.
       - name: Restore verified K5 kernel build
@@ -134,7 +142,7 @@ jobs:
           grep -Fq 'stale completion wake cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=0 left=%ld wakeups_without_match=%u' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'completion diagnostic cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=0 left=%ld wakeups_without_match=%u' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'request aborted cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=1 left=%ld wakeups_without_match=%u' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'diagnostic visibility marker=APKARCHY_G2_WAIT_RELEASE_V1' drivers/virtio/virtio_debai_wl.c
+          ! grep -Fq 'APKARCHY_G2_WAIT_RELEASE_V1' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'dev_err_ratelimited' drivers/virtio/virtio_debai_wl.c
           ! grep -Fq 'dev_warn_ratelimited' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'ret = -EPROTO;' drivers/virtio/virtio_debai_wl.c

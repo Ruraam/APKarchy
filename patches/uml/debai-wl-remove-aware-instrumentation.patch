@@ -252,12 +252,10 @@ diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
  		return -ENODEV;
  	switch (cmd) {
  	case DEBAI_WL_IOC_CREATE:
-@@ -524,6 +629,8 @@
+@@ -524,6 +629,6 @@
  
  	virtio_device_ready(vdev);
  	dev_info(&vdev->dev, "debai-wl ready\n");
-+	dev_err(&vdev->dev,
-+		"debai-wl: diagnostic visibility marker=APKARCHY_G2_WAIT_RELEASE_V1\n");
  	return 0;
  
  err_vqs:
