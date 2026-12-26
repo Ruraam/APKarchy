@@ -18,7 +18,6 @@ import java.util.List;
 final class UmlKernelCommand {
     static final int DEFAULT_MEMORY_MIB = 256;
     static final int DEFAULT_CPUS = 4;
-    static final String KERNEL_K3 = "K3";
     static final String KERNEL_K5 = "K5";
     static final String DEBAI_WL_VIRTIO_ID = "3736735745";
 
@@ -53,7 +52,7 @@ final class UmlKernelCommand {
             this.seccomp = seccomp;
             this.init = init;
             this.logFile = logFile;
-            this.kernelVariant = kernelVariant == null ? KERNEL_K3 : kernelVariant;
+            this.kernelVariant = kernelVariant == null ? KERNEL_K5 : kernelVariant;
             this.vhostUserSocket = vhostUserSocket;
             this.initArgs = initArgs == null
                     ? Collections.emptyList()
@@ -96,7 +95,7 @@ final class UmlKernelCommand {
             throw new IllegalArgumentException("Guest init must be an absolute path");
         }
 
-        if (!KERNEL_K3.equals(config.kernelVariant) && !KERNEL_K5.equals(config.kernelVariant)) {
+        if (!KERNEL_K5.equals(config.kernelVariant)) {
             throw new IllegalArgumentException("Unsupported UML kernel variant: " + config.kernelVariant);
         }
         if (KERNEL_K5.equals(config.kernelVariant) && config.vhostUserSocket != null
@@ -105,12 +104,8 @@ final class UmlKernelCommand {
                 || config.vhostUserSocket.indexOf(' ') >= 0)) {
             throw new IllegalArgumentException("K5 vhost-user socket path must be absolute and contain no whitespace");
         }
-        if (KERNEL_K3.equals(config.kernelVariant) && config.vhostUserSocket != null) {
-            throw new IllegalArgumentException("The DebAI VirtIO device is only supported by K5");
-        }
-
-        String kernelName = KERNEL_K5.equals(config.kernelVariant) ? "libuml-k5.so" : "libuml.so";
-        String stubName = KERNEL_K5.equals(config.kernelVariant) ? "libumlstub-k5.so" : "libumlstub.so";
+        String kernelName = "libuml-k5.so";
+        String stubName = "libumlstub-k5.so";
         File kernel = new File(config.nativeDir, kernelName);
         File stub = new File(config.nativeDir, stubName);
         requireExecutable(kernel, "UML kernel missing or not executable");
