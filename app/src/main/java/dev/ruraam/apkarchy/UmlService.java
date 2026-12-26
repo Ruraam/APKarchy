@@ -37,7 +37,6 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicLong;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
@@ -63,7 +62,7 @@ public final class UmlService extends Service {
     private long presentationRequestId;
     private boolean presentationRetiring;
     private boolean presentationCreating;
-    private boolean presentationServiceDestroyed;
+    private volatile boolean presentationServiceDestroyed;
     private PresentationRequest pendingPresentationRequest;
 
     public interface PresentationListener {
@@ -151,7 +150,8 @@ public final class UmlService extends Service {
         }
         if (retiring != null) {
             final DebaiSurfacePresenter old = retiring;
-            old.closeAsync(() -> onPresenterDestroyed(old, retiredGeneration));
+            final long oldGeneration = retiredGeneration;
+            old.closeAsync(() -> onPresenterDestroyed(old, oldGeneration));
         } else {
             schedulePresentationCreation();
         }
