@@ -230,8 +230,8 @@ jobs:
             echo "guest_release_tag=$GUEST_RELEASE_TAG"
             echo "guest_image_sha256=$GUEST_IMAGE_SHA256"
             echo "guest_payload_not_bundled=true"
-            cat uml-binaries.sha256
-            cat apkarchy-payload.sha256
+            cat uml-binaries-K5.sha256
+            cat apkarchy-k5-payload.sha256
           } > apkarchy-provenance.txt
       - name: Set up Java and Gradle
         uses: actions/setup-java@v4
