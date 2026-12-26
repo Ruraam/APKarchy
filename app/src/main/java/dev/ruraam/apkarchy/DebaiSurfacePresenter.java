@@ -263,12 +263,12 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     callbacks = new ArrayList<>(closeCallbacks);
                     closeCallbacks.clear();
                 }
+                log("APKARCHY_PRESENTER_DESTROYED generation=" + presenterGeneration);
                 for (Runnable callback : callbacks) {
                     try { callback.run(); } catch (RuntimeException e) {
                         log("APKARCHY_PRESENTER_CLOSE_CALLBACK_FAILED error=" + e);
                     }
                 }
-                log("APKARCHY_PRESENTER_DESTROYED generation=" + presenterGeneration);
             }
         }
     }
