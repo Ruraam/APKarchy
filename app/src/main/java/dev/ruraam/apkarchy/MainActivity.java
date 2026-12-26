@@ -91,16 +91,6 @@ public final class MainActivity extends Activity {
         copy.setOnClickListener(v -> copyLog());
         buttons.addView(copy);
 
-        Button startK5 = new Button(this);
-        startK5.setText("Démarrer K5 — G2 headless");
-        startK5.setOnClickListener(v -> {
-            Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_START_K5);
-            startForegroundService(intent);
-            followTail = true;
-            refresh();
-        });
-        root.addView(startK5);
-
         Button patchRootfs = new Button(this);
         patchRootfs.setText("Réparer le rootfs (sans téléchargement)");
         patchRootfs.setOnClickListener(v -> new AlertDialog.Builder(this)
@@ -164,8 +154,6 @@ public final class MainActivity extends Activity {
     private void refresh() {
         SharedPreferences prefs = getSharedPreferences(UmlService.PREFS, MODE_PRIVATE);
         File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
-        File kernel = new File(nativeDir, "libuml.so");
-        File stub = new File(nativeDir, "libumlstub.so");
         File kernelK5 = new File(nativeDir, "libuml-k5.so");
         File stubK5 = new File(nativeDir, "libumlstub-k5.so");
         File log = new File(getFilesDir(), "logs/uml.log");
@@ -175,10 +163,8 @@ public final class MainActivity extends Activity {
 
         StringBuilder s = new StringBuilder();
         s.append("ABI : ").append(Build.SUPPORTED_ABIS[0]).append('\n');
-        s.append("Noyau UML : ").append(kernel.canExecute() ? "présent" : "absent").append('\n');
-        s.append("Stub UML : ").append(stub.canExecute() ? "présent" : "absent").append('\n');
-        s.append("Noyau K5 expérimental : ").append(kernelK5.canExecute() ? "présent" : "absent").append('\n');
-        s.append("Stub K5 expérimental : ").append(stubK5.canExecute() ? "présent" : "absent").append('\n');
+        s.append("Noyau UML K5 : ").append(kernelK5.canExecute() ? "présent" : "absent").append('\n');
+        s.append("Stub UML K5 : ").append(stubK5.canExecute() ? "présent" : "absent").append('\n');
         s.append("État : ").append(state).append('\n');
         s.append("PID : ").append(pid).append('\n');
         s.append("Code de sortie : ").append(exit.isEmpty() ? "(aucun)" : exit).append('\n');
