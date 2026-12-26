@@ -18,8 +18,8 @@ android {
         applicationId = "dev.ruraam.apkarchy"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "GUEST_RELEASE_TAG", "\"$guestReleaseTag\"")
         buildConfigField("String", "GUEST_IMAGE_SHA256", "\"$guestImageSha256\"")
@@ -34,6 +34,17 @@ android {
     }
     packaging { jniLibs { useLegacyPackaging = true } }
     buildFeatures { buildConfig = true }
+}
+
+
+// Keep JVM test diagnostics visible in GitHub Actions, including stderr emitted
+// immediately before an assertion failure.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    testLogging {
+        events("failed", "standardOut", "standardError")
+        showStandardStreams = true
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }
 
 dependencies {

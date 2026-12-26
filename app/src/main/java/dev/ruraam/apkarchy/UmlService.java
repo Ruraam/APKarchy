@@ -11,6 +11,8 @@ import android.os.Build;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.SystemClock;
+import android.view.Surface;
+import android.graphics.PixelFormat;
 import android.system.Os;
 import android.util.Log;
 
@@ -38,8 +40,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
-    public static final String ACTION_START_K5 = "dev.ruraam.apkarchy.action.START_K5";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
+    public static final String ACTION_PATCH_ROOTFS = "dev.ruraam.apkarchy.action.PATCH_ROOTFS";
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
     private static final String CHANNEL = "apkarchy-uml";
@@ -49,6 +51,36 @@ public final class UmlService extends Service {
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private volatile boolean stopRequested;
+    private final ExecutorService presentationLifecycle =
+            Executors.newSingleThreadExecutor(r -> new Thread(r, "apkarchy-presenter-lifecycle"));
+    private final ExecutorService presentationLogWriter =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread thread = new Thread(r, "apkarchy-presenter-log");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final PresenterLifecycleCoordinator<Surface, DebaiSurfacePresenter> presenterLifecycle =
+            new PresenterLifecycleCoordinator<>(presentationLifecycle, presentationLifecycle,
+                    (surface, width, height, generation, presenterId) -> {
+                        if (surface == null || !surface.isValid()) {
+                            throw new IllegalStateException("Requested Surface is no longer valid");
+                        }
+                        return new DebaiSurfacePresenter(surface, width, height, generation,
+                                line -> logPresentation("presenter_id=" + presenterId + " " + line));
+                    }, Surface::isValid, this::logPresentation, presentationLogWriter::shutdown);
+
+    private void logPresentation(String line) {
+        try {
+            presentationLogWriter.execute(() -> appendLogLine(logFile(), line));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            Log.w(TAG, "Presenter log writer already stopped: " + line);
+        }
+    }
+
+    public interface PresentationListener {
+        void onPresentationReady(Surface surface, int width, int height, long generation);
+        void onPresentationFailed(Surface surface, String reason);
+    }
 
     private volatile long stopRequestedAtMs;
     private final IBinder binder = new LocalBinder();
@@ -69,6 +101,33 @@ public final class UmlService extends Service {
     }
 
     @Override public IBinder onBind(Intent intent) { return binder; }
+
+    /** A generation is returned only after the Presenter has been created and published. */
+    public void requestPresentationSurface(Surface surface, int width, int height,
+                                           int format, PresentationListener listener) {
+        if (surface != null && (!surface.isValid() || width <= 0 || height <= 0)) {
+            throw new IllegalArgumentException("A valid Surface and positive dimensions are required");
+        }
+        if (surface != null && format != PixelFormat.RGBA_8888) {
+            throw new IllegalArgumentException("APKarchy presenter requires RGBA_8888 Surface buffers");
+        }
+        presenterLifecycle.request(surface, width, height, listener == null ? null
+                : new PresenterLifecycleCoordinator.Listener<Surface>() {
+                    @Override public void onReady(Surface ready, int w, int h, long generation) {
+                        listener.onPresentationReady(ready, w, h, generation);
+                    }
+                    @Override public void onFailed(Surface failed, String reason) {
+                        listener.onPresentationFailed(failed, reason);
+                    }
+                });
+    }
+
+    public void detachPresentationSurface(long generation) {
+        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                presenterLifecycle.snapshot();
+        if (snapshot == null || snapshot.generation != generation) return;
+        presenterLifecycle.request(null, 0, 0, null);
+    }
 
     public void addTerminalListener(TerminalListener listener) {
         if (listener == null) return;
@@ -183,9 +242,28 @@ public final class UmlService extends Service {
             requestStop(startId);
             return START_NOT_STICKY;
         }
+        if (ACTION_PATCH_ROOTFS.equals(action)) {
+            Process current = process;
+            if (current != null && current.isAlive()) {
+                stopRequested = true;
+                stopRequestedAtMs = SystemClock.elapsedRealtime();
+                File request = new File(new File(new File(getFilesDir(), "uml-runtime"), "hostfs"),
+                        "apkarchy-shutdown.request");
+                try (FileOutputStream out = new FileOutputStream(request, false)) {
+                    out.write("poweroff\n".getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                    appendLogLine(logFile(), "APKARCHY_PATCH_WAITING_FOR_GUEST_SHUTDOWN=1");
+                } catch (IOException e) {
+                    appendLogLine(logFile(), "APKARCHY_PATCH_SHUTDOWN_REQUEST_FAILED=" + e);
+                    current.destroy();
+                }
+            }
+            startForegroundCompat();
+            worker.execute(() -> patchGuestRootfs(startId));
+            return START_NOT_STICKY;
+        }
         stopRequested = false;
-        final String kernelVariant = ACTION_START_K5.equals(action)
-                ? UmlKernelCommand.KERNEL_K5 : UmlKernelCommand.KERNEL_K3;
+        final String kernelVariant = UmlKernelCommand.KERNEL_K5;
         startForegroundCompat();
         setState("starting");
         worker.execute(() -> startGuest(startId, kernelVariant));
@@ -267,22 +345,32 @@ public final class UmlService extends Service {
                     active.releaseSlot(slotId, frameSequence);
                 }, new DebaiMemoryBridge.FrameListener() {
                     @Override public void onFrame(DebaiMemoryBridge.Frame frame) {
-                        try {
+                        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                                presenterLifecycle.snapshot();
+                        DebaiSurfacePresenter presenter = snapshot == null ? null : snapshot.presenter;
+                        long generation = snapshot == null
+                                ? presenterLifecycle.publishedGeneration() : snapshot.generation;
+                        if (presenter == null) {
                             appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                     + frame.layout.slotId + " seq=" + frame.frameSequence
                                     + " size=" + frame.layout.size
                                     + " action=release-without-surface");
-                        } finally {
-                            // G2 transport qualification is deliberately headless. Do not
-                            // claim graphical presentation until a Surface lifecycle is wired.
                             try {
                                 frame.close();
+                                appendLogLine(log, "APKARCHY_BUFFER_RELEASED seq=" + frame.frameSequence
+                                        + " generation=" + generation
+                                        + " action=slot-return reason=no-surface");
                             } catch (RuntimeException e) {
                                 appendLogLine(log, "APKARCHY_DEBAI_RELEASE_FAILED slot="
                                         + frame.layout.slotId + " seq=" + frame.frameSequence
                                         + " error=" + e.getMessage());
                             }
+                            return;
                         }
+                        appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
+                                + frame.layout.slotId + " seq=" + frame.frameSequence
+                                + " size=" + frame.layout.size + " action=surface-copy");
+                        presenter.present(frame, generation);
                     }
 
                     @Override public void onRejected(long slotId, long frameSequence, String reason) {
@@ -309,6 +397,12 @@ public final class UmlService extends Service {
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log,
                     kernelVariant, vhostSocket));
+
+            // UmlKernelCommand.create() deliberately requires an empty hostfs. Stage
+            // optional K5 tools only after that contract has been checked, but before UML starts.
+            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+                stageWaylandProbe(command.hostfsDir, log);
+            }
 
             StringBuilder prelude = new StringBuilder();
             prelude.append("APKARCHY_SESSION_START utc=").append(utcNow()).append('\n');
@@ -492,6 +586,151 @@ public final class UmlService extends Service {
             if (current != null && current.isAlive()) {
                 current.destroy();
             }
+            process = null;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelfResult(startId);
+        }
+    }
+
+    /**
+     * Applies the G2 guest-unit fix to the already-installed Btrfs image.
+     * This path is intentionally offline: it never calls ensureGuestImage(),
+     * never downloads/replaces the image, and never starts the DebAI host backend.
+     */
+    /**
+     * Applies the guest-unit fix through the normal K5 /init -> systemd boot.
+     * The existing Btrfs image is mounted in place and is never downloaded or replaced.
+     */
+    private void patchGuestRootfs(int startId) {
+        File log = logFile();
+        Process maintenance = null;
+        Thread reader = null;
+        try {
+            startForegroundCompat();
+            appendSessionHeader(log);
+            File guestDir = new File(getFilesDir(), "guest");
+            File guest = new File(guestDir, "rootfs.btrfs");
+            File digestFile = new File(guestDir, "rootfs.release.sha256");
+            String expected = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile()) {
+                throw new IllegalStateException("Rootfs existant ou marqueur SHA-256 absent; aucun téléchargement ne sera lancé.");
+            }
+            String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
+                    .trim().toLowerCase(Locale.US);
+            if (!expected.equals(installed)) {
+                throw new IllegalStateException("SHA-256 installé différent du rootfs attendu; image conservée sans modification.");
+            }
+            requireBtrfs(guest);
+            Process previous = process;
+            if (previous != null && previous.isAlive()) {
+                throw new IllegalStateException("Ancienne instance UML encore active; rootfs laissé intact pour éviter un montage concurrent.");
+            }
+
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_TARGET=" + guest.getAbsolutePath()
+                    + " bytes=" + guest.length() + " sha256_marker=" + installed);
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+
+            // systemd.run is ordered after basic.target, not multi-user.target.
+            // Mount HostFS here because apkarchy-ready.service is only wanted by multi-user.target.
+            String script = "#!/bin/sh\n"
+                    + "set -eu\n"
+                    + "HOST=/mnt/apkarchy-hostfs\n"
+                    + "RESULT=$HOST/apkarchy-maintenance.result\n"
+                    + "trap 'rc=$?; if [ \"$rc\" -ne 0 ]; then printf \"result=error code=%s\\n\" \"$rc\" > \"$RESULT\"; sync; fi' EXIT\n"
+                    + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\n"
+                    + "[ -f \"$UNIT\" ] || exit 20\n"
+                    + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \"$UNIT\" || exit 21\n"
+                    + "if grep -q '^ConditionKernelCommandLine=' \"$UNIT\"; then cp -an \"$UNIT\" \"$UNIT.apkarchy-backup\"; sed -i '/^ConditionKernelCommandLine=/d' \"$UNIT\"; fi\n"
+                    + "! grep -q '^ConditionKernelCommandLine=' \"$UNIT\" || exit 22\n"
+                    + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || exit 23\n"
+                    + "sync\n"
+                    + "printf 'result=ok\\n' > \"$RESULT\"\n"
+                    + "sync\n"
+                    + "echo APKARCHY_ROOTFS_PATCH_OK > /dev/console 2>/dev/null || true\n"
+                    ;
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
+                            "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\"",
+                            "systemd.run_success_action=poweroff",
+                            "systemd.run_failure_action=poweroff"
+                    )));
+            File hostfsScript = new File(command.hostfsDir, "apkarchy-maintenance.sh");
+            try (FileOutputStream out = new FileOutputStream(hostfsScript, false)) {
+                out.write(script.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_MODE=normal-systemd-boot");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_CMD=" + join(command.command));
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState("rootfs-patching");
+
+            final Process active = maintenance;
+            reader = new Thread(() -> {
+                try (InputStream input = active.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
+                } catch (IOException e) {
+                    if (active.isAlive()) appendLogLine(log, "APKARCHY_ROOTFS_PATCH_LOG_READ_FAILED=" + e);
+                }
+            }, "apkarchy-rootfs-patch-log");
+            reader.setDaemon(true);
+            reader.start();
+
+            boolean exited = maintenance.waitFor(240, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                appendLogLine(log, "APKARCHY_MAINTENANCE_GRACEFUL_SHUTDOWN_TIMEOUT=1");
+                maintenance.destroy();
+                if (!maintenance.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    appendLogLine(log, "APKARCHY_MAINTENANCE_FORCED_TERMINATION=1");
+                    maintenance.destroyForcibly();
+                    maintenance.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                throw new IllegalStateException("Normal systemd maintenance boot did not power off cleanly.");
+            }
+            if (reader != null) reader.join(3000L);
+            File resultFile = new File(command.hostfsDir, "apkarchy-maintenance.result");
+            String result = resultFile.isFile()
+                    ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            if (!result.contains("result=ok")) {
+                throw new IllegalStateException("Guest systemd maintenance did not confirm the patch. Exit="
+                        + maintenance.exitValue() + " result=" + result.trim());
+            }
+            if (maintenance.exitValue() != 0) {
+                throw new IllegalStateException("Maintenance UML exited with non-zero status " + maintenance.exitValue());
+            }
+            appendLogLine(log, "APKARCHY_MAINTENANCE_POWERED_OFF=1");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_VERIFIED=1");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_SHA256_MARKER_UNCHANGED=" + installed);
+            setState("rootfs-patched");
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_FAILED=" + e);
+            setState("rootfs-patch-failed");
+            Log.e(TAG, "Rootfs maintenance patch failed", e);
+        } finally {
+            Process active = maintenance;
+            if (active != null && active.isAlive()) {
+                active.destroy();
+                try {
+                    if (!active.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        active.destroyForcibly();
+                        active.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    active.destroyForcibly();
+                }
+            }
+            try { if (active != null) active.getOutputStream().close(); }
+            catch (IOException ignored) {}
+            if (reader != null && reader.isAlive()) reader.interrupt();
             process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
@@ -717,6 +956,24 @@ public final class UmlService extends Service {
         StringBuilder value = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) value.append(String.format(Locale.US, "%02x", b & 0xff));
         return value.toString();
+    }
+
+    private void stageWaylandProbe(File hostfsDir, File log) throws IOException {
+        File probe = new File(hostfsDir, "apkarchy-wayland-probe");
+        try (InputStream input = getAssets().open("debai-wl/wayland-probe");
+             FileOutputStream output = new FileOutputStream(probe, false)) {
+            byte[] buffer = new byte[32 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            output.getFD().sync();
+        }
+        if (!probe.setExecutable(true, false)) {
+            throw new IOException("Cannot mark staged Wayland probe executable: " + probe);
+        }
+        appendLogLine(log, "APKARCHY_WL_PROBE_STAGED=1 path=/mnt/apkarchy-hostfs/apkarchy-wayland-probe bytes="
+                + probe.length());
     }
 
     private static void resetHostfs(File runtimeDir) throws IOException {
@@ -958,14 +1215,14 @@ public final class UmlService extends Service {
         }
 
         private static boolean hasLine(String text, String expected) {
-            for (String line : text.split("\\r?\\n")) {
+            for (String line : text.split("\\r?\n")) {
                 if (expected.equals(line.trim())) return true;
             }
             return false;
         }
 
         private static String valueAfter(String text, String key) {
-            for (String line : text.split("\\r?\\n")) {
+            for (String line : text.split("\\r?\n")) {
                 if (line.startsWith(key)) return line.substring(key.length()).trim();
             }
             return "";
@@ -1053,6 +1310,7 @@ public final class UmlService extends Service {
     @Override
     public void onDestroy() {
         stopRequested = true;
+        presenterLifecycle.shutdown();
         closeGuestConsole("service-destroyed");
         closeDebaiTransport();
         Process current = process;

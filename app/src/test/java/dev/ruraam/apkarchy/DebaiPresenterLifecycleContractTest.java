@@ -1,0 +1,72 @@
+package dev.ruraam.apkarchy;
+
+import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+import static org.junit.Assert.*;
+
+/**
+ * Source-level guards for the asynchronous Presenter lifecycle contract.
+ * These are source-level guards only. They do not replace deterministic
+ * blocked-native-post tests or runtime qualification.
+ */
+public final class DebaiPresenterLifecycleContractTest {
+    private static String source(String path) throws Exception {
+        return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+    }
+
+    @Test public void closeAsyncNeverWaitsForPresentationWorker() throws Exception {
+        String presenter = source("src/main/java/dev/ruraam/apkarchy/DebaiSurfacePresenter.java");
+        int close = presenter.indexOf("void closeAsync(Runnable completion)");
+        int closeEnd = presenter.indexOf("@Override public void close()", close);
+        String block = presenter.substring(close, closeEnd);
+        assertTrue(close >= 0);
+        assertTrue(block.contains("presentationThread.interrupt()"));
+        assertFalse("closeAsync must not join the native presentation worker",
+                block.contains("presentationThread.join()"));
+        assertTrue("nativeDestroy must precede completion notification",
+                presenter.indexOf("nativeDestroy(nativeHandle)")
+                        < presenter.indexOf("for (Runnable callback : callbacks)"));
+    }
+
+    @Test public void generationAndPresenterIdentityAreAllocatedSeparately() throws Exception {
+        String coordinator = source("src/main/java/dev/ruraam/apkarchy/PresenterLifecycleCoordinator.java");
+        assertTrue(coordinator.contains("candidateGeneration = publishedGeneration + 1"));
+        assertTrue(coordinator.contains("presenterId = ++presenterSequence"));
+        assertTrue(coordinator.contains("publishedGeneration = candidateGeneration"));
+        assertTrue(coordinator.contains("APKARCHY_PRESENTER_CREATED presenter_id="));
+        assertTrue(coordinator.contains("APKARCHY_PRESENTER_CREATE_ABANDONED presenter_id="));
+    }
+
+    @Test public void serviceDelegatesLifecycleWithoutFileIoUnderTransitionMonitor() throws Exception {
+        String service = source("src/main/java/dev/ruraam/apkarchy/UmlService.java");
+        assertTrue(service.contains("presenterLifecycle.request(surface, width, height"));
+        assertTrue(service.contains("presenterLifecycle.snapshot()"));
+        assertTrue(service.contains("presenterLifecycle.shutdown()"));
+        assertFalse(service.contains("synchronized (presentationLock)"));
+        assertFalse(service.contains("appendLogLine(logFile(), \"APKARCHY_PRESENTER"));
+        assertTrue(service.contains("presentationLogWriter.execute"));
+        assertTrue(service.contains("this::logPresentation, presentationLogWriter::shutdown"));
+    }
+
+    @Test public void creatingRequestCanBeSupersededAndServiceStopIsTerminal() throws Exception {
+        String coordinator = source("src/main/java/dev/ruraam/apkarchy/PresenterLifecycleCoordinator.java");
+        assertTrue(coordinator.contains("pending = surface == null ? null"));
+        assertTrue(coordinator.contains("pending.id == request.id"));
+        assertTrue(coordinator.contains("reason=stale-or-service-stopped"));
+        assertTrue(coordinator.contains("stopped = true"));
+        assertTrue(coordinator.contains("pending = null"));
+        assertTrue(coordinator.contains("if (!stopped"));
+    }
+
+    @Test public void activityMarshalsCallbacksToUiAndRejectsLateActivityCallbacks() throws Exception {
+        String activity = source("src/main/java/dev/ruraam/apkarchy/MainActivity.java");
+        assertTrue(activity.contains("handler.post(() ->"));
+        assertTrue(activity.contains("isFinishing() || isDestroyed()"));
+        assertTrue(activity.contains("requestId != presentationRequestId"));
+        assertTrue(activity.contains("umlService != service"));
+    }
+}

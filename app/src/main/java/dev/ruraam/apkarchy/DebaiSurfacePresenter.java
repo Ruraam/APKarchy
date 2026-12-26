@@ -1,54 +1,329 @@
 package dev.ruraam.apkarchy;
 
 import android.view.Surface;
+
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.List;
 
 /**
- * Synchronous one-copy presenter for a validated DebAI XRGB8888 frame.
- * The guest-memory lease and slot are released only after ANativeWindow_unlockAndPost returns.
- * This interim component is not zero-copy and is not yet wired into UmlService.
+ * Service-owned bounded presenter. Guest memory is copied synchronously into a
+ * bounded staging pool; the guest lease is returned before asynchronous Surface posting.
  */
-final class DebaiSurfacePresenter implements AutoCloseable {
+final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCoordinator.Presenter {
+    interface Logger { void log(String line); }
+
+    private static final int STAGING_BUFFERS = 3;
+    private static final int PENDING_FRAMES = 2;
+    private static final int MAX_STAGING_ALLOCATIONS = STAGING_BUFFERS;
+
     static { System.loadLibrary("debaipresenter"); }
 
-    private long nativeHandle;
+    private final long nativeHandle;
+    private final Logger logger;
+    private final long presenterGeneration;
+    private final Object presentationLock = new Object();
+    private final ArrayBlockingQueue<byte[]> pool = new ArrayBlockingQueue<>(STAGING_BUFFERS);
+    private final ArrayBlockingQueue<StagedFrame> pending = new ArrayBlockingQueue<>(PENDING_FRAMES);
+    private final Object poolLock = new Object();
+    private final Object queueLock = new Object();
+    private volatile boolean closed;
+    private int allocatedBuffers;
+    private final Thread presentationThread;
+    private final Object closeCallbackLock = new Object();
+    private final List<Runnable> closeCallbacks = new ArrayList<>();
+    private boolean destroyComplete;
 
-    DebaiSurfacePresenter(Surface surface, int width, int height) {
+    private static final class StagedFrame {
+        final byte[] pixels;
+        final int width;
+        final int height;
+        final int stride;
+        final long sequence;
+        final long generation;
+
+        StagedFrame(byte[] pixels, int width, int height, int stride,
+                    long sequence, long generation) {
+            this.pixels = pixels;
+            this.width = width;
+            this.height = height;
+            this.stride = stride;
+            this.sequence = sequence;
+            this.generation = generation;
+        }
+    }
+
+    DebaiSurfacePresenter(Surface surface, int width, int height, long generation, Logger logger) {
         if (surface == null || !surface.isValid()) {
             throw new IllegalArgumentException("A valid Android Surface is required");
         }
         if (width <= 0 || height <= 0 || width > 16384 || height > 16384) {
             throw new IllegalArgumentException("Unsupported DebAI Surface dimensions");
         }
+        this.logger = logger;
+        this.presenterGeneration = generation;
         nativeHandle = nativeCreate(surface, width, height);
         if (nativeHandle == 0) {
             throw new IllegalStateException("Could not create the DebAI Android Surface presenter");
         }
+        presentationThread = new Thread(this::runPresentation, "apkarchy-surface-present");
+        presentationThread.setDaemon(true);
+        presentationThread.start();
     }
 
-    /** Consumes frame ownership; the slot is returned even if Surface presentation fails. */
-    synchronized void present(DebaiMemoryBridge.Frame frame) throws IOException {
-        if (frame == null) throw new IllegalArgumentException("DebAI frame is required");
+    /** Copies while the frame lease is valid, then closes it before queueing any post. */
+    void present(DebaiMemoryBridge.Frame frame, long generation) {
+        if (frame == null) return;
+        DebaiSlotLayout.Frame layout = frame.layout;
+        byte[] staging = null;
+        boolean copied = false;
         try {
-            if (nativeHandle == 0) throw new IllegalStateException("Surface presenter is closed");
-            DebaiSlotLayout.Frame layout = frame.layout;
+            if (closed || generation != presenterGeneration) {
+                throw new IllegalStateException("Surface presenter generation is invalid");
+            }
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
-            int status = nativePresent(nativeHandle, frame.mappedAddress(),
+            staging = acquire((int) layout.size);
+            if (staging == null) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                        + " generation=" + generation + " reason=staging-pool-exhausted");
+                throw new IOException("Staging pool exhausted");
+            }
+            log("APKARCHY_PRESENT_COPY_BEGIN seq=" + frame.frameSequence
+                    + " generation=" + generation + " bytes=" + layout.size);
+            int status = nativeCopyFrame(frame.mappedAddress(), staging,
                     layout.width, layout.height, layout.stride);
-            if (status != 0) throw new IOException("ANativeWindow presentation failed: " + status);
+            if (status != 0) throw new IOException("Guest-to-staging copy failed: " + status);
+            copied = true;
+            log("APKARCHY_PRESENT_COPIED seq=" + frame.frameSequence
+                    + " generation=" + generation + " bytes=" + layout.size);
+        } catch (Exception e) {
+            log("APKARCHY_PRESENT_COPY_FAILED seq=" + frame.frameSequence
+                    + " generation=" + generation + " error=" + e.getMessage());
         } finally {
-            frame.close();
+            try {
+                frame.close();
+                log("APKARCHY_BUFFER_RELEASED seq=" + frame.frameSequence
+                        + " generation=" + generation + " action=slot-return");
+            } catch (RuntimeException e) {
+                log("APKARCHY_BUFFER_RELEASE_FAILED seq=" + frame.frameSequence
+                        + " generation=" + generation + " error=" + e.getMessage());
+            }
+        }
+
+        if (!copied) {
+            if (staging != null) recycle(staging);
+            return;
+        }
+        StagedFrame next = new StagedFrame(staging, layout.width, layout.height,
+                layout.stride, frame.frameSequence, generation);
+        synchronized (queueLock) {
+            if (closed || generation != presenterGeneration) {
+                recycle(staging);
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                        + " generation=" + generation + " reason=presenter-invalidated");
+                return;
+            }
+            if (!pending.offer(next)) {
+                StagedFrame stale = pending.poll();
+                if (stale != null) {
+                    recycle(stale.pixels);
+                    log("APKARCHY_PRESENT_DROPPED seq=" + stale.sequence
+                            + " generation=" + stale.generation + " reason=latest-frame-wins");
+                }
+                if (!pending.offer(next)) {
+                    recycle(staging);
+                    log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                            + " generation=" + generation + " reason=queue-full");
+                }
+            }
         }
     }
 
-    @Override public synchronized void close() {
-        long handle = nativeHandle;
-        nativeHandle = 0;
-        if (handle != 0) nativeDestroy(handle);
+    /**
+     * Reuses oversized buffers across dimension changes. At most three arrays may
+     * exist across the free pool, pending queue, and active copy/post operation.
+     * If all three are in flight, the incoming frame is dropped rather than
+     * allocating a fourth array.
+     */
+    private byte[] acquire(int required) {
+        synchronized (poolLock) {
+            if (closed) return null;
+            ArrayList<byte[]> undersized = new ArrayList<>();
+            byte[] candidate;
+            while ((candidate = pool.poll()) != null) {
+                if (candidate.length >= required) {
+                    for (byte[] spare : undersized) {
+                        if (!pool.offer(spare)) allocatedBuffers--;
+                    }
+                    return candidate;
+                }
+                undersized.add(candidate);
+            }
+
+            // Restore mismatched buffers before deciding whether to allocate/evict.
+            for (byte[] spare : undersized) {
+                if (!pool.offer(spare)) allocatedBuffers--;
+            }
+            if (allocatedBuffers < MAX_STAGING_ALLOCATIONS) {
+                allocatedBuffers++;
+                return new byte[required];
+            }
+
+            // All three allocations exist; replace one idle undersized buffer.
+            candidate = pool.poll();
+            if (candidate != null) {
+                // Allocation count stays constant: one idle array is replaced.
+                return new byte[required];
+            }
+            return null;
+        }
+    }
+
+    private void recycle(byte[] pixels) {
+        if (pixels == null) return;
+        synchronized (poolLock) {
+            if (closed) return;
+            if (!pool.offer(pixels)) {
+                // Defensive accounting: never retain more than the fixed pool size.
+                allocatedBuffers--;
+                log("APKARCHY_PRESENT_POOL_ACCOUNTING_ERROR");
+            }
+        }
+    }
+
+    private void runPresentation() {
+        try {
+            while (!closed) {
+                StagedFrame frame;
+                try {
+                    frame = pending.poll(250, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    if (closed) break;
+                    continue;
+                }
+                if (frame == null) continue;
+                try {
+                    int status;
+                    synchronized (presentationLock) {
+                        if (closed || frame.generation != presenterGeneration) {
+                            log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
+                                    + " generation=" + frame.generation
+                                    + " reason=presenter-invalidated-before-post");
+                            continue;
+                        }
+                        status = nativePresent(nativeHandle, frame.pixels,
+                                frame.width, frame.height, frame.stride);
+                    }
+                    if (status == 0) {
+                        log("APKARCHY_PRESENT_POSTED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " evidence=ANativeWindow_unlockAndPost");
+                    } else if (status == -10001) {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " status=invalid-buffer fallback=opaque-black-posted");
+                    } else if (status == -10002) {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " status=invalid-buffer fallback=opaque-black-unlock-failed");
+                    } else if (status == -10003) {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " status=invalid-buffer fallback=unwritable-buffer-posted"
+                                + " contents=previous-or-undefined");
+                    } else if (status == -10004) {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " status=invalid-buffer fallback=unwritable-buffer-unlock-failed"
+                                + " contents=previous-or-undefined");
+                    } else {
+                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                                + " generation=" + frame.generation + " status=" + status
+                                + " fallback=post-not-confirmed");
+                    }
+                } finally {
+                    recycle(frame.pixels);
+                }
+            }
+        } finally {
+            StagedFrame frame;
+            while ((frame = pending.poll()) != null) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
+                        + " generation=" + frame.generation + " reason=presenter-closed");
+                recycle(frame.pixels);
+            }
+            try {
+                nativeDestroy(nativeHandle);
+            } finally {
+                List<Runnable> callbacks;
+                synchronized (closeCallbackLock) {
+                    destroyComplete = true;
+                    callbacks = new ArrayList<>(closeCallbacks);
+                    closeCallbacks.clear();
+                }
+                log("APKARCHY_PRESENTER_DESTROYED generation=" + presenterGeneration);
+                for (Runnable callback : callbacks) {
+                    try { callback.run(); } catch (RuntimeException e) {
+                        log("APKARCHY_PRESENTER_CLOSE_CALLBACK_FAILED error=" + e);
+                    }
+                }
+            }
+        }
+    }
+
+    private void log(String line) {
+        if (logger != null) logger.log(line);
+    }
+
+    /**
+     * Invalidates immediately and returns without waiting for nativePresent().
+     * Completion is reported only after the presentation worker has executed
+     * nativeDestroy(). The callback may run on the presentation thread.
+     */
+    @Override public void closeAsync(Runnable completion) {
+        boolean initiate = false;
+        boolean completeNow = false;
+        synchronized (closeCallbackLock) {
+            if (destroyComplete) {
+                completeNow = true;
+            } else {
+                if (completion != null) closeCallbacks.add(completion);
+                if (!closed) {
+                    closed = true;
+                    initiate = true;
+                }
+            }
+        }
+        if (completeNow) {
+            if (completion != null) completion.run();
+            return;
+        }
+        if (!initiate) return;
+        synchronized (queueLock) {
+            StagedFrame frame;
+            while ((frame = pending.poll()) != null) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
+                        + " generation=" + frame.generation + " reason=presenter-closed");
+                recycle(frame.pixels);
+            }
+        }
+        synchronized (poolLock) {
+            pool.clear();
+            allocatedBuffers = 0;
+        }
+        presentationThread.interrupt();
+    }
+
+    @Override public void close() {
+        closeAsync(null);
     }
 
     private static native long nativeCreate(Surface surface, int width, int height);
-    private static native int nativePresent(long handle, long pixelsAddress,
+    private static native int nativeCopyFrame(long pixelsAddress, byte[] destination,
+                                              int width, int height, int sourceStride);
+    private static native int nativePresent(long handle, byte[] pixels,
                                             int width, int height, int sourceStride);
     private static native void nativeDestroy(long handle);
 }
