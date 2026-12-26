@@ -53,6 +53,12 @@ public final class UmlService extends Service {
     private volatile boolean stopRequested;
     private final ExecutorService presentationLifecycle =
             Executors.newSingleThreadExecutor(r -> new Thread(r, "apkarchy-presenter-lifecycle"));
+    private final ExecutorService presentationLogWriter =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread thread = new Thread(r, "apkarchy-presenter-log");
+                thread.setDaemon(true);
+                return thread;
+            });
     private final PresenterLifecycleCoordinator<Surface, DebaiSurfacePresenter> presenterLifecycle =
             new PresenterLifecycleCoordinator<>(presentationLifecycle, presentationLifecycle,
                     (surface, width, height, generation, presenterId) -> {
@@ -60,9 +66,16 @@ public final class UmlService extends Service {
                             throw new IllegalStateException("Requested Surface is no longer valid");
                         }
                         return new DebaiSurfacePresenter(surface, width, height, generation,
-                                line -> appendLogLine(logFile(),
-                                        "presenter_id=" + presenterId + " " + line));
-                    }, Surface::isValid, line -> appendLogLine(logFile(), line));
+                                line -> logPresentation("presenter_id=" + presenterId + " " + line));
+                    }, Surface::isValid, this::logPresentation, presentationLogWriter::shutdown);
+
+    private void logPresentation(String line) {
+        try {
+            presentationLogWriter.execute(() -> appendLogLine(logFile(), line));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            Log.w(TAG, "Presenter log writer already stopped: " + line);
+        }
+    }
 
     public interface PresentationListener {
         void onPresentationReady(Surface surface, int width, int height, long generation);
