@@ -3,6 +3,8 @@ package dev.ruraam.apkarchy;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ComponentName;
+import android.content.ServiceConnection;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -12,6 +14,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.graphics.PixelFormat;
+import android.os.IBinder;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -29,6 +36,31 @@ public final class MainActivity extends Activity {
     private TextView status;
     private TextView logView;
     private ScrollView logScroll;
+    private SurfaceView graphicsSurface;
+    private UmlService umlService;
+    private boolean serviceBound;
+    private long surfaceGeneration = -1L;
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            umlService = ((UmlService.LocalBinder) service).getService();
+            serviceBound = true;
+            attachCurrentSurface();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            umlService = null;
+            serviceBound = false;
+            surfaceGeneration = -1L;
+        }
+    };
+    private final SurfaceHolder.Callback surfaceCallback = new SurfaceHolder.Callback() {
+        @Override public void surfaceCreated(SurfaceHolder holder) { attachCurrentSurface(); }
+        @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            if (umlService == null || !holder.getSurface().isValid()) return;
+            if (surfaceGeneration < 0) attachCurrentSurface();
+            else umlService.resizePresentationSurface(surfaceGeneration, width, height, format);
+        }
+        @Override public void surfaceDestroyed(SurfaceHolder holder) { detachCurrentSurface(); }
+    };
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean followTail = true;
     private final Runnable ticker = new Runnable() {
@@ -50,6 +82,12 @@ public final class MainActivity extends Activity {
         title.setText("APKarchy — UML Android");
         title.setTextSize(22);
         root.addView(title);
+
+        graphicsSurface = new SurfaceView(this);
+        graphicsSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
+        graphicsSurface.getHolder().addCallback(surfaceCallback);
+        root.addView(graphicsSurface, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(220)));
 
         status = new TextView(this);
         status.setTextSize(13);
@@ -141,6 +179,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        bindService(new Intent(this, UmlService.class), serviceConnection, Context.BIND_AUTO_CREATE);
         refresh();
         handler.removeCallbacks(ticker);
         handler.postDelayed(ticker, REFRESH_MS);
@@ -148,7 +187,44 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         handler.removeCallbacks(ticker);
+        detachCurrentSurface();
+        if (serviceBound) {
+            unbindService(serviceConnection);
+            serviceBound = false;
+            umlService = null;
+        }
         super.onPause();
+    }
+
+    private void attachCurrentSurface() {
+        if (umlService == null || graphicsSurface == null) return;
+        SurfaceHolder holder = graphicsSurface.getHolder();
+        Surface surface = holder.getSurface();
+        if (surface == null || !surface.isValid()) return;
+        android.graphics.Rect frame = holder.getSurfaceFrame();
+        int width = frame.width();
+        int height = frame.height();
+        if (width <= 0 || height <= 0) return;
+        if (surfaceGeneration >= 0) detachCurrentSurface();
+        try {
+            surfaceGeneration = umlService.attachPresentationSurface(
+                    surface, width, height, PixelFormat.RGBA_8888);
+        } catch (RuntimeException e) {
+            surfaceGeneration = -1L;
+            Toast.makeText(this, "Surface APKarchy indisponible : " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void detachCurrentSurface() {
+        if (umlService != null && surfaceGeneration >= 0) {
+            umlService.detachPresentationSurface(surfaceGeneration);
+        }
+        surfaceGeneration = -1L;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void refresh() {

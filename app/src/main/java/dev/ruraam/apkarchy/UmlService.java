@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.SystemClock;
+import android.view.Surface;
 import android.system.Os;
 import android.util.Log;
 
@@ -49,6 +50,9 @@ public final class UmlService extends Service {
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private volatile boolean stopRequested;
+    private final Object presentationLock = new Object();
+    private DebaiSurfacePresenter surfacePresenter;
+    private long surfaceGeneration;
 
     private volatile long stopRequestedAtMs;
     private final IBinder binder = new LocalBinder();
@@ -69,6 +73,41 @@ public final class UmlService extends Service {
     }
 
     @Override public IBinder onBind(Intent intent) { return binder; }
+
+    /** Activity-owned Surface is attached to the service-owned presenter. */
+    public long attachPresentationSurface(Surface surface, int width, int height, int format) {
+        if (surface == null || !surface.isValid()) {
+            throw new IllegalArgumentException("A valid presentation Surface is required");
+        }
+        synchronized (presentationLock) {
+            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(surface, width, height);
+            DebaiSurfacePresenter previous = surfacePresenter;
+            surfacePresenter = replacement;
+            long generation = ++surfaceGeneration;
+            appendLogLine(logFile(), "APKARCHY_SURFACE_ATTACHED generation=" + generation
+                    + " width=" + width + " height=" + height + " format=" + format);
+            if (previous != null) previous.close();
+            return generation;
+        }
+    }
+
+    public void resizePresentationSurface(long generation, int width, int height, int format) {
+        synchronized (presentationLock) {
+            if (generation != surfaceGeneration || surfacePresenter == null) return;
+            throw new UnsupportedOperationException("Surface resize is implemented with the staged presenter in S2");
+        }
+    }
+
+    public void detachPresentationSurface(long generation) {
+        synchronized (presentationLock) {
+            if (generation != surfaceGeneration) return;
+            DebaiSurfacePresenter previous = surfacePresenter;
+            surfacePresenter = null;
+            ++surfaceGeneration;
+            if (previous != null) previous.close();
+            appendLogLine(logFile(), "APKARCHY_SURFACE_DETACHED generation=" + generation);
+        }
+    }
 
     public void addTerminalListener(TerminalListener listener) {
         if (listener == null) return;
@@ -1241,6 +1280,11 @@ public final class UmlService extends Service {
     @Override
     public void onDestroy() {
         stopRequested = true;
+        synchronized (presentationLock) {
+            if (surfacePresenter != null) surfacePresenter.close();
+            surfacePresenter = null;
+            ++surfaceGeneration;
+        }
         closeGuestConsole("service-destroyed");
         closeDebaiTransport();
         Process current = process;
