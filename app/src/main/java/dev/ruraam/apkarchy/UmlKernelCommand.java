@@ -99,11 +99,11 @@ final class UmlKernelCommand {
         if (!KERNEL_K3.equals(config.kernelVariant) && !KERNEL_K5.equals(config.kernelVariant)) {
             throw new IllegalArgumentException("Unsupported UML kernel variant: " + config.kernelVariant);
         }
-        if (KERNEL_K5.equals(config.kernelVariant) && (config.vhostUserSocket == null
-                || !new File(config.vhostUserSocket).isAbsolute()
+        if (KERNEL_K5.equals(config.kernelVariant) && config.vhostUserSocket != null
+                && (!new File(config.vhostUserSocket).isAbsolute()
                 || config.vhostUserSocket.indexOf('\n') >= 0
                 || config.vhostUserSocket.indexOf(' ') >= 0)) {
-            throw new IllegalArgumentException("K5 requires an absolute vhost-user socket path without whitespace");
+            throw new IllegalArgumentException("K5 vhost-user socket path must be absolute and contain no whitespace");
         }
         if (KERNEL_K3.equals(config.kernelVariant) && config.vhostUserSocket != null) {
             throw new IllegalArgumentException("The DebAI VirtIO device is only supported by K5");
@@ -144,8 +144,9 @@ final class UmlKernelCommand {
         command.add("con1=fd:0,fd:1");
         // Console 1 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
-        if (KERNEL_K5.equals(config.kernelVariant)) {
+        if (KERNEL_K5.equals(config.kernelVariant) && config.vhostUserSocket != null) {
             // The DebAI agent control path is a dedicated VirtIO protocol, not a UML console.
+            // A null socket intentionally boots K5 without the optional device (offline maintenance).
             command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);
         }
         if (config.cpus > 1) {
