@@ -1,0 +1,205 @@
+package dev.ruraam.apkarchy;
+
+import org.junit.Test;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.Assert.*;
+
+/** Deterministic lifecycle tests using a controllable Presenter backend. */
+public final class PresenterLifecycleCoordinatorTest {
+    private static final long WAIT_SECONDS = 3;
+
+    private static final class FakePresenter implements PresenterLifecycleCoordinator.Presenter {
+        final CountDownLatch closeRequested = new CountDownLatch(1);
+        final CountDownLatch destroyed = new CountDownLatch(1);
+        volatile Runnable completion;
+        volatile boolean autoDestroy;
+        final AtomicInteger destroyCount = new AtomicInteger();
+
+        @Override public void closeAsync(Runnable callback) {
+            completion = callback;
+            closeRequested.countDown();
+            if (autoDestroy) finishDestroy();
+        }
+
+        void finishDestroy() {
+            if (destroyCount.incrementAndGet() != 1) return;
+            destroyed.countDown();
+            Runnable callback = completion;
+            if (callback != null) callback.run();
+        }
+    }
+
+    private static final class BlockingPostPresenter extends FakePresenter {
+        final CountDownLatch postEntered = new CountDownLatch(1);
+        final CountDownLatch releasePost = new CountDownLatch(1);
+        final CountDownLatch closeReturned = new CountDownLatch(1);
+
+        void startBlockedPost() {
+            Thread worker = new Thread(() -> {
+                postEntered.countDown();
+                try { releasePost.await(); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                if (completion != null) finishDestroy();
+            }, "fake-native-post");
+            worker.start();
+        }
+
+        @Override public void closeAsync(Runnable callback) {
+            super.closeAsync(callback);
+            closeReturned.countDown();
+        }
+    }
+
+    private static final class Fixture {
+        final ExecutorService executor = Executors.newSingleThreadExecutor();
+        final AtomicInteger creations = new AtomicInteger();
+        final AtomicReference<FakePresenter> last = new AtomicReference<>();
+        final PresenterLifecycleCoordinator<String, FakePresenter> lifecycle;
+
+        Fixture() {
+            lifecycle = new PresenterLifecycleCoordinator<>(executor, executor,
+                    (surface, width, height, generation, presenterId) -> {
+                        creations.incrementAndGet();
+                        FakePresenter p = new FakePresenter();
+                        p.autoDestroy = true;
+                        last.set(p);
+                        return p;
+                    }, message -> {});
+        }
+
+        void attach(String name, PresenterLifecycleCoordinator.Listener<String> listener)
+                throws Exception {
+            lifecycle.request(name, 640, 480, listener);
+            awaitState(PresenterLifecycleCoordinator.State.ACTIVE);
+        }
+
+        void awaitState(PresenterLifecycleCoordinator.State expected) throws Exception {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+            while (System.nanoTime() < deadline) {
+                if (lifecycle.state() == expected) return;
+                Thread.yield();
+            }
+            fail("Timed out waiting for state " + expected + ", got " + lifecycle.state());
+        }
+
+        void close() {
+            lifecycle.shutdown();
+            executor.shutdown();
+        }
+    }
+
+    @Test public void blockedNativePostDoesNotBlockDetachAndDestroyWaitsForPost() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        BlockingPostPresenter backend = new BlockingPostPresenter();
+        PresenterLifecycleCoordinator<String, BlockingPostPresenter> lifecycle =
+                new PresenterLifecycleCoordinator<>(executor, executor,
+                        (s, w, h, g, id) -> backend, message -> {});
+        lifecycle.request("surface-A", 640, 480, null);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
+                && System.nanoTime() < deadline) Thread.yield();
+        assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
+
+        backend.startBlockedPost();
+        assertTrue(backend.postEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        long start = System.nanoTime();
+        lifecycle.request(null, 0, 0, null);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+        assertTrue("detach must return without waiting for native post", elapsedMs < 250);
+        assertTrue(backend.closeReturned.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        assertEquals(PresenterLifecycleCoordinator.State.RETIRING, lifecycle.state());
+        assertEquals(1L, backend.destroyed.getCount());
+
+        backend.releasePost.countDown();
+        assertTrue(backend.destroyed.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        assertEquals(1, backend.destroyCount.get());
+        assertEquals(PresenterLifecycleCoordinator.State.IDLE, lifecycle.state());
+        lifecycle.shutdown();
+        executor.shutdown();
+    }
+
+    @Test public void detachDuringCreatingNeverPublishesCreatedPresenter() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch createEntered = new CountDownLatch(1);
+        CountDownLatch allowCreate = new CountDownLatch(1);
+        CountDownLatch destroyed = new CountDownLatch(1);
+        AtomicInteger ready = new AtomicInteger();
+        AtomicReference<FakePresenter> made = new AtomicReference<>();
+        PresenterLifecycleCoordinator<String, FakePresenter> lifecycle =
+                new PresenterLifecycleCoordinator<>(executor, executor,
+                        (surface, width, height, generation, id) -> {
+                            createEntered.countDown();
+                            try {
+                                if (!allowCreate.await(WAIT_SECONDS, TimeUnit.SECONDS))
+                                    throw new IllegalStateException("test create timeout");
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException(e);
+                            }
+                            FakePresenter p = new FakePresenter() {
+                                @Override public void closeAsync(Runnable callback) {
+                                    super.closeAsync(callback);
+                                    destroyed.countDown();
+                                    callback.run();
+                                }
+                            };
+                            made.set(p);
+                            return p;
+                        }, message -> {});
+        lifecycle.request("surface-A", 640, 480, new PresenterLifecycleCoordinator.Listener<String>() {
+            @Override public void onReady(String s, int w, int h, long g) { ready.incrementAndGet(); }
+            @Override public void onFailed(String s, String reason) { fail(reason); }
+        });
+        assertTrue(createEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        lifecycle.request(null, 0, 0, null);
+        allowCreate.countDown();
+        assertTrue(destroyed.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (lifecycle.state() != PresenterLifecycleCoordinator.State.IDLE
+                && System.nanoTime() < deadline) Thread.yield();
+
+        assertEquals(0, ready.get());
+        assertNotNull(made.get());
+        assertEquals(1, made.get().destroyCount.get());
+        assertEquals(PresenterLifecycleCoordinator.State.IDLE, lifecycle.state());
+        lifecycle.shutdown();
+        executor.shutdown();
+    }
+
+    @Test public void serviceShutdownDuringRetiringCannotCreateQueuedReplacement() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        AtomicInteger creations = new AtomicInteger();
+        AtomicReference<FakePresenter> first = new AtomicReference<>();
+        PresenterLifecycleCoordinator<String, FakePresenter> lifecycle =
+                new PresenterLifecycleCoordinator<>(executor, executor,
+                        (surface, width, height, generation, id) -> {
+                            creations.incrementAndGet();
+                            FakePresenter p = new FakePresenter();
+                            first.set(p);
+                            return p;
+                        }, message -> {});
+        lifecycle.request("surface-A", 640, 480, null);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
+                && System.nanoTime() < deadline) Thread.yield();
+        assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
+
+        lifecycle.request("surface-B", 800, 600, null);
+        FakePresenter retiring = first.get();
+        assertTrue(retiring.closeRequested.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        lifecycle.shutdown();
+        retiring.finishDestroy();
+
+        assertEquals(PresenterLifecycleCoordinator.State.STOPPED, lifecycle.state());
+        assertEquals("replacement must not be created after shutdown", 1, creations.get());
+        executor.shutdown();
+    }
+}
