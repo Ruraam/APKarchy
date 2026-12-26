@@ -7,6 +7,7 @@ on:
       - feat/g2-virtio-debai
       - fix/clean-k5-console-and-sigio
       - fix/guest-readiness-hostfs
+      - feat/permanent-apk-signing
   workflow_dispatch:
 
 permissions:
@@ -55,7 +56,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
@@ -219,6 +220,29 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
+      - name: Prepare permanent APK signing identity
+        env:
+          APKARCHY_KEYSTORE_BASE64: ${{ secrets.APKARCHY_KEYSTORE_BASE64 }}
+          APKARCHY_KEYSTORE_PASSWORD: ${{ secrets.APKARCHY_KEYSTORE_PASSWORD }}
+          APKARCHY_KEY_ALIAS: ${{ secrets.APKARCHY_KEY_ALIAS }}
+          APKARCHY_KEY_PASSWORD: ${{ secrets.APKARCHY_KEY_PASSWORD }}
+          APKARCHY_CERT_SHA256: ${{ vars.APKARCHY_CERT_SHA256 }}
+        run: |
+          set -Eeuo pipefail
+          for name in APKARCHY_KEYSTORE_BASE64 APKARCHY_KEYSTORE_PASSWORD APKARCHY_KEY_ALIAS APKARCHY_KEY_PASSWORD APKARCHY_CERT_SHA256; do
+            if [[ -z "${!name:-}" ]]; then echo "Missing required GitHub secret/variable: $name"; exit 1; fi
+          done
+          KEYSTORE="$RUNNER_TEMP/apkarchy-release.jks"
+          printf '%s' "$APKARCHY_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          echo "APKARCHY_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "APKARCHY_KEYSTORE_PASSWORD=$APKARCHY_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "APKARCHY_KEY_ALIAS=$APKARCHY_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "APKARCHY_KEY_PASSWORD=$APKARCHY_KEY_PASSWORD" >> "$GITHUB_ENV"
+          ACTUAL="$(keytool -list -v -keystore "$KEYSTORE" -storepass "$APKARCHY_KEYSTORE_PASSWORD" -alias "$APKARCHY_KEY_ALIAS" | awk -F': ' '/SHA256:/{gsub(":","",$2); print tolower($2); exit}')"
+          EXPECTED="$(printf '%s' "$APKARCHY_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test -n "$ACTUAL" && test "$ACTUAL" = "$EXPECTED" || { echo "APK signing certificate fingerprint mismatch"; exit 1; }
+          echo "APKARCHY_SIGNING_CERT_SHA256=$ACTUAL"
       - name: Run UML command contract tests
         env:
           ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
@@ -235,7 +259,10 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='dev.ruraam.apkarchy'"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" | tee apksigner-certificate.txt
+          ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' apksigner-certificate.txt | tr -d ':')"
+          EXPECTED_CERT="$(printf '%s' "${{ vars.APKARCHY_CERT_SHA256 }}" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test -n "$ACTUAL_CERT" && test "$ACTUAL_CERT" = "$EXPECTED_CERT" || { echo "APK signer does not match the permanent certificate"; exit 1; }
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/libuml(stub)?\.so'
           if [[ "${GITHUB_REF}" == refs/heads/feat/g2-virtio-debai || "${GITHUB_REF}" == refs/heads/fix/clean-k5-console-and-sigio || "${GITHUB_REF}" == refs/heads/fix/guest-readiness-hostfs ]]; then
             unzip -l "$APK" | grep -q 'lib/arm64-v8a/libuml-k5.so'
