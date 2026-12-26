@@ -18,6 +18,7 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         void onFailed(S surface, String reason);
     }
     interface Logger { void log(String message); }
+    interface Validator<S> { boolean isValid(S surface); }
 
     enum State { IDLE, CREATING, ACTIVE, RETIRING, STOPPED }
 
@@ -46,6 +47,7 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
     private final Executor executor;
     private final ExecutorService ownedExecutor;
     private final Factory<S, P> factory;
+    private final Validator<S> validator;
     private final Logger logger;
     private Request<S> pending;
     private P active;
@@ -56,10 +58,11 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
     private boolean stopped;
 
     PresenterLifecycleCoordinator(Executor executor, ExecutorService ownedExecutor,
-                                   Factory<S, P> factory, Logger logger) {
+                                   Factory<S, P> factory, Validator<S> validator, Logger logger) {
         this.executor = executor;
         this.ownedExecutor = ownedExecutor;
         this.factory = factory;
+        this.validator = validator;
         this.logger = logger;
     }
 
@@ -201,7 +204,8 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
 
         boolean publish;
         synchronized (lock) {
-            publish = !stopped && pending != null && pending.id == request.id;
+            publish = !stopped && pending != null && pending.id == request.id
+                    && validator.isValid(request.surface);
             if (publish) {
                 active = created;
                 pending = null;
