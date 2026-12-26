@@ -75,6 +75,7 @@ public final class UmlKernelCommandTest {
                 UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
                 java.util.Arrays.asList(
                         "systemd.mask=apkarchy-debai-agent.service",
+                        "systemd.unit=kernel-command-line.target",
 "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\"",
                         "systemd.run_success_action=poweroff",
                         "systemd.run_failure_action=poweroff"));
@@ -84,6 +85,7 @@ public final class UmlKernelCommandTest {
         assertTrue(result.command.contains("ncpus=4"));
         assertTrue(result.command.contains("seccomp=on"));
         assertTrue(result.command.contains("systemd.mask=apkarchy-debai-agent.service"));
+        assertTrue(result.command.contains("systemd.unit=kernel-command-line.target"));
         assertTrue(result.command.contains("systemd.run_success_action=poweroff"));
         assertTrue(result.command.contains("systemd.run_failure_action=poweroff"));
         assertTrue(result.command.stream().anyMatch(arg -> arg.contains("mount -t hostfs hostfs /mnt/apkarchy-hostfs")));
