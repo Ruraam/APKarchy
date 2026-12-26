@@ -103,13 +103,15 @@ public final class PresenterLifecycleCoordinatorTest {
             AtomicReference<FakePresenter> made) throws InterruptedException {
         if (destroyed.await(WAIT_SECONDS, TimeUnit.SECONDS)) return;
         FakePresenter presenter = made.get();
-        fail("Timed out waiting for abandoned Presenter destruction"
+        String diagnostic = "Timed out waiting for abandoned Presenter destruction"
                 + ", coordinatorState=" + lifecycle.state()
                 + ", ready=" + ready.get()
                 + ", made=" + (presenter != null)
                 + ", destroyCount=" + (presenter == null
                         ? "unavailable" : presenter.destroyCount.get())
-                + ", destroyedLatchCount=" + destroyed.getCount());
+                + ", destroyedLatchCount=" + destroyed.getCount();
+        System.err.println("APKARCHY_P3_TEST_DIAGNOSTIC " + diagnostic);
+        fail(diagnostic);
     }
 
     @Test public void blockedNativePostDoesNotBlockDetachAndDestroyWaitsForPost() throws Exception {
