@@ -20,11 +20,13 @@ public final class DebaiPresenterLifecycleContractTest {
 
     @Test public void closeAsyncNeverWaitsForPresentationWorker() throws Exception {
         String presenter = source("src/main/java/dev/ruraam/apkarchy/DebaiSurfacePresenter.java");
-        int close = presenter.indexOf("void closeAsync(Runnable completion)");
+        int close = presenter.indexOf("void closeAsync(Runnable completion, String dropReason)");
         int closeEnd = presenter.indexOf("@Override public void close()", close);
         String block = presenter.substring(close, closeEnd);
         assertTrue(close >= 0);
         assertTrue(block.contains("presentationThread.interrupt()"));
+        assertTrue("shutdown reason must be attached to queued-frame drops",
+                presenter.contains("reason=\" + closeDropReason"));
         assertFalse("closeAsync must not join the native presentation worker",
                 block.contains("presentationThread.join()"));
         assertTrue("nativeDestroy must precede completion notification",
