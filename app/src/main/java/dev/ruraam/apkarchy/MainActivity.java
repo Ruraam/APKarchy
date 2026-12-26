@@ -1,6 +1,7 @@
 package dev.ruraam.apkarchy;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -99,6 +100,21 @@ public final class MainActivity extends Activity {
             refresh();
         });
         root.addView(startK5);
+
+        Button patchRootfs = new Button(this);
+        patchRootfs.setText("Réparer le rootfs (sans téléchargement)");
+        patchRootfs.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Réparer le rootfs installé")
+                .setMessage("APKarchy va arrêter le système invité si nécessaire, démarrer une maintenance UML, retirer le garde de démarrage redondant de debai-wl-agent et vérifier le fichier. Le rootfs Btrfs existant sera modifié sur place. Aucun téléchargement ni remplacement de l’image.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Réparer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_PATCH_ROOTFS);
+                    startForegroundService(intent);
+                    followTail = true;
+                    refresh();
+                })
+                .show());
+        root.addView(patchRootfs);
 
         Button terminal = new Button(this);
         terminal.setText("Terminal invité");
