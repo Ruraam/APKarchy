@@ -106,14 +106,6 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         }
     }
 
-    P activePresenter() {
-        synchronized (lock) { return active; }
-    }
-
-    long publishedGeneration() {
-        synchronized (lock) { return publishedGeneration; }
-    }
-
     State state() {
         synchronized (lock) { return state; }
     }
@@ -173,15 +165,22 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         final Request<S> request;
         final long candidateGeneration;
         final long presenterId;
+        boolean stopBeforeCreate;
         synchronized (lock) {
             request = pending;
-            if (stopped || request == null) {
+            stopBeforeCreate = stopped || request == null;
+            if (stopBeforeCreate) {
                 state = stopped ? State.STOPPED : State.IDLE;
-                if (stopped) shutdownExecutor();
-                return;
+                candidateGeneration = -1;
+                presenterId = -1;
+            } else {
+                candidateGeneration = publishedGeneration + 1;
+                presenterId = ++presenterSequence;
             }
-            candidateGeneration = publishedGeneration + 1;
-            presenterId = ++presenterSequence;
+        }
+        if (stopBeforeCreate) {
+            if (stopped) shutdownExecutor();
+            return;
         }
 
         P created;
@@ -202,10 +201,11 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
             return;
         }
 
+        boolean surfaceValid = validator.isValid(request.surface);
         boolean publish;
         synchronized (lock) {
             publish = !stopped && pending != null && pending.id == request.id
-                    && validator.isValid(request.surface);
+                    && surfaceValid;
             if (publish) {
                 active = created;
                 pending = null;
