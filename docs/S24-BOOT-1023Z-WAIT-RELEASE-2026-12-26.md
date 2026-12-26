@@ -34,23 +34,22 @@ installé avant ce boot. L'absence d'erreur peut donc aussi bien être
 l'intermittence du défaut d'origine (complétion parasite consommée au
 premier poll, hypothèse 1 du diagnostic) qu'un effet du correctif.
 
-**Provenance confirmée par Rom le 2026-12-26 à 11:26 CET** : l'APK du
-run CI vert 51931288937 était bien installé avant ce boot (le chemin
-d'installation inchangé s'explique par la mise à jour en place, même
-versionCode 3). L'absence de ligne `wait release` vaut donc pour le
-noyau K5 reconstruit avec le driver filtré par séquence.
-
-Ce boot établit : agent démarré, transport ouvert, écoute Wayland,
-aucune erreur WAIT_RELEASE visible sur cette session avec le correctif.
-Il ne clôt pas encore la qualification : durée d'idle non mesurée et
-arrêt propre non montré dans le log transmis.
+**Correction de Rom le 2026-12-26 à 11:29 CET** : « Je n'avais pas mis
+à jour effectivement ». L'APK du run CI vert 51931288937 n'était donc
+**pas** installé pour ce boot ; c'est le même APK qu'au boot de
+04:01:10Z, comme le chemin d'installation identique le suggérait.
+L'absence de ligne `wait release` à 10:23:23Z, contre sa présence à
+04:01:10Z sur le même binaire, établit l'**intermittence** du défaut
+d'origine — cohérent avec l'hypothèse 1 du diagnostic (complétion
+parasite/périmée consommée au premier poll, pas à chaque boot). Elle
+ne dit rien du correctif filtré par séquence, pas encore testé sur
+matériel.
 
 ## Preuve encore requise (ordre de Rom)
 
-1. ~~Installer l'APK du run vert~~ — fait, confirmé par Rom.
-2. ~~Boot normal, quatre témoins agent~~ — prouvé à 10:23:23Z.
-3. Idle explicite d'au moins 60 s sans ligne `wait release`
-   (session en cours au prompt, ou nouveau boot chronométré).
+1. Installer l'APK issu du run 51931288937 (ou ultérieur).
+2. Boot normal sur le rootfs existant, quatre témoins agent.
+3. Idle explicite d'au moins 60 s sans ligne `wait release`.
 4. Arrêt propre `APKARCHY_PROCESS_EXIT=0` rapporté.
 5. Vrai client Wayland : connexion, surface, frame présentée,
    release/ACK sans erreur transport.
