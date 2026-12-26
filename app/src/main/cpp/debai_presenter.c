@@ -78,7 +78,7 @@ Java_dev_ruraam_apkarchy_DebaiSurfacePresenter_nativeCopyFrame(
             || sourceStride < width * 4 || (sourceStride & 3) != 0
             || (uint64_t) sourceStride * (uint64_t) height > MAX_FRAME_BYTES) return -EINVAL;
     jsize required = (jsize) ((uint64_t) sourceStride * (uint64_t) height);
-    if ((*env)->GetArrayLength(env, destination) != required) return -EINVAL;
+    if ((*env)->GetArrayLength(env, destination) < required) return -EINVAL;
     jbyte *target = (*env)->GetByteArrayElements(env, destination, NULL);
     if (target == NULL) return -ENOMEM;
     memcpy(target, source, (size_t) required);
@@ -97,7 +97,7 @@ Java_dev_ruraam_apkarchy_DebaiSurfacePresenter_nativePresent(
             || sourceStride < width * 4 || (sourceStride & 3) != 0
             || (uint64_t) sourceStride * (uint64_t) height > MAX_FRAME_BYTES) return -EINVAL;
     jsize required = (jsize) ((uint64_t) sourceStride * (uint64_t) height);
-    if ((*env)->GetArrayLength(env, pixels) != required) return -EINVAL;
+    if ((*env)->GetArrayLength(env, pixels) < required) return -EINVAL;
     jbyte *sourceBytes = (*env)->GetByteArrayElements(env, pixels, NULL);
     if (sourceBytes == NULL) return -ENOMEM;
 
