@@ -3,6 +3,7 @@ package dev.ruraam.apkarchy;
 import android.view.Surface;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -72,7 +73,7 @@ final class DebaiSurfacePresenter implements AutoCloseable {
         byte[] staging = null;
         boolean copied = false;
         try {
-            if (closed.get()) throw new IllegalStateException("Surface presenter is closed");
+            if (closed) throw new IllegalStateException("Surface presenter is closed");
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
             staging = acquire((int) layout.size);
             if (staging == null) {
@@ -139,23 +140,32 @@ final class DebaiSurfacePresenter implements AutoCloseable {
      */
     private byte[] acquire(int required) {
         synchronized (poolLock) {
+            if (closed) return null;
+            ArrayList<byte[]> undersized = new ArrayList<>();
             byte[] candidate;
             while ((candidate = pool.poll()) != null) {
-                if (candidate.length >= required) return candidate;
-                // Keep undersized buffers available while allocation budget remains.
-                if (!pool.offer(candidate)) {
-                    allocatedBuffers--;
+                if (candidate.length >= required) {
+                    for (byte[] spare : undersized) {
+                        if (!pool.offer(spare)) allocatedBuffers--;
+                    }
+                    return candidate;
                 }
+                undersized.add(candidate);
+            }
+
+            // Restore mismatched buffers before deciding whether to allocate/evict.
+            for (byte[] spare : undersized) {
+                if (!pool.offer(spare)) allocatedBuffers--;
             }
             if (allocatedBuffers < MAX_STAGING_ALLOCATIONS) {
                 allocatedBuffers++;
                 return new byte[required];
             }
+
             // All three allocations exist; replace one idle undersized buffer.
             candidate = pool.poll();
             if (candidate != null) {
-                allocatedBuffers--;
-                allocatedBuffers++;
+                // Allocation count stays constant: one idle array is replaced.
                 return new byte[required];
             }
             return null;
