@@ -110,8 +110,9 @@ public final class UmlService extends Service {
     }
 
     public void detachPresentationSurface(long generation) {
-        if (presenterLifecycle.publishedGeneration() != generation
-                || presenterLifecycle.activePresenter() == null) return;
+        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                presenterLifecycle.snapshot();
+        if (snapshot == null || snapshot.generation != generation) return;
         presenterLifecycle.request(null, 0, 0, null);
     }
 
@@ -331,8 +332,11 @@ public final class UmlService extends Service {
                     active.releaseSlot(slotId, frameSequence);
                 }, new DebaiMemoryBridge.FrameListener() {
                     @Override public void onFrame(DebaiMemoryBridge.Frame frame) {
-                        DebaiSurfacePresenter presenter = presenterLifecycle.activePresenter();
-                        long generation = presenterLifecycle.publishedGeneration();
+                        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                                presenterLifecycle.snapshot();
+                        DebaiSurfacePresenter presenter = snapshot == null ? null : snapshot.presenter;
+                        long generation = snapshot == null
+                                ? presenterLifecycle.publishedGeneration() : snapshot.generation;
                         if (presenter == null) {
                             appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                     + frame.layout.slotId + " seq=" + frame.frameSequence
