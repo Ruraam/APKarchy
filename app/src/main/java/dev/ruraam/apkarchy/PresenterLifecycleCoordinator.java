@@ -106,6 +106,10 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         }
     }
 
+    long publishedGeneration() {
+        synchronized (lock) { return publishedGeneration; }
+    }
+
     State state() {
         synchronized (lock) { return state; }
     }
