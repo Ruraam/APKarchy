@@ -123,7 +123,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             if (closed || generation != presenterGeneration) {
                 recycle(staging);
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
-                        + " generation=" + generation + " reason=presenter-invalidated");
+                        + " generation=" + generation + " reason="
+                        + (closed ? closeDropReason : "presenter-invalidated"));
                 return;
             }
             if (!pending.offer(next)) {
@@ -210,8 +211,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     synchronized (presentationLock) {
                         if (closed || frame.generation != presenterGeneration) {
                             log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
-                                    + " generation=" + frame.generation
-                                    + " reason=presenter-invalidated-before-post");
+                                    + " generation=" + frame.generation + " reason="
+                                    + (closed ? closeDropReason : "presenter-invalidated-before-post"));
                             continue;
                         }
                         status = nativePresent(nativeHandle, frame.pixels,
