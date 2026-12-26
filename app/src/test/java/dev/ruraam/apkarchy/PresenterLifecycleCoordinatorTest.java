@@ -139,7 +139,7 @@ public final class PresenterLifecycleCoordinatorTest {
         assertNotNull(replacement.get());
         assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
         lifecycle.shutdown();
-        executor.shutdown();
+        assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
     }
 
     @Test public void detachDuringCreatingNeverPublishesCreatedPresenter() throws Exception {
@@ -187,7 +187,7 @@ public final class PresenterLifecycleCoordinatorTest {
         assertEquals(1, made.get().destroyCount.get());
         assertEquals(PresenterLifecycleCoordinator.State.IDLE, lifecycle.state());
         lifecycle.shutdown();
-        executor.shutdown();
+        assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
     }
 
 
@@ -251,7 +251,7 @@ public final class PresenterLifecycleCoordinatorTest {
         assertNotEquals("each native Presenter instance has a unique diagnostic identity",
                 presenterIds.get(0), presenterIds.get(1));
         lifecycle.shutdown();
-        executor.shutdown();
+        assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
     }
 
     @Test public void serviceShutdownDuringRetiringCannotCreateQueuedReplacement() throws Exception {
@@ -280,6 +280,6 @@ public final class PresenterLifecycleCoordinatorTest {
 
         assertEquals(PresenterLifecycleCoordinator.State.STOPPED, lifecycle.state());
         assertEquals("replacement must not be created after shutdown", 1, creations.get());
-        executor.shutdown();
+        assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
     }
 }
