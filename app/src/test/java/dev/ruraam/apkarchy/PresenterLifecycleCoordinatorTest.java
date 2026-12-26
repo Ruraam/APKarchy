@@ -2,6 +2,9 @@ package dev.ruraam.apkarchy;
 
 import org.junit.Test;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,7 +25,7 @@ public final class PresenterLifecycleCoordinatorTest {
         volatile boolean autoDestroy;
         final AtomicInteger destroyCount = new AtomicInteger();
 
-        @Override public void closeAsync(Runnable callback) {
+        @Override public void closeAsync(Runnable callback, String dropReason) {
             completion = callback;
             closeRequested.countDown();
             if (autoDestroy) finishDestroy();
@@ -33,6 +36,22 @@ public final class PresenterLifecycleCoordinatorTest {
             destroyed.countDown();
             Runnable callback = completion;
             if (callback != null) callback.run();
+        }
+    }
+
+    private static final class QueuedFramePresenter extends FakePresenter {
+        final ArrayDeque<Long> queuedFrames = new ArrayDeque<>();
+        final List<String> events = new ArrayList<>();
+        final AtomicInteger posts = new AtomicInteger();
+
+        @Override public void closeAsync(Runnable callback, String dropReason) {
+            while (!queuedFrames.isEmpty()) {
+                long sequence = queuedFrames.removeFirst();
+                events.add("APKARCHY_PRESENT_DROPPED seq=" + sequence
+                        + " reason=" + dropReason);
+            }
+            super.closeAsync(callback, dropReason);
+            finishDestroy();
         }
     }
 
@@ -52,8 +71,8 @@ public final class PresenterLifecycleCoordinatorTest {
             worker.start();
         }
 
-        @Override public void closeAsync(Runnable callback) {
-            super.closeAsync(callback);
+        @Override public void closeAsync(Runnable callback, String dropReason) {
+            super.closeAsync(callback, dropReason);
             closeReturned.countDown();
         }
     }
@@ -195,8 +214,8 @@ public final class PresenterLifecycleCoordinatorTest {
                                 throw new IllegalStateException(e);
                             }
                             FakePresenter p = new FakePresenter() {
-                                @Override public void closeAsync(Runnable callback) {
-                                    super.closeAsync(callback);
+                                @Override public void closeAsync(Runnable callback, String dropReason) {
+                                    super.closeAsync(callback, dropReason);
                                     finishDestroy();
                                     abandonedDestroyed.countDown();
                                 }
@@ -248,8 +267,8 @@ public final class PresenterLifecycleCoordinatorTest {
                                 }
                             }
                             FakePresenter p = new FakePresenter() {
-                                @Override public void closeAsync(Runnable callback) {
-                                    super.closeAsync(callback);
+                                @Override public void closeAsync(Runnable callback, String dropReason) {
+                                    super.closeAsync(callback, dropReason);
                                     finishDestroy();
                                 }
                             };
@@ -291,6 +310,30 @@ public final class PresenterLifecycleCoordinatorTest {
         assertNotEquals("each native Presenter instance has a unique diagnostic identity",
                 presenterIds.get(0), presenterIds.get(1));
         lifecycle.shutdown();
+        assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    @Test public void umlShutdownDropsQueuedFrameWithoutPostingAndDestroysPresenterOnce()
+            throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        QueuedFramePresenter queued = new QueuedFramePresenter();
+        PresenterLifecycleCoordinator<String, QueuedFramePresenter> lifecycle =
+                new PresenterLifecycleCoordinator<>(executor, executor,
+                        (surface, width, height, generation, id) -> queued,
+                        surface -> true, message -> {}, () -> {});
+        lifecycle.request("surface-A", 640, 480, null);
+        awaitState(lifecycle, PresenterLifecycleCoordinator.State.ACTIVE);
+
+        queued.queuedFrames.addLast(4242L);
+        lifecycle.shutdown();
+
+        assertEquals("shutdown must not post a final frozen frame", 0, queued.posts.get());
+        assertTrue("queued frame must be removed", queued.queuedFrames.isEmpty());
+        assertEquals(1, queued.events.size());
+        assertEquals("APKARCHY_PRESENT_DROPPED seq=4242 reason=uml-guest-stopped",
+                queued.events.get(0));
+        assertEquals(1, queued.destroyCount.get());
+        assertEquals(PresenterLifecycleCoordinator.State.STOPPED, lifecycle.state());
         assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
     }
 
