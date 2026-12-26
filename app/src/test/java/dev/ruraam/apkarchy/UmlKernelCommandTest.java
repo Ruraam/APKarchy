@@ -75,7 +75,7 @@ public final class UmlKernelCommandTest {
                 UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
                 java.util.Arrays.asList(
                         "systemd.mask=apkarchy-debai-agent.service",
-                        "systemd.run=\\\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\\\"",
+"systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\"",
                         "systemd.run_success_action=poweroff",
                         "systemd.run_failure_action=poweroff"));
         UmlKernelCommand.Result result = UmlKernelCommand.create(withRun);
