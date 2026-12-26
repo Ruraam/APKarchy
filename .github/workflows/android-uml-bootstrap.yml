@@ -72,7 +72,7 @@ jobs:
           grep -Fq 'dev_warn_ratelimited' "$DRIVER_PATCH"
           grep -Fq 'return -ETIMEDOUT;' "$DRIVER_PATCH"
           grep -Fq 'return -EPROTO;' "$DRIVER_PATCH"
-      # Reuse the verified K5 binary for APK-only builds. Bump k5-r1 in the
+      # Reuse the verified K5 binary for APK-only builds. Bump k5-r2 in the
       # cache key when the K5 build recipe changes.
       - name: Restore verified K5 kernel build
         id: k5-cache
@@ -87,7 +87,7 @@ jobs:
             K5.config
             uml-binaries-K5.sha256
             apkarchy-k5-payload.sha256
-          key: apkarchy-k5-r1-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-7dd61861b7503072c75d73bda4a21e370285d424-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
+          key: apkarchy-k5-r2-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-7dd61861b7503072c75d73bda4a21e370285d424-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
       - name: Checkout pinned K5 kernel source
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -125,6 +125,14 @@ jobs:
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
           # Keep the K5 build configuration aligned with .github/workflows/uml-kernel.yml.
           ../reference/debai/scripts/uml-kernel-variant.sh K5 .
+          git apply --check ../patches/uml/debai-wl-remove-aware-instrumentation.patch
+          git apply ../patches/uml/debai-wl-remove-aware-instrumentation.patch
+          grep -Fq 'READ_ONCE(d->completion.done) ||' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'READ_ONCE(d->removed)' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'wake_up_all(&d->wait)' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'completion diagnostic cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=%u left=%ld' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'request aborted on device removal' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'return -EPROTO;' drivers/virtio/virtio_debai_wl.c
           scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
           # K5 enables the required runtime features and DebAI VirtIO support:
           # Btrfs, OverlayFS, cgroups/namespaces and DebAI VirtIO; ZRAM is
@@ -226,7 +234,7 @@ jobs:
             echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@7dd61861b7503072c75d73bda4a21e370285d424"
             sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
-            sha256sum patches/uml/defer-sigio-irq-free.patch
+            sha256sum patches/uml/defer-sigio-irq-free.patch patches/uml/debai-wl-remove-aware-instrumentation.patch
             cat uml-binaries-K5.sha256
             cat apkarchy-k5-payload.sha256
             sha256sum K5.config

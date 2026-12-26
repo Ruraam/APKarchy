@@ -1,0 +1,78 @@
+diff --git a/drivers/virtio/virtio_debai_wl.c b/drivers/virtio/virtio_debai_wl.c
+--- a/drivers/virtio/virtio_debai_wl.c
++++ b/drivers/virtio/virtio_debai_wl.c
+@@ -176,6 +176,6 @@ static int debwl_send_locked(struct debwl *d, struct debwl_hdr *hdr,
+ 	int ret;
+ 
+-	if (d->failed || virtqueue_is_broken(d->ctrl))
++	if (READ_ONCE(d->removed) || d->failed || virtqueue_is_broken(d->ctrl))
+ 		return -ENODEV;
+ 	msg = kvmalloc(len, GFP_KERNEL);
+ 	if (!msg)
+@@ -190,6 +190,10 @@ static int debwl_send_locked(struct debwl *d, struct debwl_hdr *hdr,
+ 	ktime_t start;
+ 	long left;
+ 	int ret;
++	u64 expected_seq = 0, observed_seq = 0;
++	u32 observed_magic = 0;
++	bool completion_done = false;
++	bool removed = false;
+ 
+ 	if (READ_ONCE(d->removed) || d->failed || virtqueue_is_broken(d->ctrl))
+ 		return -ENODEV;
+@@ -208,9 +212,28 @@ static int debwl_send_locked(struct debwl *d, struct debwl_hdr *hdr,
+ 	d->stats.sends++;
+ 	left = wait_event_interruptible_timeout(d->wait,
+-					       READ_ONCE(d->completion.done),
++					       READ_ONCE(d->completion.done) ||
++					       READ_ONCE(d->removed),
+ 					       DEBWL_TIMEOUT);
+ 	*latency = ktime_to_ns(ktime_sub(ktime_get(), start));
+ 	spin_lock(&d->lock);
++	removed = READ_ONCE(d->removed);
++	expected_seq = d->completion.expected_seq;
++	completion_done = d->completion.done;
++	observed_magic = d->completion.value.magic;
++	observed_seq = d->completion.value.seq;
++	if (removed) {
++		if (expected_seq == msg->seq) {
++			d->completion.expected_seq = 0;
++			d->completion.done = false;
++		}
++		spin_unlock(&d->lock);
++		dev_warn_ratelimited(&d->vdev->dev,
++			"debai-wl: request aborted on device removal cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=%u left=%ld\n",
++			msg->cmd, (unsigned long long)expected_seq,
++			(unsigned long long)observed_seq, observed_magic,
++			removed, left);
++		return -ENODEV;
++	}
+ 	if (d->completion.done &&
+ 	    debwl_completion_matches(&d->completion.value, msg->seq)) {
+ 		*done = d->completion.value;
+@@ -226,4 +249,11 @@ static int debwl_send_locked(struct debwl *d, struct debwl_hdr *hdr,
+ 		d->completion.expected_seq = 0;
+ 	spin_unlock(&d->lock);
++	if (left <= 0 || !completion_done ||
++	    observed_magic != DEBWL_DONE_MAGIC || observed_seq != msg->seq)
++		dev_warn_ratelimited(&d->vdev->dev,
++			"debai-wl: completion diagnostic cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=%u left=%ld\n",
++			msg->cmd, (unsigned long long)expected_seq,
++			(unsigned long long)observed_seq, observed_magic,
++			removed, left);
+ 	if (left == 0) {
+ 		d->stats.timeouts++;
+@@ -283,2 +312,2 @@ static long debwl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+-	if (d->removed)
++	if (READ_ONCE(d->removed))
+ 		return -ENODEV;
+@@ -543,5 +572,8 @@ static void debwl_remove(struct virtio_device *vdev)
+ 	if (!d)
+ 		return;
+-	d->removed = true;
++	spin_lock(&d->lock);
++	WRITE_ONCE(d->removed, true);
++	spin_unlock(&d->lock);
++	wake_up_all(&d->wait);
+ 	misc_deregister(&d->misc);
+ 	virtio_break_device(vdev);
