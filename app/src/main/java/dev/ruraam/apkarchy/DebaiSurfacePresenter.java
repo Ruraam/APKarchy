@@ -72,6 +72,8 @@ final class DebaiSurfacePresenter implements AutoCloseable {
             if (closed.get()) throw new IllegalStateException("Surface presenter is closed");
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
             staging = acquire((int) layout.size);
+            log("APKARCHY_PRESENT_COPY_BEGIN seq=" + frame.frameSequence
+                    + " generation=" + generation + " bytes=" + layout.size);
             int status = nativeCopyFrame(frame.mappedAddress(), staging,
                     layout.width, layout.height, layout.stride);
             if (status != 0) throw new IOException("Guest-to-staging copy failed: " + status);
@@ -164,7 +166,11 @@ final class DebaiSurfacePresenter implements AutoCloseable {
             }
         } finally {
             StagedFrame frame;
-            while ((frame = pending.poll()) != null) recycle(frame.pixels);
+            while ((frame = pending.poll()) != null) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
+                        + " generation=" + frame.generation + " reason=presenter-closed");
+                recycle(frame.pixels);
+            }
             nativeDestroy(nativeHandle);
         }
     }
@@ -176,7 +182,6 @@ final class DebaiSurfacePresenter implements AutoCloseable {
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
         presentationThread.interrupt();
-        pending.clear();
         pool.clear();
     }
 
