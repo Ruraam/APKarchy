@@ -81,7 +81,7 @@ public final class UmlService extends Service {
             throw new IllegalArgumentException("A valid presentation Surface is required");
         }
         synchronized (presentationLock) {
-            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(surface, width, height);
+            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(surface, width, height, line -> appendLogLine(logFile(), line));
             DebaiSurfacePresenter previous = surfacePresenter;
             surfacePresenter = replacement;
             presentationSurface = surface;
@@ -97,8 +97,8 @@ public final class UmlService extends Service {
         synchronized (presentationLock) {
             if (generation != surfaceGeneration || surfacePresenter == null
                     || presentationSurface == null || !presentationSurface.isValid()) return;
-            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(
-                    presentationSurface, width, height);
+            DebaiSurfacePresenter replacement = new DebaiSurfacePresenter(presentationSurface, width, height,
+                    line -> appendLogLine(logFile(), line));
             DebaiSurfacePresenter previous = surfacePresenter;
             surfacePresenter = replacement;
             appendLogLine(logFile(), "APKARCHY_SURFACE_RESIZED generation=" + generation
