@@ -9,7 +9,7 @@ import java.util.concurrent.RejectedExecutionException;
  * All logging and listener callbacks occur outside the internal monitor.
  */
 final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordinator.Presenter> {
-    interface Presenter { void closeAsync(Runnable completion); }
+    interface Presenter { void closeAsync(Runnable completion, String dropReason); }
     interface Factory<S, P> {
         P create(S surface, int width, int height, long generation, long presenterId);
     }
@@ -98,7 +98,8 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         log(event);
         if (retire != null) {
             final long id = retireId;
-            retire.closeAsync(() -> retired(id));
+            retire.closeAsync(() -> retired(id),
+                    surface == null ? "surface-detached" : "surface-replaced");
         } else {
             scheduleCreation();
         }
@@ -139,7 +140,7 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         log("APKARCHY_PRESENTER_SERVICE_STOP state=" + state());
         if (retire != null) {
             final long id = retireId;
-            retire.closeAsync(() -> retired(id));
+            retire.closeAsync(() -> retired(id), "uml-guest-stopped");
         } else if (shutdownNow) {
             shutdownExecutor();
         }
@@ -224,7 +225,9 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
                     + presenterId + " error=" + e);
         }
         boolean publish;
+        boolean serviceStopped;
         synchronized (lock) {
+            serviceStopped = stopped;
             publish = !stopped && pending != null && pending.id == request.id
                     && surfaceValid;
             if (publish) {
@@ -246,7 +249,8 @@ final class PresenterLifecycleCoordinator<S, P extends PresenterLifecycleCoordin
         } else {
             log("APKARCHY_PRESENTER_CREATE_ABANDONED presenter_id=" + presenterId
                     + " request=" + request.id + " reason=stale-or-service-stopped");
-            created.closeAsync(() -> retired(presenterId));
+            created.closeAsync(() -> retired(presenterId),
+                    serviceStopped ? "uml-guest-stopped" : "request-superseded");
         }
     }
 
