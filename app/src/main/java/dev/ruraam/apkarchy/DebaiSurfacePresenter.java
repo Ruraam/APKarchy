@@ -30,6 +30,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
     private final Object poolLock = new Object();
     private final Object queueLock = new Object();
     private volatile boolean closed;
+    private volatile String closeDropReason = "presenter-closed";
     private int allocatedBuffers;
     private final Thread presentationThread;
     private final Object closeCallbackLock = new Object();
@@ -251,7 +252,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
-                        + " generation=" + frame.generation + " reason=presenter-closed");
+                        + " generation=" + frame.generation + " reason=" + closeDropReason);
                 recycle(frame.pixels);
             }
             try {
@@ -282,7 +283,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
      * Completion is reported only after the presentation worker has executed
      * nativeDestroy(). The callback may run on the presentation thread.
      */
-    @Override public void closeAsync(Runnable completion) {
+    @Override public void closeAsync(Runnable completion, String dropReason) {
         boolean initiate = false;
         boolean completeNow = false;
         synchronized (closeCallbackLock) {
@@ -291,6 +292,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             } else {
                 if (completion != null) closeCallbacks.add(completion);
                 if (!closed) {
+                    closeDropReason = (dropReason == null || dropReason.isEmpty())
+                            ? "presenter-closed" : dropReason;
                     closed = true;
                     initiate = true;
                 }
@@ -305,7 +308,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
-                        + " generation=" + frame.generation + " reason=presenter-closed");
+                        + " generation=" + frame.generation + " reason=" + closeDropReason);
                 recycle(frame.pixels);
             }
         }
@@ -317,7 +320,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
     }
 
     @Override public void close() {
-        closeAsync(null);
+        closeAsync(null, "presenter-closed");
     }
 
     private static native long nativeCreate(Surface surface, int width, int height);
