@@ -35,6 +35,11 @@ done
 kill -TERM "$pid"
 wait "$pid" || true
 pid=''
+if grep -Eiq 'protocol error|unknown id=|unknown object' "$work/agent.log"; then
+  echo 'WAYLAND_PROBE_INTEGRATION_FAIL agent reported a Wayland protocol/object-lifecycle error' >&2
+  cat "$work/agent.log" >&2
+  exit 1
+fi
 grep -Fq 'APKARCHY_WL_PROBE_GLOBAL name=wl_compositor' "$work/client.log"
 grep -Fq 'APKARCHY_WL_PROBE_GLOBAL name=wl_shm' "$work/client.log"
 grep -Fq 'APKARCHY_WL_PROBE_SURFACE id=5 buffer=7 size=64x64' "$work/client.log"
