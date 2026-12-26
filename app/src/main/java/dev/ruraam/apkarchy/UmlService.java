@@ -275,9 +275,6 @@ public final class UmlService extends Service {
             File guest = ensureGuestImage();
             File runtime = new File(getFilesDir(), "uml-runtime");
             resetHostfs(runtime);
-            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
-                stageWaylandProbe(new File(runtime, "hostfs"), log);
-            }
             requireBtrfs(guest);
 
             String vhostSocket = null;
@@ -331,6 +328,12 @@ public final class UmlService extends Service {
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log,
                     kernelVariant, vhostSocket));
+
+            // UmlKernelCommand.create() deliberately requires an empty hostfs. Stage
+            // optional K5 tools only after that contract has been checked, but before UML starts.
+            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+                stageWaylandProbe(command.hostfsDir, log);
+            }
 
             StringBuilder prelude = new StringBuilder();
             prelude.append("APKARCHY_SESSION_START utc=").append(utcNow()).append('\n');
