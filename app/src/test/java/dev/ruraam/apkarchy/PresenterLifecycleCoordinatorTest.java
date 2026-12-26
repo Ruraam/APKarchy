@@ -98,9 +98,17 @@ public final class PresenterLifecycleCoordinatorTest {
     @Test public void blockedNativePostDoesNotBlockDetachAndDestroyWaitsForPost() throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         BlockingPostPresenter backend = new BlockingPostPresenter();
-        PresenterLifecycleCoordinator<String, BlockingPostPresenter> lifecycle =
+        AtomicInteger creations = new AtomicInteger();
+        AtomicReference<FakePresenter> replacement = new AtomicReference<>();
+        PresenterLifecycleCoordinator<String, FakePresenter> lifecycle =
                 new PresenterLifecycleCoordinator<>(executor, executor,
-                        (s, w, h, g, id) -> backend, message -> {});
+                        (s, w, h, g, id) -> {
+                            if (creations.incrementAndGet() == 1) return backend;
+                            FakePresenter next = new FakePresenter();
+                            next.autoDestroy = true;
+                            replacement.set(next);
+                            return next;
+                        }, message -> {});
         lifecycle.request("surface-A", 640, 480, null);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
@@ -117,11 +125,18 @@ public final class PresenterLifecycleCoordinatorTest {
         assertTrue(backend.closeReturned.await(WAIT_SECONDS, TimeUnit.SECONDS));
         assertEquals(PresenterLifecycleCoordinator.State.RETIRING, lifecycle.state());
         assertEquals(1L, backend.destroyed.getCount());
+        lifecycle.request("surface-B", 800, 600, null);
+        assertEquals("replacement creation must wait for nativeDestroy", 1, creations.get());
 
         backend.releasePost.countDown();
         assertTrue(backend.destroyed.await(WAIT_SECONDS, TimeUnit.SECONDS));
+        long replacementDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
+                && System.nanoTime() < replacementDeadline) Thread.yield();
         assertEquals(1, backend.destroyCount.get());
-        assertEquals(PresenterLifecycleCoordinator.State.IDLE, lifecycle.state());
+        assertEquals(2, creations.get());
+        assertNotNull(replacement.get());
+        assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
         lifecycle.shutdown();
         executor.shutdown();
     }
