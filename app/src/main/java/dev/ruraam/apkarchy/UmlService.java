@@ -583,16 +583,22 @@ public final class UmlService extends Service {
                     + "! grep -q '^ConditionKernelCommandLine=' \"$UNIT\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_CONDITION_REMAINS; exit 22; }\n"
                     + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_NOT_ENABLED; exit 23; }\n"
                     + "sync\n"
-                    + "echo APKARCHY_ROOTFS_PATCH_OK\n";
+                    + "echo APKARCHY_ROOTFS_PATCH_OK\n"
+                    + "echo APKARCHY_MAINTENANCE_SHUTDOWN_REQUESTED=poweroff\n"
+                    + "exec /usr/bin/systemctl poweroff --force --force\n";
             try (OutputStream stdin = maintenance.getOutputStream()) {
                 stdin.write(script.getBytes(StandardCharsets.UTF_8));
                 stdin.flush();
             }
-            boolean exited = maintenance.waitFor(45, java.util.concurrent.TimeUnit.SECONDS);
+            boolean exited = maintenance.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
             if (!exited) {
+                appendLogLine(log, "APKARCHY_MAINTENANCE_GRACEFUL_SHUTDOWN_TIMEOUT=1");
                 maintenance.destroy();
-                if (!maintenance.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) maintenance.destroyForcibly();
-                throw new IllegalStateException("Maintenance UML timeout; rootfs patch result is unconfirmed.");
+                if (!maintenance.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    appendLogLine(log, "APKARCHY_MAINTENANCE_FORCED_TERMINATION=1");
+                    maintenance.destroyForcibly();
+                }
+                throw new IllegalStateException("Maintenance UML did not power off cleanly; forced termination fallback used and shutdown must be treated as unclean.");
             }
             reader.join(3000L);
             byte[] patchLogBytes = Files.readAllBytes(log.toPath());
@@ -601,6 +607,10 @@ public final class UmlService extends Service {
             if (!output.contains("APKARCHY_ROOTFS_PATCH_OK")) {
                 throw new IllegalStateException("Maintenance script did not confirm the patch. Exit=" + maintenance.exitValue());
             }
+            if (!output.contains("APKARCHY_MAINTENANCE_SHUTDOWN_REQUESTED=poweroff")) {
+                throw new IllegalStateException("Patch marker exists but graceful maintenance shutdown was not requested.");
+            }
+            appendLogLine(log, "APKARCHY_MAINTENANCE_POWERED_OFF=1");
             appendLogLine(log, "APKARCHY_ROOTFS_PATCH_VERIFIED=1");
             appendLogLine(log, "APKARCHY_ROOTFS_PATCH_SHA256_MARKER_UNCHANGED=" + installed);
             setState("rootfs-patched");
