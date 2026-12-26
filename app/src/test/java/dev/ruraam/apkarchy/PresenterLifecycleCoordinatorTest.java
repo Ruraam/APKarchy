@@ -82,18 +82,23 @@ public final class PresenterLifecycleCoordinatorTest {
         }
 
         void awaitState(PresenterLifecycleCoordinator.State expected) throws Exception {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-            while (System.nanoTime() < deadline) {
-                if (lifecycle.state() == expected) return;
-                Thread.yield();
-            }
-            fail("Timed out waiting for state " + expected + ", got " + lifecycle.state());
+            PresenterLifecycleCoordinatorTest.awaitState(lifecycle, expected);
         }
 
         void close() {
             lifecycle.shutdown();
             executor.shutdown();
         }
+    }
+
+    private static void awaitState(
+            PresenterLifecycleCoordinator<String, FakePresenter> lifecycle,
+            PresenterLifecycleCoordinator.State expected) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (lifecycle.state() != expected && System.nanoTime() < deadline) {
+            TimeUnit.MILLISECONDS.sleep(10);
+        }
+        assertEquals("Timed out waiting for coordinator state", expected, lifecycle.state());
     }
 
     private static void awaitDestroyOrFail(
@@ -129,10 +134,7 @@ public final class PresenterLifecycleCoordinatorTest {
                             return next;
                         }, surface -> true, message -> {}, () -> {});
         lifecycle.request("surface-A", 640, 480, null);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-        while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
-                && System.nanoTime() < deadline) Thread.yield();
-        assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
+        awaitState(lifecycle, PresenterLifecycleCoordinator.State.ACTIVE);
 
         backend.startBlockedPost();
         assertTrue(backend.postEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
@@ -166,9 +168,7 @@ public final class PresenterLifecycleCoordinatorTest {
 
         backend.releasePost.countDown();
         assertTrue(backend.destroyed.await(WAIT_SECONDS, TimeUnit.SECONDS));
-        long replacementDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-        while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
-                && System.nanoTime() < replacementDeadline) Thread.yield();
+        awaitState(lifecycle, PresenterLifecycleCoordinator.State.ACTIVE);
         assertEquals(1, backend.destroyCount.get());
         assertEquals(2, creations.get());
         assertNotNull(replacement.get());
@@ -212,9 +212,7 @@ public final class PresenterLifecycleCoordinatorTest {
         lifecycle.request(null, 0, 0, null);
         allowCreate.countDown();
         awaitDestroyOrFail(abandonedDestroyed, lifecycle, ready, made);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-        while (lifecycle.state() != PresenterLifecycleCoordinator.State.IDLE
-                && System.nanoTime() < deadline) Thread.yield();
+        awaitState(lifecycle, PresenterLifecycleCoordinator.State.IDLE);
 
         assertEquals(0, ready.get());
         assertNotNull(made.get());
@@ -234,6 +232,7 @@ public final class PresenterLifecycleCoordinatorTest {
         java.util.List<Long> generations = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.List<Long> presenterIds = new java.util.concurrent.CopyOnWriteArrayList<>();
         AtomicReference<String> publishedSurface = new AtomicReference<>();
+        CountDownLatch surfaceCPublished = new CountDownLatch(1);
         PresenterLifecycleCoordinator<String, FakePresenter> lifecycle =
                 new PresenterLifecycleCoordinator<>(executor, executor,
                         (surface, width, height, generation, id) -> {
@@ -268,14 +267,21 @@ public final class PresenterLifecycleCoordinatorTest {
                 new PresenterLifecycleCoordinator.Listener<String>() {
                     @Override public void onReady(String s, int w, int h, long g) {
                         ready.incrementAndGet(); publishedSurface.set(s);
+                        if ("surface-C".equals(s)) surfaceCPublished.countDown();
                     }
                     @Override public void onFailed(String s, String reason) { fail(reason); }
                 });
         allowFirstCreate.countDown();
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-        while ((lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
-                || ready.get() == 0) && System.nanoTime() < deadline) Thread.yield();
+        if (!surfaceCPublished.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+            String diagnostic = "Timed out waiting for surface-C onReady"
+                    + ", coordinatorState=" + lifecycle.state()
+                    + ", ready=" + ready.get()
+                    + ", publishedSurface=" + publishedSurface.get()
+                    + ", creations=" + creations.get();
+            System.err.println("APKARCHY_P3_TEST_DIAGNOSTIC " + diagnostic);
+            fail(diagnostic);
+        }
         assertEquals(PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
         assertEquals("surface-C", publishedSurface.get());
         assertEquals(1, ready.get());
