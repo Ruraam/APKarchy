@@ -15,7 +15,7 @@ import static org.junit.Assert.*;
 public final class PresenterLifecycleCoordinatorTest {
     private static final long WAIT_SECONDS = 3;
 
-    private static final class FakePresenter implements PresenterLifecycleCoordinator.Presenter {
+    private static class FakePresenter implements PresenterLifecycleCoordinator.Presenter {
         final CountDownLatch closeRequested = new CountDownLatch(1);
         final CountDownLatch destroyed = new CountDownLatch(1);
         volatile Runnable completion;
