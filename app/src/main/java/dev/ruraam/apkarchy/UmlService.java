@@ -38,7 +38,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
-    public static final String ACTION_START_K5 = "dev.ruraam.apkarchy.action.START_K5";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
     public static final String ACTION_PATCH_ROOTFS = "dev.ruraam.apkarchy.action.PATCH_ROOTFS";
     static final String PREFS = "uml-runtime";
@@ -205,8 +204,7 @@ public final class UmlService extends Service {
             return START_NOT_STICKY;
         }
         stopRequested = false;
-        final String kernelVariant = ACTION_START_K5.equals(action)
-                ? UmlKernelCommand.KERNEL_K5 : UmlKernelCommand.KERNEL_K3;
+        final String kernelVariant = UmlKernelCommand.KERNEL_K5;
         startForegroundCompat();
         setState("starting");
         worker.execute(() -> startGuest(startId, kernelVariant));
