@@ -44,7 +44,7 @@ public final class DebaiPresenterLifecycleContractTest {
     @Test public void serviceDelegatesLifecycleWithoutFileIoUnderTransitionMonitor() throws Exception {
         String service = source("src/main/java/dev/ruraam/apkarchy/UmlService.java");
         assertTrue(service.contains("presenterLifecycle.request(surface, width, height"));
-        assertTrue(service.contains("presenterLifecycle.activePresenter()"));
+        assertTrue(service.contains("presenterLifecycle.snapshot()"));
         assertTrue(service.contains("presenterLifecycle.shutdown()"));
         assertFalse(service.contains("synchronized (presentationLock)"));
         assertFalse(service.contains("appendLogLine(logFile(), \"APKARCHY_PRESENTER"));
