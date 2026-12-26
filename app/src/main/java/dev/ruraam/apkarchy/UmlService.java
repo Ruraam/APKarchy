@@ -557,13 +557,13 @@ public final class UmlService extends Service {
             resetHostfs(runtime);
             File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
 
-            // systemd.run executes after basic.target. Wait for the normal guest-ready
-            // unit to mount HostFS before touching the Btrfs-backed service unit.
+            // systemd.run is ordered after basic.target, not multi-user.target.
+            // Mount HostFS here because apkarchy-ready.service is only wanted by multi-user.target.
             String script = "#!/bin/sh\n"
                     + "set -eu\n"
                     + "HOST=/mnt/apkarchy-hostfs\n"
                     + "RESULT=$HOST/apkarchy-maintenance.result\n"
-                    + "i=0; while [ ! -s \"$HOST/guest-ready.txt\" ]; do i=$((i+1)); [ \"$i\" -lt 180 ] || exit 30; sleep 1; done\n"
+                    + "trap 'rc=$?; if [ \"$rc\" -ne 0 ]; then printf \"result=error code=%s\\n\" \"$rc\" > \"$RESULT\"; sync; fi' EXIT\n"
                     + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\n"
                     + "[ -f \"$UNIT\" ] || exit 20\n"
                     + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \"$UNIT\" || exit 21\n"
@@ -574,13 +574,13 @@ public final class UmlService extends Service {
                     + "printf 'result=ok\\n' > \"$RESULT\"\n"
                     + "sync\n"
                     + "echo APKARCHY_ROOTFS_PATCH_OK > /dev/console 2>/dev/null || true\n"
-                    + "exec /usr/bin/systemctl poweroff\n";
+                    ;
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
                     UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
                     java.util.Arrays.asList(
                             "systemd.mask=apkarchy-debai-agent.service",
-                            "systemd.run=\"/bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh\"",
+                            "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\"",
                             "systemd.run_success_action=poweroff",
                             "systemd.run_failure_action=poweroff"
                     )));
@@ -608,7 +608,7 @@ public final class UmlService extends Service {
             reader.setDaemon(true);
             reader.start();
 
-            boolean exited = maintenance.waitFor(180, java.util.concurrent.TimeUnit.SECONDS);
+            boolean exited = maintenance.waitFor(240, java.util.concurrent.TimeUnit.SECONDS);
             if (!exited) {
                 appendLogLine(log, "APKARCHY_MAINTENANCE_GRACEFUL_SHUTDOWN_TIMEOUT=1");
                 maintenance.destroy();

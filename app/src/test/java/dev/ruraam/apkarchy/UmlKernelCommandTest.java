@@ -73,8 +73,11 @@ public final class UmlKernelCommandTest {
         UmlKernelCommand.Config withRun = new UmlKernelCommand.Config(
                 base.nativeDir, base.runtimeDir, base.rootfs, 512, 4, true, "/init", null,
                 UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
-                java.util.Arrays.asList("systemd.mask=apkarchy-debai-agent.service",
-                        "systemd.run=\\"/bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh\\""));
+                java.util.Arrays.asList(
+                        "systemd.mask=apkarchy-debai-agent.service",
+                        "systemd.run=\\\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\\\"",
+                        "systemd.run_success_action=poweroff",
+                        "systemd.run_failure_action=poweroff"));
         UmlKernelCommand.Result result = UmlKernelCommand.create(withRun);
         assertTrue(result.command.contains("init=/init"));
         assertTrue(result.command.contains("mem=512M"));
@@ -83,7 +86,7 @@ public final class UmlKernelCommandTest {
         assertTrue(result.command.contains("systemd.mask=apkarchy-debai-agent.service"));
         assertTrue(result.command.contains("systemd.run_success_action=poweroff"));
         assertTrue(result.command.contains("systemd.run_failure_action=poweroff"));
-        assertTrue(result.command.contains("systemd.run=\\"/bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh\\""));
+        assertTrue(result.command.stream().anyMatch(arg -> arg.contains("mount -t hostfs hostfs /mnt/apkarchy-hostfs")));
         assertFalse(result.command.contains("--"));
         assertFalse(result.command.stream().anyMatch(arg -> arg.startsWith("init=/bin/sh")));
         assertFalse(result.command.stream().anyMatch(arg -> arg.contains("con1=pts")));
