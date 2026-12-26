@@ -174,7 +174,8 @@ DEBAI
 cat > "$rootfs/etc/systemd/system/apkarchy-debai-agent.service" <<'UNIT'
 [Unit]
 Description=APKarchy DebAI Wayland guest agent
-ConditionKernelCommandLine=virtio_uml.device=*
+# Do not gate startup on a second parse of the UML command line. The ExecStartPre
+# probe below is authoritative: it records unit entry and waits for /dev/debai-wl.
 Requires=apkarchy-ready.service
 After=apkarchy-ready.service
 
