@@ -522,6 +522,10 @@ public final class UmlService extends Service {
      * This path is intentionally offline: it never calls ensureGuestImage(),
      * never downloads/replaces the image, and never starts the DebAI host backend.
      */
+    /**
+     * Applies the guest-unit fix through the normal K5 /init -> systemd boot.
+     * The existing Btrfs image is mounted in place and is never downloaded or replaced.
+     */
     private void patchGuestRootfs(int startId) {
         File log = logFile();
         Process maintenance = null;
@@ -529,7 +533,6 @@ public final class UmlService extends Service {
         try {
             startForegroundCompat();
             appendSessionHeader(log);
-            long patchLogOffset = log.isFile() ? log.length() : 0L;
             File guestDir = new File(getFilesDir(), "guest");
             File guest = new File(guestDir, "rootfs.btrfs");
             File digestFile = new File(guestDir, "rootfs.release.sha256");
@@ -543,80 +546,69 @@ public final class UmlService extends Service {
                 throw new IllegalStateException("SHA-256 installé différent du rootfs attendu; image conservée sans modification.");
             }
             requireBtrfs(guest);
-
-            // The single-thread worker only reaches this method after startGuest()
-            // has returned. Refuse to mount the same Btrfs image if any UML
-            // process is nevertheless still alive.
             Process previous = process;
             if (previous != null && previous.isAlive()) {
                 throw new IllegalStateException("Ancienne instance UML encore active; rootfs laissé intact pour éviter un montage concurrent.");
             }
+
             appendLogLine(log, "APKARCHY_ROOTFS_PATCH_TARGET=" + guest.getAbsolutePath()
                     + " bytes=" + guest.length() + " sha256_marker=" + installed);
             File runtime = new File(getFilesDir(), "uml-runtime");
             resetHostfs(runtime);
             File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
 
-            String script = "set -eu\n"
-                    + "echo APKARCHY_MAINTENANCE_HOSTFS_SCRIPT_STARTED=1\n"
+            // systemd.run executes after basic.target. Wait for the normal guest-ready
+            // unit to mount HostFS before touching the Btrfs-backed service unit.
+            String script = "#!/bin/sh\n"
+                    + "set -eu\n"
+                    + "HOST=/mnt/apkarchy-hostfs\n"
+                    + "RESULT=$HOST/apkarchy-maintenance.result\n"
+                    + "i=0; while [ ! -s \"$HOST/guest-ready.txt\" ]; do i=$((i+1)); [ \"$i\" -lt 180 ] || exit 30; sleep 1; done\n"
                     + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\n"
-                    + "[ -f \"$UNIT\" ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_MISSING; exit 20; }\n"
-                    + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \"$UNIT\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_AGENT_UNIT_INVALID; exit 21; }\n"
-                    + "if grep -q '^ConditionKernelCommandLine=' \"$UNIT\"; then\n"
-                    + "  cp -an \"$UNIT\" \"$UNIT.apkarchy-backup\"\n"
-                    + "  sed -i '/^ConditionKernelCommandLine=/d' \"$UNIT\"\n"
-                    + "fi\n"
-                    + "! grep -q '^ConditionKernelCommandLine=' \"$UNIT\" || { echo APKARCHY_ROOTFS_PATCH_FAILED_CONDITION_REMAINS; exit 22; }\n"
-                    + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || { echo APKARCHY_ROOTFS_PATCH_FAILED_UNIT_NOT_ENABLED; exit 23; }\n"
+                    + "[ -f \"$UNIT\" ] || exit 20\n"
+                    + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \"$UNIT\" || exit 21\n"
+                    + "if grep -q '^ConditionKernelCommandLine=' \"$UNIT\"; then cp -an \"$UNIT\" \"$UNIT.apkarchy-backup\"; sed -i '/^ConditionKernelCommandLine=/d' \"$UNIT\"; fi\n"
+                    + "! grep -q '^ConditionKernelCommandLine=' \"$UNIT\" || exit 22\n"
+                    + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || exit 23\n"
                     + "sync\n"
-                    + "echo APKARCHY_ROOTFS_PATCH_OK\n"
-                    + "echo APKARCHY_MAINTENANCE_SHUTDOWN_REQUESTED=poweroff\n"
-                    + "if [ -x /usr/bin/systemctl ]; then /usr/bin/systemctl poweroff --force --force; fi\n"
-                    + "if [ -x /usr/bin/busybox ]; then /usr/bin/busybox poweroff -f; fi\n"
-                    + "if [ -x /usr/bin/poweroff ]; then /usr/bin/poweroff -f; fi\n"
-                    + "echo APKARCHY_MAINTENANCE_SHUTDOWN_COMMAND_FAILED=1\n"
-                    + "exit 24\n";
-
+                    + "printf 'result=ok\\n' > \"$RESULT\"\n"
+                    + "sync\n"
+                    + "echo APKARCHY_ROOTFS_PATCH_OK > /dev/console 2>/dev/null || true\n"
+                    + "exec /usr/bin/systemctl poweroff\n";
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
-                    nativeDir, runtime, guest, 256, 1, true, "/bin/sh", log,
-                    UmlKernelCommand.KERNEL_K5, null,
-                    java.util.Arrays.asList("-c",
-                            "mkdir -p /hostfs && mount -t hostfs none /hostfs && "
-                                    + "echo APKARCHY_MAINTENANCE_HOSTFS_MOUNTED=1 && "
-                                    + "exec /bin/sh /hostfs/apkarchy-maintenance.sh")));
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.run=\"/bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh\"",
+                            "systemd.run_success_action=poweroff",
+                            "systemd.run_failure_action=poweroff"
+                    )));
             File hostfsScript = new File(command.hostfsDir, "apkarchy-maintenance.sh");
-            try (FileOutputStream scriptOut = new FileOutputStream(hostfsScript, false)) {
-                scriptOut.write(script.getBytes(StandardCharsets.UTF_8));
-                scriptOut.getFD().sync();
+            try (FileOutputStream out = new FileOutputStream(hostfsScript, false)) {
+                out.write(script.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
             }
-            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_MODE=offline-uml-hostfs-seccomp");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_MODE=normal-systemd-boot");
             appendLogLine(log, "APKARCHY_ROOTFS_PATCH_CMD=" + join(command.command));
             maintenance = command.builder.start();
             process = maintenance;
             setState("rootfs-patching");
-            // con1=fd:0,fd:1 maps the guest console to the host process stdin/stdout.
-            // Keep stdin open for the entire UML lifetime: closing this pipe here
-            // disconnects the configured console before the guest has booted.
-            // Maintenance is non-interactive, so no bytes are written to this stream.
 
             final Process active = maintenance;
             reader = new Thread(() -> {
                 try (InputStream input = active.getInputStream()) {
                     byte[] buffer = new byte[4096];
                     int count;
-                    while ((count = input.read(buffer)) != -1) {
-                        appendLogBytes(log, buffer, count);
-                    }
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
                 } catch (IOException e) {
-                    if (active.isAlive()) {
-                        appendLogLine(log, "APKARCHY_ROOTFS_PATCH_LOG_READ_FAILED=" + e);
-                    }
+                    if (active.isAlive()) appendLogLine(log, "APKARCHY_ROOTFS_PATCH_LOG_READ_FAILED=" + e);
                 }
             }, "apkarchy-rootfs-patch-log");
             reader.setDaemon(true);
             reader.start();
 
-            boolean exited = maintenance.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
+            boolean exited = maintenance.waitFor(180, java.util.concurrent.TimeUnit.SECONDS);
             if (!exited) {
                 appendLogLine(log, "APKARCHY_MAINTENANCE_GRACEFUL_SHUTDOWN_TIMEOUT=1");
                 maintenance.destroy();
@@ -625,25 +617,15 @@ public final class UmlService extends Service {
                     maintenance.destroyForcibly();
                     maintenance.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
                 }
-                throw new IllegalStateException("Maintenance UML did not terminate after the in-guest poweroff sequence; shutdown is unclean.");
+                throw new IllegalStateException("Normal systemd maintenance boot did not power off cleanly.");
             }
             if (reader != null) reader.join(3000L);
-            byte[] patchLogBytes = Files.readAllBytes(log.toPath());
-            int patchStart = (int) Math.min(patchLogOffset, patchLogBytes.length);
-            String output = new String(patchLogBytes, patchStart,
-                    patchLogBytes.length - patchStart, StandardCharsets.UTF_8);
-            if (!output.contains("APKARCHY_MAINTENANCE_HOSTFS_MOUNTED=1")
-                    || !output.contains("APKARCHY_MAINTENANCE_HOSTFS_SCRIPT_STARTED=1")) {
-                throw new IllegalStateException("Maintenance did not mount and execute the HostFS script. Exit=" + maintenance.exitValue());
-            }
-            if (!output.contains("APKARCHY_ROOTFS_PATCH_OK")) {
-                throw new IllegalStateException("Maintenance script did not confirm the patch. Exit=" + maintenance.exitValue());
-            }
-            if (!output.contains("APKARCHY_MAINTENANCE_SHUTDOWN_REQUESTED=poweroff")) {
-                throw new IllegalStateException("Patch marker exists but maintenance poweroff was not requested.");
-            }
-            if (output.contains("APKARCHY_MAINTENANCE_SHUTDOWN_COMMAND_FAILED=1")) {
-                throw new IllegalStateException("No in-guest poweroff command succeeded.");
+            File resultFile = new File(command.hostfsDir, "apkarchy-maintenance.result");
+            String result = resultFile.isFile()
+                    ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            if (!result.contains("result=ok")) {
+                throw new IllegalStateException("Guest systemd maintenance did not confirm the patch. Exit="
+                        + maintenance.exitValue() + " result=" + result.trim());
             }
             if (maintenance.exitValue() != 0) {
                 throw new IllegalStateException("Maintenance UML exited with non-zero status " + maintenance.exitValue());
@@ -670,8 +652,6 @@ public final class UmlService extends Service {
                     active.destroyForcibly();
                 }
             }
-            // Close the console input only after UML has exited; closing it while
-            // UML is alive breaks the fd-backed con1 channel (fd:0,fd:1).
             try { if (active != null) active.getOutputStream().close(); }
             catch (IOException ignored) {}
             if (reader != null && reader.isAlive()) reader.interrupt();

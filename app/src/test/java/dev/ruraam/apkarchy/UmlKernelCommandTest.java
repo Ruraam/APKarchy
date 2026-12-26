@@ -66,6 +66,29 @@ public final class UmlKernelCommandTest {
         assertFalse(result.command.stream().anyMatch(arg -> arg.startsWith("virtio_uml.device=")));
     }
 
+    @Test
+    public void systemdRunUsesNormalSystemdBootAndKernelArgsBeforeSeparator() throws Exception {
+        File root = Files.createTempDirectory("apkarchy-systemd-run").toFile();
+        UmlKernelCommand.Config base = config(root, UmlKernelCommand.KERNEL_K5, null);
+        UmlKernelCommand.Config withRun = new UmlKernelCommand.Config(
+                base.nativeDir, base.runtimeDir, base.rootfs, 512, 4, true, "/init", null,
+                UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                java.util.Arrays.asList("systemd.mask=apkarchy-debai-agent.service",
+                        "systemd.run=\\"/bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh\\""));
+        UmlKernelCommand.Result result = UmlKernelCommand.create(withRun);
+        assertTrue(result.command.contains("init=/init"));
+        assertTrue(result.command.contains("mem=512M"));
+        assertTrue(result.command.contains("ncpus=4"));
+        assertTrue(result.command.contains("seccomp=on"));
+        assertTrue(result.command.contains("systemd.mask=apkarchy-debai-agent.service"));
+        assertTrue(result.command.contains("systemd.run_success_action=poweroff"));
+        assertTrue(result.command.contains("systemd.run_failure_action=poweroff"));
+        assertTrue(result.command.contains("systemd.run=\\"/bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh\\""));
+        assertFalse(result.command.contains("--"));
+        assertFalse(result.command.stream().anyMatch(arg -> arg.startsWith("init=/bin/sh")));
+        assertFalse(result.command.stream().anyMatch(arg -> arg.contains("con1=pts")));
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void k5RequiresAnAbsoluteVhostSocket() throws Exception {
         File root = Files.createTempDirectory("apkarchy-k5-invalid").toFile();

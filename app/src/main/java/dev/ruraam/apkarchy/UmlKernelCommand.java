@@ -33,17 +33,26 @@ final class UmlKernelCommand {
         final String kernelVariant;
         final String vhostUserSocket;
         final List<String> initArgs;
+        final List<String> extraKernelArgs;
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket) {
             this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
-                    logFile, kernelVariant, vhostUserSocket, Collections.emptyList());
+                    logFile, kernelVariant, vhostUserSocket, Collections.emptyList(),
+                    Collections.emptyList());
         }
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket, List<String> initArgs) {
+            this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
+                    logFile, kernelVariant, vhostUserSocket, initArgs, Collections.emptyList());
+        }
+
+        Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
+               boolean seccomp, String init, File logFile, String kernelVariant,
+               String vhostUserSocket, List<String> initArgs, List<String> extraKernelArgs) {
             this.nativeDir = nativeDir;
             this.runtimeDir = runtimeDir;
             this.rootfs = rootfs;
@@ -54,14 +63,19 @@ final class UmlKernelCommand {
             this.logFile = logFile;
             this.kernelVariant = kernelVariant == null ? KERNEL_K5 : kernelVariant;
             this.vhostUserSocket = vhostUserSocket;
-            this.initArgs = initArgs == null
-                    ? Collections.emptyList()
-                    : Collections.unmodifiableList(new ArrayList<>(initArgs));
-            for (String arg : this.initArgs) {
-                if (arg == null || arg.indexOf('\0') >= 0) {
-                    throw new IllegalArgumentException("Invalid guest init argument");
+            this.initArgs = immutableArgs(initArgs, "guest init");
+            this.extraKernelArgs = immutableArgs(extraKernelArgs, "kernel");
+        }
+
+        private static List<String> immutableArgs(List<String> args, String kind) {
+            if (args == null || args.isEmpty()) return Collections.emptyList();
+            List<String> copy = new ArrayList<>(args);
+            for (String arg : copy) {
+                if (arg == null || arg.indexOf(0) >= 0 || arg.indexOf('\n') >= 0 || arg.indexOf('\r') >= 0) {
+                    throw new IllegalArgumentException("Invalid " + kind + " argument");
                 }
             }
+            return Collections.unmodifiableList(copy);
         }
     }
 
@@ -153,9 +167,10 @@ final class UmlKernelCommand {
         if (config.seccomp) {
             command.add("seccomp=on");
         }
-        // Linux passes arguments after "--" to init. This gives maintenance
-        // mode a deterministic non-interactive /bin/sh -c entry point; it
-        // must not depend on racing console stdin while the UML guest boots.
+        // Kernel parameters consumed by systemd generators must precede "--".
+        command.addAll(config.extraKernelArgs);
+        // Linux passes arguments after "--" to init. Kernel options above this
+        // separator are parsed by the kernel/systemd, not by /init.
         if (!config.initArgs.isEmpty()) {
             command.add("--");
             command.addAll(config.initArgs);
