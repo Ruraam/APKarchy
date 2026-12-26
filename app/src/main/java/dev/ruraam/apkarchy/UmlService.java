@@ -125,6 +125,7 @@ public final class UmlService extends Service {
         synchronized (presentationLock) {
             if (presentationServiceDestroyed) return;
             long requestId = ++presentationRequestId;
+            PresentationRequest replacedRequest = pendingPresentationRequest;
             pendingPresentationRequest = surface == null ? null
                     : new PresentationRequest(requestId, surface, width, height, listener);
             requestedPresentationSurface = surface;
@@ -140,7 +141,9 @@ public final class UmlService extends Service {
                         + retiredGeneration + " request=" + requestId + " reason=surface-transition");
             } else {
                 appendLogLine(logFile(), "APKARCHY_PRESENTER_REQUEST_REPLACED request="
-                        + requestId + " state=" + (presentationCreating ? "CREATING" :
+                        + requestId + " replaced_request="
+                        + (replacedRequest == null ? "none" : replacedRequest.id)
+                        + " state=" + (presentationCreating ? "CREATING" :
                         (presentationRetiring ? "RETIRING" : "IDLE")));
             }
             if (surface == null) {
@@ -170,6 +173,7 @@ public final class UmlService extends Service {
                 + retiredGeneration);
         synchronized (presentationLock) {
             presentationRetiring = false;
+            appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state=IDLE");
         }
         if (presentationServiceDestroyed) {
             presentationLifecycle.shutdown();
@@ -183,6 +187,8 @@ public final class UmlService extends Service {
             if (presentationServiceDestroyed || presentationRetiring || presentationCreating
                     || surfacePresenter != null || pendingPresentationRequest == null) return;
             presentationCreating = true;
+            appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state=CREATING request="
+                    + pendingPresentationRequest.id);
         }
         try {
             presentationLifecycle.execute(this::createRequestedPresenter);
@@ -198,6 +204,8 @@ public final class UmlService extends Service {
             request = pendingPresentationRequest;
             if (presentationServiceDestroyed || request == null) {
                 presentationCreating = false;
+                appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state="
+                        + (presentationServiceDestroyed ? "STOPPED" : "IDLE"));
                 if (presentationServiceDestroyed) presentationLifecycle.shutdown();
                 return;
             }
@@ -241,6 +249,8 @@ public final class UmlService extends Service {
                 publishedGeneration = ++surfaceGeneration;
                 surfacePresenter = created;
                 pendingPresentationRequest = null;
+                appendLogLine(logFile(), "APKARCHY_PRESENTER_STATE state=ACTIVE generation="
+                        + publishedGeneration + " request=" + request.id);
                 appendLogLine(logFile(), "APKARCHY_SURFACE_ATTACHED generation="
                         + publishedGeneration + " request=" + request.id
                         + " width=" + request.width + " height=" + request.height
