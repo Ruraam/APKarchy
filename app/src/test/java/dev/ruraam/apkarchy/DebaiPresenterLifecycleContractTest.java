@@ -10,9 +10,8 @@ import static org.junit.Assert.*;
 
 /**
  * Source-level guards for the asynchronous Presenter lifecycle contract.
- * Deterministic blocked-native-post behavior is exercised by the dedicated
- * lifecycle test seam before any runtime qualification; these assertions
- * prevent accidental reintroduction of synchronous UI teardown meanwhile.
+ * These are source-level guards only. They do not replace deterministic
+ * blocked-native-post tests or runtime qualification.
  */
 public final class DebaiPresenterLifecycleContractTest {
     private static String source(String path) throws Exception {
