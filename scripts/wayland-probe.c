@@ -243,11 +243,11 @@ int main(int argc, char **argv) {
         fprintf(stderr, "APKARCHY_WL_PROBE_FRAME frame=%u commit=1 callback=done buffer_release=1\n", frame);
     }
 
-    uint8_t empty[4]; put32(empty, 7); (void)send_request(fd, 6, 1, empty, 0, -1);
-    put32(empty, 6); (void)send_request(fd, 6, 1, empty, 0, -1);
-    put32(empty, 5); (void)send_request(fd, 5, 0, empty, 0, -1);
-    put32(empty, 2); (void)send_request(fd, 2, 1, empty, 0, -1);
-    if (sync_roundtrip(fd, 92, timeout_ms) < 0) {
+    /* Destroy live protocol objects with their own interface opcodes. */
+    if (send_request(fd, 7, 0, NULL, 0, -1) < 0  /* wl_buffer.destroy */
+            || send_request(fd, 6, 1, NULL, 0, -1) < 0 /* wl_shm_pool.destroy */
+            || send_request(fd, 5, 0, NULL, 0, -1) < 0 /* wl_surface.destroy */
+            || sync_roundtrip(fd, 92, timeout_ms) < 0) {
         fprintf(stderr, "APKARCHY_WL_PROBE_FAIL cleanup-sync\n");
         munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1;
     }
