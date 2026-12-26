@@ -137,7 +137,7 @@ jobs:
           grep -Fq 'diagnostic visibility marker=APKARCHY_G2_WAIT_RELEASE_V1' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'dev_err_ratelimited' drivers/virtio/virtio_debai_wl.c
           ! grep -Fq 'dev_warn_ratelimited' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'return -EPROTO;' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'ret = -EPROTO;' drivers/virtio/virtio_debai_wl.c
           scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
           # K5 enables the required runtime features and DebAI VirtIO support:
           # Btrfs, OverlayFS, cgroups/namespaces and DebAI VirtIO; ZRAM is
