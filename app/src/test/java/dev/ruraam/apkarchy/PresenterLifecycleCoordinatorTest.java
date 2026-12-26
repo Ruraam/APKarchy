@@ -72,7 +72,7 @@ public final class PresenterLifecycleCoordinatorTest {
                         p.autoDestroy = true;
                         last.set(p);
                         return p;
-                    }, message -> {});
+                    }, surface -> true, message -> {});
         }
 
         void attach(String name, PresenterLifecycleCoordinator.Listener<String> listener)
@@ -109,7 +109,7 @@ public final class PresenterLifecycleCoordinatorTest {
                             next.autoDestroy = true;
                             replacement.set(next);
                             return next;
-                        }, message -> {});
+                        }, surface -> true, message -> {});
         lifecycle.request("surface-A", 640, 480, null);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
@@ -169,7 +169,7 @@ public final class PresenterLifecycleCoordinatorTest {
                             };
                             made.set(p);
                             return p;
-                        }, message -> {});
+                        }, surface -> true, message -> {});
         lifecycle.request("surface-A", 640, 480, new PresenterLifecycleCoordinator.Listener<String>() {
             @Override public void onReady(String s, int w, int h, long g) { ready.incrementAndGet(); }
             @Override public void onFailed(String s, String reason) { fail(reason); }
@@ -221,7 +221,7 @@ public final class PresenterLifecycleCoordinatorTest {
                                 }
                             };
                             return p;
-                        }, message -> {});
+                        }, surface -> true, message -> {});
         lifecycle.request("surface-A", 640, 480, new PresenterLifecycleCoordinator.Listener<String>() {
             @Override public void onReady(String s, int w, int h, long g) {
                 ready.incrementAndGet(); publishedSurface.set(s);
@@ -265,7 +265,7 @@ public final class PresenterLifecycleCoordinatorTest {
                             FakePresenter p = new FakePresenter();
                             first.set(p);
                             return p;
-                        }, message -> {});
+                        }, surface -> true, message -> {});
         lifecycle.request("surface-A", 640, 480, null);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (lifecycle.state() != PresenterLifecycleCoordinator.State.ACTIVE
