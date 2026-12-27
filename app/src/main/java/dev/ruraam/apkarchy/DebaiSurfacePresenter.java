@@ -89,9 +89,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         DebaiSlotLayout.Frame layout = frame.layout;
         byte[] staging = null;
         boolean copied = false;
-        boolean poolExhausted = false;
         boolean rejectedBeforeCopy = false;
-        long copyStartedNanos = System.nanoTime();
+        long copyStartedNanos = 0L;
         try {
             if (closed || generation != presenterGeneration) {
                 String reason = closed ? closeDropReason : "presenter-invalidated";
@@ -108,17 +107,26 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 rejectedBeforeCopy = true;
                 return;
             }
-            DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
+            try {
+                DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
+            } catch (RuntimeException invalid) {
+                metrics.dropped(frame.frameSequence, "invalid-frame");
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                        + " generation=" + generation + " reason=invalid-frame");
+                rejectedBeforeCopy = true;
+                return;
+            }
             staging = acquire((int) layout.size);
             if (staging == null) {
-                poolExhausted = true;
                 metrics.dropped(frame.frameSequence, "staging-pool-exhausted");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
                         + " generation=" + generation + " reason=staging-pool-exhausted");
-                throw new IOException("Staging pool exhausted");
+                rejectedBeforeCopy = true;
+                return;
             }
             log("APKARCHY_PRESENT_COPY_BEGIN seq=" + frame.frameSequence
                     + " generation=" + generation + " bytes=" + layout.size);
+            copyStartedNanos = System.nanoTime();
             int status = nativeCopyFrame(frame.mappedAddress(), staging,
                     layout.width, layout.height, layout.stride);
             if (status != 0) throw new IOException("Guest-to-staging copy failed: " + status);
@@ -127,8 +135,9 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             log("APKARCHY_PRESENT_COPIED seq=" + frame.frameSequence
                     + " generation=" + generation + " bytes=" + layout.size);
         } catch (Exception e) {
-            if (!poolExhausted && !rejectedBeforeCopy) {
-                metrics.copyFailed(frame.frameSequence, generation, System.nanoTime() - copyStartedNanos);
+            if (!rejectedBeforeCopy) {
+                metrics.copyFailed(frame.frameSequence, generation,
+                        copyStartedNanos == 0L ? 0L : System.nanoTime() - copyStartedNanos);
                 log("APKARCHY_PRESENT_COPY_FAILED seq=" + frame.frameSequence
                         + " generation=" + generation + " error=" + e.getMessage());
             }
