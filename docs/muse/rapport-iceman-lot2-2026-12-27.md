@@ -49,3 +49,13 @@ proprement si nécessaire, erreurs contrôle propagées, harnais C déterministe
 B1/B2 exécuté ALL OK au-delà des anciennes limites, agent et backend compilés,
 5 tests verts. Limites : driver K5 non compilé ici, pas de VirtIO réel.
 Ré-audit ChatGPT avant intégration CI.
+
+## Correctif ter, workflow aligné (2026-12-27 au soir)
+
+Troisième audit NO-GO : ACK abandonnables à la fermeture, erreur contrôle
+avalée par l'appelant, workflow construisant l'ancien code v2.
+Correctif ter Iceman : DebAI `92e0f5f`, APKarchy `860d2e1`, pin et workflow
+alignés sur le même SHA, fermeture différée tant que transport vivant,
+échec contrôle propagé sans publier le slot, harnais étendu ALL OK,
+6 tests backend verts. Limites : K5 et VirtIO réel à prouver en CI puis appareil.
+Quatrième audit ChatGPT avant intégration CI.
