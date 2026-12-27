@@ -179,6 +179,11 @@ final class P4MetricsCollector {
         droppedByReason.computeIfAbsent(key, ignored -> new LongAdder()).increment();
     }
 
+    void stagingBaseline(long count) {
+        if (!collecting) return;
+        stagingActive.set(Math.max(0L, count));
+        stagingPeak.set(Math.max(0L, count));
+    }
     void stagingAllocated() { if (collecting) { stagingAllocations.increment(); stagingChanged(1); } }
     void stagingReused() { if (collecting) stagingReuses.increment(); }
     void stagingRecycled() { if (collecting) stagingRecycled.increment(); }
