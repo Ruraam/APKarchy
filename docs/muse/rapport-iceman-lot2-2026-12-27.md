@@ -101,3 +101,10 @@ Huitième audit NO-GO : ESTALE/EPROTO/EINVAL/ENOENT classés terminaux à tort.
 Correctif DeepSeek : DebAI `6795a69`, APKarchy `764b699`, terminal confirmé
 réservé à EALREADY, erreurs non résolues conservant slot et ACK pending,
 harnais 107 OK, 8 tests backend, workflow 11/11. Neuvième audit ChatGPT.
+
+## Correctif nonies harnais CI (2026-12-27 au soir)
+
+Neuvième audit NO-GO : harnais C absents du workflow. Correctif DeepSeek :
+APKarchy `a2e58d8`, DebAI inchangé `6795a69`, étape workflow exécutant les
+deux harnais depuis le checkout épinglé, 107 et 33 OK, workflow 12/12.
+Dixième audit ChatGPT avant intégration CI.
