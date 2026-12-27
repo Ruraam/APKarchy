@@ -139,6 +139,59 @@ public final class MainActivity extends Activity {
         copy.setOnClickListener(v -> copyLog());
         buttons.addView(copy);
 
+        LinearLayout p4Buttons = new LinearLayout(this);
+        p4Buttons.setOrientation(LinearLayout.HORIZONTAL);
+        p4Buttons.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(p4Buttons);
+
+        Button p4Start = new Button(this);
+        p4Start.setText("P4 début");
+        p4Start.setOnClickListener(v -> {
+            if (umlService == null) {
+                Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                String campaign = umlService.beginP4Campaign();
+                Toast.makeText(this, "Campagne " + campaign, Toast.LENGTH_SHORT).show();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+        p4Buttons.addView(p4Start);
+
+        Button p4Marker = new Button(this);
+        p4Marker.setText("Marqueur P4");
+        p4Marker.setOnClickListener(v -> {
+            if (umlService == null) return;
+            android.widget.EditText marker = new android.widget.EditText(this);
+            marker.setSingleLine(true);
+            marker.setHint("resize / detach / attach / guest-stop");
+            new AlertDialog.Builder(this).setTitle("Marqueur de transition P4")
+                    .setView(marker).setNegativeButton("Annuler", null)
+                    .setPositiveButton("Journaliser", (dialog, which) -> {
+                        try {
+                            umlService.markP4Transition(marker.getText().toString().trim());
+                        } catch (RuntimeException e) {
+                            Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }).show();
+        });
+        p4Buttons.addView(p4Marker);
+
+        Button p4End = new Button(this);
+        p4End.setText("P4 fin");
+        p4End.setOnClickListener(v -> {
+            if (umlService == null) return;
+            try {
+                umlService.endP4Campaign();
+                Toast.makeText(this, "Campagne P4 terminée", Toast.LENGTH_SHORT).show();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+        p4Buttons.addView(p4End);
+
         Button patchRootfs = new Button(this);
         patchRootfs.setText("Réparer le rootfs (sans téléchargement)");
         patchRootfs.setOnClickListener(v -> new AlertDialog.Builder(this)
