@@ -28,7 +28,10 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.io.RandomAccessFile;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
     private static final long REFRESH_MS = 2000L;
@@ -73,6 +76,12 @@ public final class MainActivity extends Activity {
     };
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean followTail = true;
+    private final ExecutorService logReader = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "apkarchy-log-reader");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final AtomicBoolean logReadPending = new AtomicBoolean(false);
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             refresh();
@@ -185,7 +194,7 @@ public final class MainActivity extends Activity {
             if (umlService == null) return;
             try {
                 umlService.endP4Campaign();
-                Toast.makeText(this, "Campagne P4 terminée", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Clôture P4 demandée ; résultat dans le journal", Toast.LENGTH_SHORT).show();
             } catch (RuntimeException e) {
                 Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
@@ -379,12 +388,20 @@ public final class MainActivity extends Activity {
         s.append("Système guest : Btrfs uniquement");
         status.setText(s.toString());
 
-        String text = readLog(log);
-        if (!text.equals(logView.getText().toString())) {
-            logView.setText(text.isEmpty() ? "Aucun journal UML." : text);
-            if (followTail) {
-                logScroll.post(() -> logScroll.fullScroll(ScrollView.FOCUS_DOWN));
-            }
+        if (logReadPending.compareAndSet(false, true)) {
+            logReader.execute(() -> {
+                String text = readLog(log);
+                handler.post(() -> {
+                    logReadPending.set(false);
+                    if (isFinishing() || isDestroyed() || logView == null) return;
+                    if (!text.equals(logView.getText().toString())) {
+                        logView.setText(text.isEmpty() ? "Aucun journal UML." : text);
+                        if (followTail && logScroll != null) {
+                            logScroll.post(() -> logScroll.fullScroll(ScrollView.FOCUS_DOWN));
+                        }
+                    }
+                });
+            });
         }
     }
 
@@ -407,19 +424,26 @@ public final class MainActivity extends Activity {
     }
 
     private static String readLog(File file) {
+        final int max = 256 * 1024;
         try {
             if (!file.isFile()) return "";
-            byte[] bytes = Files.readAllBytes(file.toPath());
-            // Keep UI responsive; show last 256 KiB.
-            int max = 256 * 1024;
-            int start = Math.max(0, bytes.length - max);
-            String text = new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
-            if (start > 0) {
-                return "[... tronqué, " + start + " octets omis ...]\n" + text;
+            try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+                long length = input.length();
+                long start = Math.max(0L, length - max);
+                int count = (int) (length - start);
+                byte[] bytes = new byte[count];
+                input.seek(start);
+                input.readFully(bytes);
+                String text = new String(bytes, StandardCharsets.UTF_8);
+                return start > 0 ? "[... tronqué, " + start + " octets omis ...]\\n" + text : text;
             }
-            return text;
         } catch (Exception e) {
             return "Lecture du journal impossible : " + e;
         }
+    }
+
+    @Override protected void onDestroy() {
+        logReader.shutdownNow();
+        super.onDestroy();
     }
 }
