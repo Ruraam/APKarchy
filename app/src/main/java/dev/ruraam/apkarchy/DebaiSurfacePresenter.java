@@ -89,14 +89,22 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         byte[] staging = null;
         boolean copied = false;
         boolean poolExhausted = false;
+        boolean rejectedBeforeCopy = false;
         long copyStartedNanos = System.nanoTime();
         try {
             if (closed || generation != presenterGeneration) {
-                throw new IllegalStateException("Surface presenter generation is invalid");
+                String reason = closed ? closeDropReason : "presenter-invalidated";
+                metrics.dropped(frame.frameSequence, reason);
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                        + " generation=" + generation + " reason=" + reason);
+                rejectedBeforeCopy = true;
+                return;
             }
             if (!guestFramesEnabled) {
+                metrics.dropped(frame.frameSequence, "uml-guest-stopped");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
                         + " generation=" + generation + " reason=uml-guest-stopped");
+                rejectedBeforeCopy = true;
                 return;
             }
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
@@ -118,9 +126,11 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             log("APKARCHY_PRESENT_COPIED seq=" + frame.frameSequence
                     + " generation=" + generation + " bytes=" + layout.size);
         } catch (Exception e) {
-            if (!poolExhausted) metrics.copyFailed(frame.frameSequence);
-            log("APKARCHY_PRESENT_COPY_FAILED seq=" + frame.frameSequence
-                    + " generation=" + generation + " error=" + e.getMessage());
+            if (!poolExhausted && !rejectedBeforeCopy) {
+                metrics.copyFailed(frame.frameSequence);
+                log("APKARCHY_PRESENT_COPY_FAILED seq=" + frame.frameSequence
+                        + " generation=" + generation + " error=" + e.getMessage());
+            }
         } finally {
             try {
                 frame.close();
