@@ -23,6 +23,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
 
     private final long nativeHandle;
     private final Logger logger;
+    private final P4MetricsCollector metrics;
     private final long presenterGeneration;
     private final Object presentationLock = new Object();
     private final ArrayBlockingQueue<byte[]> pool = new ArrayBlockingQueue<>(STAGING_BUFFERS);
@@ -58,6 +59,11 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
     }
 
     DebaiSurfacePresenter(Surface surface, int width, int height, long generation, Logger logger) {
+        this(surface, width, height, generation, logger, P4MetricsCollector.disabled());
+    }
+
+    DebaiSurfacePresenter(Surface surface, int width, int height, long generation, Logger logger,
+                         P4MetricsCollector metrics) {
         if (surface == null || !surface.isValid()) {
             throw new IllegalArgumentException("A valid Android Surface is required");
         }
@@ -65,6 +71,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             throw new IllegalArgumentException("Unsupported DebAI Surface dimensions");
         }
         this.logger = logger;
+        this.metrics = metrics;
         this.presenterGeneration = generation;
         nativeHandle = nativeCreate(surface, width, height);
         if (nativeHandle == 0) {
@@ -81,6 +88,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         DebaiSlotLayout.Frame layout = frame.layout;
         byte[] staging = null;
         boolean copied = false;
+        boolean poolExhausted = false;
+        long copyStartedNanos = System.nanoTime();
         try {
             if (closed || generation != presenterGeneration) {
                 throw new IllegalStateException("Surface presenter generation is invalid");
@@ -93,6 +102,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
             staging = acquire((int) layout.size);
             if (staging == null) {
+                poolExhausted = true;
+                metrics.dropped("staging-pool-exhausted");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
                         + " generation=" + generation + " reason=staging-pool-exhausted");
                 throw new IOException("Staging pool exhausted");
@@ -103,9 +114,11 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     layout.width, layout.height, layout.stride);
             if (status != 0) throw new IOException("Guest-to-staging copy failed: " + status);
             copied = true;
+            metrics.copied(System.nanoTime() - copyStartedNanos);
             log("APKARCHY_PRESENT_COPIED seq=" + frame.frameSequence
                     + " generation=" + generation + " bytes=" + layout.size);
         } catch (Exception e) {
+            if (!poolExhausted) metrics.copyFailed();
             log("APKARCHY_PRESENT_COPY_FAILED seq=" + frame.frameSequence
                     + " generation=" + generation + " error=" + e.getMessage());
         } finally {
