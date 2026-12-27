@@ -1,0 +1,216 @@
+package dev.ruraam.apkarchy;
+
+import android.os.Debug;
+
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
+
+/**
+ * Optional, observational P4 metrics. It never owns or controls presentation resources.
+ * Campaign boundaries are host-side transport sequence windows.
+ */
+final class P4MetricsCollector {
+    private static final int HISTOGRAM_BUCKETS = 64;
+    private static final P4MetricsCollector DISABLED = new P4MetricsCollector(false);
+
+    static P4MetricsCollector disabled() { return DISABLED; }
+
+    private final boolean enabled;
+    private final Object campaignLock = new Object();
+    private volatile Campaign campaign;
+    private final LongAdder bridgeValidated = new LongAdder();
+    private final LongAdder bridgePresenterReceived = new LongAdder();
+    private final LongAdder bridgeReleasedWithoutSurface = new LongAdder();
+    private final LongAdder bridgeInvalid = new LongAdder();
+    private final LongAdder guestSlotsAcquired = new LongAdder();
+    private final LongAdder guestSlotsReleased = new LongAdder();
+    private final LongAdder guestSlotReleaseFailures = new LongAdder();
+    private final LongAdder presenterCopied = new LongAdder();
+    private final LongAdder copyFailed = new LongAdder();
+    private final LongAdder presentedClean = new LongAdder();
+    private final LongAdder presentedFallback = new LongAdder();
+    private final LongAdder postFailed = new LongAdder();
+    private final LongAdder dropped = new LongAdder();
+    private final LongAdder stagingAllocations = new LongAdder();
+    private final LongAdder stagingReuses = new LongAdder();
+    private final LongAdder stagingRecycled = new LongAdder();
+    private final LongAdder stagingDiscarded = new LongAdder();
+    private final AtomicLong stagingActive = new AtomicLong();
+    private final AtomicLong stagingPeak = new AtomicLong();
+    private final AtomicLong guestSlotsInFlight = new AtomicLong();
+    private final AtomicLong guestSlotsPeak = new AtomicLong();
+    private final long[] copyHistogram = new long[HISTOGRAM_BUCKETS];
+    private final long[] presentHistogram = new long[HISTOGRAM_BUCKETS];
+
+    private static final class Campaign {
+        final String id;
+        final long guestSessionEpoch;
+        final long firstTransportSequence;
+        volatile long lastTransportSequence;
+        Campaign(String id, long epoch, long firstSequence) {
+            this.id = id;
+            this.guestSessionEpoch = epoch;
+            this.firstTransportSequence = firstSequence;
+            this.lastTransportSequence = Long.MAX_VALUE;
+        }
+    }
+
+    P4MetricsCollector(boolean enabled) { this.enabled = enabled; }
+
+    boolean enabled() { return enabled; }
+
+    void beginCampaign(String id, long guestSessionEpoch, long firstTransportSequence) {
+        if (!enabled) return;
+        if (id == null || id.trim().isEmpty()) throw new IllegalArgumentException("campaign id required");
+        synchronized (campaignLock) {
+            campaign = new Campaign(id, guestSessionEpoch, firstTransportSequence);
+            resetCounters();
+        }
+    }
+
+    void endCampaign(long lastTransportSequence) {
+        if (!enabled) return;
+        Campaign current = campaign;
+        if (current != null) current.lastTransportSequence = lastTransportSequence;
+    }
+
+    String campaignTag(long sequence, long guestSessionEpoch) {
+        Campaign current = campaign;
+        if (!enabled || current == null || current.guestSessionEpoch != guestSessionEpoch
+                || sequence < current.firstTransportSequence || sequence > current.lastTransportSequence) {
+            return "campaign=none";
+        }
+        return "campaign=" + current.id;
+    }
+
+    void bridgeValidated() { if (enabled) bridgeValidated.increment(); }
+    void bridgePresenterReceived() { if (enabled) bridgePresenterReceived.increment(); }
+    void bridgeReleasedWithoutSurface() { if (enabled) bridgeReleasedWithoutSurface.increment(); }
+    void bridgeInvalid() { if (enabled) bridgeInvalid.increment(); }
+
+    void guestSlotAcquired() {
+        if (!enabled) return;
+        guestSlotsAcquired.increment();
+        long now = guestSlotsInFlight.incrementAndGet();
+        updatePeak(guestSlotsPeak, now);
+    }
+
+    void guestSlotReleased(boolean success) {
+        if (!enabled) return;
+        if (success) guestSlotsReleased.increment();
+        else guestSlotReleaseFailures.increment();
+        long now = guestSlotsInFlight.decrementAndGet();
+        if (now < 0) guestSlotsInFlight.set(0);
+    }
+
+    void copied(long nanos) { if (enabled) { presenterCopied.increment(); record(copyHistogram, nanos); } }
+    void copyFailed() { if (enabled) copyFailed.increment(); }
+    void presentedClean(long nanos) { if (enabled) { presentedClean.increment(); record(presentHistogram, nanos); } }
+    void presentedFallback(long nanos) { if (enabled) { presentedFallback.increment(); record(presentHistogram, nanos); } }
+    void postFailed() { if (enabled) postFailed.increment(); }
+    void dropped(String reason) { if (enabled) dropped.increment(); }
+
+    void stagingAllocated() { if (enabled) { stagingAllocations.increment(); stagingChanged(1); } }
+    void stagingReused() { if (enabled) stagingReuses.increment(); }
+    void stagingRecycled() { if (enabled) stagingRecycled.increment(); }
+    void stagingDiscarded() { if (enabled) { stagingDiscarded.increment(); stagingChanged(-1); } }
+
+    private void stagingChanged(long delta) {
+        long now = stagingActive.addAndGet(delta);
+        updatePeak(stagingPeak, now);
+    }
+
+    private static void updatePeak(AtomicLong peak, long value) {
+        long old;
+        do { old = peak.get(); if (value <= old) return; }
+        while (!peak.compareAndSet(old, value));
+    }
+
+    private synchronized void record(long[] histogram, long nanos) {
+        if (nanos < 0) return;
+        int bucket = nanos == 0 ? 0 : 64 - Long.numberOfLeadingZeros(nanos);
+        histogram[Math.min(HISTOGRAM_BUCKETS - 1, bucket)]++;
+    }
+
+    private void resetCounters() {
+        // Campaigns are sequential; LongAdder reset is safe at the host-side boundary.
+        bridgeValidated.reset(); bridgePresenterReceived.reset();
+        bridgeReleasedWithoutSurface.reset(); bridgeInvalid.reset();
+        guestSlotsAcquired.reset(); guestSlotsReleased.reset(); guestSlotReleaseFailures.reset();
+        presenterCopied.reset(); copyFailed.reset(); presentedClean.reset();
+        presentedFallback.reset(); postFailed.reset(); dropped.reset();
+        stagingAllocations.reset(); stagingReuses.reset(); stagingRecycled.reset();
+        stagingDiscarded.reset(); stagingActive.set(0); stagingPeak.set(0);
+        guestSlotsInFlight.set(0); guestSlotsPeak.set(0);
+        synchronized (this) {
+            java.util.Arrays.fill(copyHistogram, 0L);
+            java.util.Arrays.fill(presentHistogram, 0L);
+        }
+    }
+
+    String snapshot(String reason) {
+        if (!enabled) return "APKARCHY_P4_METRICS disabled=true";
+        Campaign c = campaign;
+        long[] copy, present;
+        synchronized (this) { copy = copyHistogram.clone(); present = presentHistogram.clone(); }
+        long fd = countFileDescriptors();
+        long javaBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+        long nativeBytes = Debug.getNativeHeapAllocatedSize();
+        return "APKARCHY_P4_METRICS reason=" + reason
+                + " campaign=" + (c == null ? "none" : c.id)
+                + " guest_epoch=" + (c == null ? -1 : c.guestSessionEpoch)
+                + " transport_first=" + (c == null ? -1 : c.firstTransportSequence)
+                + " transport_last=" + (c == null ? -1 : c.lastTransportSequence)
+                + " bridge_validated=" + bridgeValidated.sum()
+                + " presenter_received=" + bridgePresenterReceived.sum()
+                + " released_without_surface=" + bridgeReleasedWithoutSurface.sum()
+                + " bridge_invalid=" + bridgeInvalid.sum()
+                + " guest_slots_acquired=" + guestSlotsAcquired.sum()
+                + " guest_slots_released=" + guestSlotsReleased.sum()
+                + " guest_slot_release_failures=" + guestSlotReleaseFailures.sum()
+                + " guest_slots_in_flight=" + guestSlotsInFlight.get()
+                + " guest_slots_peak=" + guestSlotsPeak.get()
+                + " copied=" + presenterCopied.sum()
+                + " copy_failed=" + copyFailed.sum()
+                + " presented_clean=" + presentedClean.sum()
+                + " presented_fallback=" + presentedFallback.sum()
+                + " post_failed=" + postFailed.sum()
+                + " dropped=" + dropped.sum()
+                + " staging_allocations=" + stagingAllocations.sum()
+                + " staging_reuses=" + stagingReuses.sum()
+                + " staging_recycled=" + stagingRecycled.sum()
+                + " staging_discarded=" + stagingDiscarded.sum()
+                + " staging_active=" + stagingActive.get()
+                + " staging_peak=" + stagingPeak.get()
+                + " fd_count=" + fd + " java_heap_bytes=" + javaBytes
+                + " native_heap_bytes=" + nativeBytes
+                + " copy_hist=" + encode(copy) + " present_hist=" + encode(present);
+    }
+
+    private static long countFileDescriptors() {
+        Path path = Paths.get("/proc/self/fd");
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(path)) {
+            long count = 0;
+            for (Path ignored : entries) count++;
+            // The directory stream itself contributes one descriptor while enumerating.
+            return Math.max(0, count - 1);
+        } catch (IOException | SecurityException e) {
+            return -1;
+        }
+    }
+
+    private static String encode(long[] values) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == 0) continue;
+            if (out.length() != 0) out.append(',');
+            out.append(i).append(':').append(values[i]);
+        }
+        return out.length() == 0 ? "empty" : out.toString();
+    }
+}
