@@ -99,7 +99,7 @@ public final class UmlService extends Service {
 
     /** Records a marker only; the user performs the Android transition separately. */
     public void markP4Transition(String marker) {
-        if (!BuildConfig.DEBUG || marker == null || !marker.matches("[a-z0-9-]{1,48}")) {
+        if (!BuildConfig.DEBUG || !p4Metrics.collecting() || marker == null || !marker.matches("[a-z0-9-]{1,48}")) {
             throw new IllegalArgumentException("Invalid P4 transition marker");
         }
         logPresentation("APKARCHY_P4_TRANSITION_MARKER campaign=" + p4Metrics.campaignId()
@@ -110,6 +110,7 @@ public final class UmlService extends Service {
 
     public void endP4Campaign() {
         if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 campaigns are debug-only");
+        if (!p4Metrics.collecting()) throw new IllegalStateException("No active P4 campaign");
         p4Metrics.closeCampaignWindow(p4Metrics.lastTransportSequence());
         if (p4Metrics.guestSlotsInFlight() != 0L) {
             throw new IllegalStateException("Campaign input closed; wait for all guest slots to be released, then end P4 again");
