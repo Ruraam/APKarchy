@@ -76,3 +76,11 @@ Correctif Iceman : DebAI `eb7cf80`, APKarchy `af51f93`, affectation exacte
 dans source et copie, contrôle workflow renforcé, modèle logique B4 ALL OK,
 agent compilé, 6 tests verts, workflow 11/11. K5 et VirtIO réel à prouver
 en CI puis qualification. Sixième audit ChatGPT avant intégration CI.
+
+## Correctif sexies saturation et release inconnue (2026-12-27 au soir)
+
+Sixième audit NO-GO : perte driver file pleine, release inconnue sans ACK.
+Correctif Iceman : DebAI `b3aa7aa`, APKarchy `5eb8c19`, overflow driver
+64+1 sans perte sous invariant 64 slots, issue terminale B5 avec retry,
+modèle B4 65/65 récupérées, harnais ALL OK, 6 tests verts, workflow 11/11.
+Septième audit ChatGPT avant intégration CI.
