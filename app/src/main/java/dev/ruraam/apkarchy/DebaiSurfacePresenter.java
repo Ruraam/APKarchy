@@ -103,7 +103,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             staging = acquire((int) layout.size);
             if (staging == null) {
                 poolExhausted = true;
-                metrics.dropped("staging-pool-exhausted");
+                metrics.dropped(frame.frameSequence, "staging-pool-exhausted");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
                         + " generation=" + generation + " reason=staging-pool-exhausted");
                 throw new IOException("Staging pool exhausted");
@@ -114,11 +114,11 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     layout.width, layout.height, layout.stride);
             if (status != 0) throw new IOException("Guest-to-staging copy failed: " + status);
             copied = true;
-            metrics.copied(generation, System.nanoTime() - copyStartedNanos);
+            metrics.copied(frame.frameSequence, generation, System.nanoTime() - copyStartedNanos);
             log("APKARCHY_PRESENT_COPIED seq=" + frame.frameSequence
                     + " generation=" + generation + " bytes=" + layout.size);
         } catch (Exception e) {
-            if (!poolExhausted) metrics.copyFailed();
+            if (!poolExhausted) metrics.copyFailed(frame.frameSequence);
             log("APKARCHY_PRESENT_COPY_FAILED seq=" + frame.frameSequence
                     + " generation=" + generation + " error=" + e.getMessage());
         } finally {
@@ -140,7 +140,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 layout.stride, frame.frameSequence, generation);
         synchronized (queueLock) {
             if (closed || !guestFramesEnabled || generation != presenterGeneration) {
-                metrics.dropped(closed ? closeDropReason
+                metrics.dropped(frame.frameSequence, closed ? closeDropReason
                         : (!guestFramesEnabled ? "uml-guest-stopped" : "presenter-invalidated"));
                 recycle(staging);
                 String reason = closed ? closeDropReason
@@ -152,13 +152,13 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             if (!pending.offer(next)) {
                 StagedFrame stale = pending.poll();
                 if (stale != null) {
-                    metrics.dropped("latest-frame-wins");
+                    metrics.dropped(stale.sequence, "latest-frame-wins");
                     recycle(stale.pixels);
                     log("APKARCHY_PRESENT_DROPPED seq=" + stale.sequence
                             + " generation=" + stale.generation + " reason=latest-frame-wins");
                 }
                 if (!pending.offer(next)) {
-                    metrics.dropped("queue-full");
+                    metrics.dropped(frame.frameSequence, "queue-full");
                     recycle(staging);
                     log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
                             + " generation=" + generation + " reason=queue-full");
@@ -245,7 +245,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                             String reason = closed ? closeDropReason
                                     : (!guestFramesEnabled ? "uml-guest-stopped"
                                     : "presenter-invalidated-before-post");
-                            metrics.dropped(reason);
+                            metrics.dropped(frame.sequence, reason);
                             log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                                     + " generation=" + frame.generation + " reason=" + reason);
                             continue;
@@ -256,17 +256,17 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                         presentDurationNanos = System.nanoTime() - presentStartedNanos;
                     }
                     if (status == 0) {
-                        metrics.presentedClean(frame.generation, presentDurationNanos);
+                        metrics.presentedClean(frame.sequence, frame.generation, presentDurationNanos);
                         log("APKARCHY_PRESENT_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " evidence=ANativeWindow_unlockAndPost");
                     } else if (status == -10001) {
-                        metrics.presentedFallback(frame.generation, presentDurationNanos);
+                        metrics.presentedFallback(frame.sequence, frame.generation, presentDurationNanos);
                         log("APKARCHY_PRESENT_FALLBACK_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-posted");
                     } else if (status == -10002) {
-                        metrics.postFailed();
+                        metrics.postFailed(frame.sequence);
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-unlock-failed");
@@ -295,7 +295,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         } finally {
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
-                metrics.dropped(closeDropReason);
+                metrics.dropped(frame.sequence, closeDropReason);
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                         + " generation=" + frame.generation + " reason=" + closeDropReason);
                 recycle(frame.pixels);
@@ -331,7 +331,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         synchronized (queueLock) {
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
-                metrics.dropped("uml-guest-stopped");
+                metrics.dropped(frame.sequence, "uml-guest-stopped");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                         + " generation=" + frame.generation + " reason=uml-guest-stopped");
                 recycle(frame.pixels);
