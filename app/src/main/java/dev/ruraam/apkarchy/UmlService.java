@@ -682,7 +682,7 @@ public final class UmlService extends Service {
             File guest = new File(guestDir, "rootfs.btrfs");
             File digestFile = new File(guestDir, "rootfs.release.sha256");
             String expected = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
-            if (!guest.isFile() || guest.length() != expectedRootfsBytes || !digestFile.isFile()) {
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile()) {
                 throw new IllegalStateException("Rootfs existant ou marqueur SHA-256 absent; aucun téléchargement ne sera lancé.");
             }
             String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
