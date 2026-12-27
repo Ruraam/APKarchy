@@ -142,7 +142,7 @@ public final class MainActivity extends Activity {
         LinearLayout p4Buttons = new LinearLayout(this);
         p4Buttons.setOrientation(LinearLayout.HORIZONTAL);
         p4Buttons.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(p4Buttons);
+        if (BuildConfig.DEBUG) root.addView(p4Buttons);
 
         Button p4Start = new Button(this);
         p4Start.setText("P4 début");
