@@ -58,6 +58,40 @@ public final class P4MetricsCollectorTest {
         assertTrue(report.contains("present_distribution=n=1;min_ns=2000000;"));
     }
 
+    @Test public void validatedFrameReleasedWithoutSurfaceHasExactlyOneBridgeDisposition() {
+        P4MetricsCollector metrics = new P4MetricsCollector(true);
+        metrics.beginCampaign("p4-no-surface", 11L);
+        metrics.bridgeSlotReceived(1L);
+        metrics.bridgeValidated(1L);
+        metrics.bridgeReleasedWithoutSurface(1L);
+        metrics.closeCampaignWindow(1L);
+        metrics.finishCampaign();
+
+        String report = metrics.snapshot("campaign-end");
+        assertTrue(report.contains("bridge_slots_received=1"));
+        assertTrue(report.contains("bridge_validated=1"));
+        assertTrue(report.contains("presenter_received=0"));
+        assertTrue(report.contains("released_without_surface=1"));
+        assertTrue(report.contains("validated_disposition_unresolved=0"));
+        assertTrue(report.contains("terminal_count=1"));
+        assertTrue(report.contains("terminal_duplicates=0"));
+        assertTrue(report.contains("terminal_missing=0"));
+    }
+
+    @Test public void bridgeReconciliationExposesNegativeDeltaInsteadOfClamping() {
+        P4MetricsCollector metrics = new P4MetricsCollector(true);
+        metrics.beginCampaign("p4-accounting-defect", 12L);
+        metrics.bridgeSlotReceived(2L);
+        metrics.bridgeValidated(2L);
+        metrics.bridgePresenterReceived(2L);
+        metrics.bridgeReleasedWithoutSurface(2L);
+        metrics.closeCampaignWindow(2L);
+        metrics.finishCampaign();
+
+        String report = metrics.snapshot("campaign-end");
+        assertTrue(report.contains("validated_disposition_unresolved=-1"));
+    }
+
     @Test public void lifecycleTransitionDropsRemainDistinctTerminalOutcomes() {
         P4MetricsCollector metrics = new P4MetricsCollector(true);
         metrics.beginCampaign("p4-transitions", 3L);
