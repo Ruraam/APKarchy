@@ -106,7 +106,12 @@ précédent dans la même séquence.
 - `guest_slots_acquired = guest_slots_released`, `guest_slots_in_flight=0`
 - `staging_buffers_allocated_peak ≤ 3`
 - Une issue terminale par frame, aucun abandon silencieux, raisons réelles conservées
-- Aucun post de génération invalidée (C/D), aucun post après arrêt du guest (E)
+- Aucun post de génération invalidée (C/D), aucun post après arrêt du guest (E).
+  Précision du 2026-12-27 après le rapport C d'Iceman : un post déjà engagé avant
+  `APKARCHY_PRESENTER_RETIRING` et terminé avant `APKARCHY_PRESENTER_DESTROYED` est
+  conforme (design P3, retrait asynchrone). Échec seulement si un post commence après
+  l'invalidation — le prouver par l'ordre de `PRESENT_COPY_BEGIN`/`PRESENT_COPIED` de
+  la seq par rapport à `RETIRING` — ou après `DESTROYED`.
 
 ## Rapport attendu
 
