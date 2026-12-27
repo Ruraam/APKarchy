@@ -18,7 +18,6 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
 
     private static final int STAGING_BUFFERS = 3;
     private static final int PENDING_FRAMES = 2;
-    private static final int MAX_STAGING_ALLOCATIONS = STAGING_BUFFERS;
 
     static { System.loadLibrary("debaipresenter"); }
 
@@ -34,7 +33,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
     private volatile boolean closed;
     private volatile boolean guestFramesEnabled = true;
     private volatile String closeDropReason = "presenter-closed";
-    private int allocatedBuffers;
+    private final P4StagingPoolAccounting stagingBudget = new P4StagingPoolAccounting();
     private final Thread presentationThread;
     private final Object closeCallbackLock = new Object();
     private final List<Runnable> closeCallbacks = new ArrayList<>();
@@ -210,8 +209,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             for (byte[] spare : undersized) {
                 if (!pool.offer(spare)) allocatedBuffers--;
             }
-            if (allocatedBuffers < MAX_STAGING_ALLOCATIONS) {
-                allocatedBuffers++;
+            if (stagingBudget.tryAllocate()) {
                 metrics.stagingAllocated();
                 return new byte[required];
             }
@@ -220,6 +218,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             candidate = pool.poll();
             if (candidate != null) {
                 // Allocation count stays constant: one idle array is replaced.
+                stagingBudget.replaceIdle();
                 metrics.stagingDiscarded();
                 metrics.stagingAllocated();
                 return new byte[required];
@@ -235,7 +234,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             if (!pool.offer(pixels)) {
                 metrics.stagingDiscarded();
                 // Defensive accounting: never retain more than the fixed pool size.
-                allocatedBuffers--;
+                stagingBudget.discard();
                 log("APKARCHY_PRESENT_POOL_ACCOUNTING_ERROR");
             } else {
                 metrics.stagingRecycled();
@@ -376,7 +375,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
     void beginP4Campaign(String campaignId, long guestSessionEpoch) {
         synchronized (poolLock) {
             metrics.beginCampaign(campaignId, guestSessionEpoch);
-            metrics.stagingBaseline(allocatedBuffers);
+            metrics.stagingBaseline(stagingBudget.allocated());
         }
     }
 
@@ -422,8 +421,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         }
         synchronized (poolLock) {
             pool.clear();
-            for (int i = 0; i < allocatedBuffers; i++) metrics.stagingDiscarded();
-            allocatedBuffers = 0;
+            for (int i = 0; i < stagingBudget.allocated(); i++) metrics.stagingDiscarded();
+            stagingBudget.clear();
         }
         presentationThread.interrupt();
     }
