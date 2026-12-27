@@ -42,9 +42,11 @@ if grep -Eiq 'protocol error|unknown id=|unknown object' "$work/agent.log"; then
 fi
 grep -Fq 'APKARCHY_WL_PROBE_GLOBAL name=wl_compositor' "$work/client.log"
 grep -Fq 'APKARCHY_WL_PROBE_GLOBAL name=wl_shm' "$work/client.log"
-grep -Fq 'APKARCHY_WL_PROBE_SURFACE id=5 buffer=7 size=64x64' "$work/client.log"
-grep -Fq 'APKARCHY_WL_PROBE_PASS frames=3 clean_disconnect=1' "$work/client.log"
+grep -Fq 'APKARCHY_WL_PROBE_SURFACE id=5 buffers=3 size=64x64' "$work/client.log"
+grep -Fq 'APKARCHY_WL_PROBE_PASS frames=3 buffers=3 clean_disconnect=1' "$work/client.log"
 test "$(grep -c 'APKARCHY_WL_PROBE_FRAME' "$work/client.log")" -eq 3
+test "$(grep -c 'APKARCHY_P4_PROBE_FRAME' "$work/client.log")" -eq 3
+grep -Fq 'rotating=3' "$work/client.log"
 test "$(find "$work" -maxdepth 1 -name 'frame-*.ppm' -type f | wc -l)" -eq 3
 test "$(grep -c 'frame surface=' "$work/agent.log")" -eq 3
 grep -Fq 'buffer_release=1' "$work/client.log"
