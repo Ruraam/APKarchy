@@ -131,7 +131,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
             slots.execute(() -> processSlot(id, gpa, size, contiguous, hash, flags, frameSequence, lease));
         } catch (RejectedExecutionException e) {
             lease.close();
-            metrics.bridgeInvalid();
+            metrics.bridgeInvalid(frameSequence);
             reject(id, frameSequence, "slot processor is shutting down", true);
         }
     }
@@ -172,7 +172,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                 frame.close();
             } else {
                 lease.close();
-                metrics.bridgeInvalid();
+                metrics.bridgeInvalid(frameSequence);
                 reject(id, frameSequence, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), true);
             }
         }
