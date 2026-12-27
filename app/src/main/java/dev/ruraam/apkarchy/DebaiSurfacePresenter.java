@@ -38,6 +38,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
     private final Object closeCallbackLock = new Object();
     private final List<Runnable> closeCallbacks = new ArrayList<>();
     private boolean destroyComplete;
+    private volatile boolean presentationBusy;
 
     private static final class StagedFrame {
         final byte[] pixels;
@@ -247,6 +248,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     continue;
                 }
                 if (frame == null) continue;
+                presentationBusy = true;
                 try {
                     int status;
                     long presentDurationNanos;
@@ -300,6 +302,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     }
                 } finally {
                     recycle(frame.pixels);
+                    presentationBusy = false;
                 }
             }
         } finally {
@@ -357,6 +360,10 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         }
         log("APKARCHY_PRESENTER_GUEST_RESUMED generation=" + presenterGeneration
                 + " enabled=" + (!closed && guestFramesEnabled));
+    }
+
+    boolean isDrained() {
+        return pending.isEmpty() && !presentationBusy;
     }
 
     void beginP4Campaign(String campaignId, long guestSessionEpoch) {
