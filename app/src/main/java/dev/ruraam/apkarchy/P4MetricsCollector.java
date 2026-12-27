@@ -201,8 +201,7 @@ final class P4MetricsCollector {
         if (!tracksSequence(sequence)) return;
         postFailed.increment();
         recordTerminal(sequence, "post-failed");
-        record(presentHistogram, nanos);
-        synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
+        recordPresent(generation, nanos);
     }
     void dropped(long sequence, String reason) {
         if (!tracksSequence(sequence)) return;
