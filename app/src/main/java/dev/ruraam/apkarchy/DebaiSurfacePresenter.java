@@ -164,6 +164,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             if (!pending.offer(next)) {
                 StagedFrame stale = pending.poll();
                 if (stale != null) {
+                    outstandingStagedFrames.decrementAndGet();
                     metrics.dropped(stale.sequence, "latest-frame-wins");
                     recycle(stale.pixels);
                     log("APKARCHY_PRESENT_DROPPED seq=" + stale.sequence
@@ -174,7 +175,11 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     recycle(staging);
                     log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
                             + " generation=" + generation + " reason=queue-full");
+                } else {
+                    outstandingStagedFrames.incrementAndGet();
                 }
+            } else {
+                outstandingStagedFrames.incrementAndGet();
             }
         }
     }
@@ -308,6 +313,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         } finally {
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
+                outstandingStagedFrames.decrementAndGet();
                 metrics.dropped(frame.sequence, closeDropReason);
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                         + " generation=" + frame.generation + " reason=" + closeDropReason);
@@ -344,6 +350,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         synchronized (queueLock) {
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
+                outstandingStagedFrames.decrementAndGet();
                 metrics.dropped(frame.sequence, "uml-guest-stopped");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                         + " generation=" + frame.generation + " reason=uml-guest-stopped");
