@@ -124,6 +124,7 @@ public final class UmlService extends Service {
         if (snapshot != null) snapshot.presenter.beginP4Campaign(id, epoch);
         else p4Metrics.beginCampaign(id, epoch);
         p4CampaignClose.begin(id);
+        logPresentation("APKARCHY_P4_CAMPAIGN_STATE campaign=" + id + " state=open");
         logPresentation(p4Metrics.snapshot("campaign-begin"));
         return id;
     }
