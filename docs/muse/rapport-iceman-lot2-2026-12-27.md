@@ -84,3 +84,13 @@ Correctif Iceman : DebAI `b3aa7aa`, APKarchy `5eb8c19`, overflow driver
 64+1 sans perte sous invariant 64 slots, issue terminale B5 avec retry,
 modèle B4 65/65 récupérées, harnais ALL OK, 6 tests verts, workflow 11/11.
 Septième audit ChatGPT avant intégration CI.
+
+## Correctif septies DeepSeek (2026-12-27 au soir)
+
+Septième audit NO-GO : overflow mono-entrée écrasable, ESTALE ambigu.
+Exécutant basculé par Rom dans la même session OpenCode : Kimi quota bloqué,
+DeepSeek V4.1 Flash. Correctif : DebAI `ec2c6c9`, APKarchy `f0fa65f`,
+file driver 128 avec buffer retenu et backpressure, modèle 260/260 sans perte,
+statut terminal explicite STATUS_RELEASE_TERMINAL=9, mapping driver par switch,
+8 tests backend, harnais agent 68 OK, modèle driver 33 OK, workflow 11/11.
+Huitième audit ChatGPT avant intégration CI.
