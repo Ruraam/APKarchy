@@ -164,18 +164,20 @@ static int sync_roundtrip(int fd, uint32_t callback_id, int timeout_ms) {
     return 0;
 }
 
-static int wait_frame_events(int fd, uint32_t buffer_id, uint32_t callback_id,
-                             int *got_release, int *got_callback, int timeout_ms) {
+static int wait_frame_events(int fd, const uint32_t *buffer_ids,
+                             const uint32_t *callback_ids, int *released,
+                             int *callbacks_done, unsigned target, int timeout_ms) {
     int64_t deadline = monotonic_ms() + timeout_ms;
-    while (!*got_release || !*got_callback) {
-        int64_t now = monotonic_ms();
-        int remaining = (int)(deadline - now);
+    while (!released[target] || !callbacks_done[target]) {
+        int remaining = (int)(deadline - monotonic_ms());
         if (remaining <= 0) return -1;
         struct event ev;
         if (read_event(fd, &ev, remaining) < 0) return -1;
-        if (ev.object == buffer_id && ev.opcode == 0u) *got_release = 1;
-        if (ev.object == callback_id && ev.opcode == 0u) *got_callback = 1;
-        if (ev.object == 1u && ev.opcode == 0u) return -1; /* wl_display.error */
+        for (unsigned i = 0; i < PROBE_BUFFERS; i++) {
+            if (ev.object == buffer_ids[i] && ev.opcode == 0u) released[i] = 1;
+            if (ev.object == callback_ids[i] && ev.opcode == 0u) callbacks_done[i] = 1;
+        }
+        if (ev.object == 1u && ev.opcode == 0u) return -1;
     }
     return 0;
 }
@@ -189,9 +191,9 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--socket") && i + 1 < argc) path = argv[++i];
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--timeout-ms") && i + 1 < argc) timeout_ms = atoi(argv[++i]);
-        else { fprintf(stderr, "usage: %s [--socket ABS_PATH] [--frames 1..100] [--timeout-ms N]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--socket ABS_PATH] [--frames 1..1000] [--timeout-ms N]\n", argv[0]); return 2; }
     }
-    if (!frames || frames > 100 || timeout_ms < 100 || timeout_ms > 30000) return 2;
+    if (!frames || frames > 1000 || timeout_ms < 100 || timeout_ms > 30000) return 2;
     fprintf(stderr, "APKARCHY_WL_PROBE_CONNECT path=%s frames=%u\n", path, frames);
     int fd = connect_wayland(path);
     if (fd < 0) { perror("wayland connect"); return 1; }
