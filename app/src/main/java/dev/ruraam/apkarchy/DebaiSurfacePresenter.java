@@ -281,8 +281,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-unlock-failed");
                     } else if (status == -10003) {
-                        metrics.postFailed();
-                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                        metrics.presentedFallback(frame.sequence, frame.generation, presentDurationNanos);
+                        log("APKARCHY_PRESENT_FALLBACK_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=unwritable-buffer-posted"
                                 + " contents=previous-or-undefined");
