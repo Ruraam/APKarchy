@@ -8,6 +8,7 @@ import java.nio.file.Paths;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -50,6 +51,12 @@ final class P4MetricsCollector {
     private final AtomicLong guestSlotsPeak = new AtomicLong();
     private final long[] copyHistogram = new long[HISTOGRAM_BUCKETS];
     private final long[] presentHistogram = new long[HISTOGRAM_BUCKETS];
+    private static final int MAX_GENERATION_BUCKETS = 32;
+    private static final class GenerationHistogram {
+        final long[] copy = new long[HISTOGRAM_BUCKETS];
+        final long[] present = new long[HISTOGRAM_BUCKETS];
+    }
+    private final LinkedHashMap<Long, GenerationHistogram> generationHistograms = new LinkedHashMap<>();
 
     private static final class Campaign {
         final String id;
@@ -128,10 +135,25 @@ final class P4MetricsCollector {
         if (now < 0) guestSlotsInFlight.set(0);
     }
 
-    void copied(long nanos) { if (collecting) { presenterCopied.increment(); record(copyHistogram, nanos); } }
+    void copied(long generation, long nanos) {
+        if (!collecting) return;
+        presenterCopied.increment();
+        record(copyHistogram, nanos);
+        synchronized (this) { generationHistogram(generation).copy[bucket(nanos)]++; }
+    }
     void copyFailed() { if (collecting) copyFailed.increment(); }
-    void presentedClean(long nanos) { if (collecting) { presentedClean.increment(); record(presentHistogram, nanos); } }
-    void presentedFallback(long nanos) { if (collecting) { presentedFallback.increment(); record(presentHistogram, nanos); } }
+    void presentedClean(long generation, long nanos) {
+        if (!collecting) return;
+        presentedClean.increment();
+        record(presentHistogram, nanos);
+        synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
+    }
+    void presentedFallback(long generation, long nanos) {
+        if (!collecting) return;
+        presentedFallback.increment();
+        record(presentHistogram, nanos);
+        synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
+    }
     void postFailed() { if (collecting) postFailed.increment(); }
     void dropped(String reason) {
         if (!collecting) return;
@@ -158,8 +180,26 @@ final class P4MetricsCollector {
 
     private synchronized void record(long[] histogram, long nanos) {
         if (nanos < 0) return;
-        int bucket = nanos == 0 ? 0 : 64 - Long.numberOfLeadingZeros(nanos);
-        histogram[Math.min(HISTOGRAM_BUCKETS - 1, bucket)]++;
+        histogram[bucket(nanos)]++;
+    }
+
+    private static int bucket(long nanos) {
+        if (nanos < 0) return 0;
+        int value = nanos == 0 ? 0 : 64 - Long.numberOfLeadingZeros(nanos);
+        return Math.min(HISTOGRAM_BUCKETS - 1, value);
+    }
+
+    private GenerationHistogram generationHistogram(long generation) {
+        GenerationHistogram found = generationHistograms.get(generation);
+        if (found != null) return found;
+        long key = generation;
+        if (generationHistograms.size() >= MAX_GENERATION_BUCKETS) key = -1L;
+        found = generationHistograms.get(key);
+        if (found == null) {
+            found = new GenerationHistogram();
+            generationHistograms.put(key, found);
+        }
+        return found;
     }
 
     private void resetCounters() {
@@ -175,6 +215,7 @@ final class P4MetricsCollector {
         synchronized (this) {
             java.util.Arrays.fill(copyHistogram, 0L);
             java.util.Arrays.fill(presentHistogram, 0L);
+            generationHistograms.clear();
         }
     }
 
@@ -182,7 +223,18 @@ final class P4MetricsCollector {
         if (!enabled) return "APKARCHY_P4_METRICS disabled=true";
         Campaign c = campaign;
         long[] copy, present;
-        synchronized (this) { copy = copyHistogram.clone(); present = presentHistogram.clone(); }
+        String byGeneration;
+        synchronized (this) {
+            copy = copyHistogram.clone(); present = presentHistogram.clone();
+            StringBuilder generations = new StringBuilder();
+            for (Map.Entry<Long, GenerationHistogram> entry : generationHistograms.entrySet()) {
+                if (generations.length() != 0) generations.append(';');
+                generations.append(entry.getKey()).append("{copy=")
+                        .append(encode(entry.getValue().copy)).append(";present=")
+                        .append(encode(entry.getValue().present)).append('}');
+            }
+            byGeneration = generations.length() == 0 ? "empty" : generations.toString();
+        }
         long fd = countFileDescriptors();
         long javaBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
         long[] memory = readProcessMemory();
@@ -216,7 +268,8 @@ final class P4MetricsCollector {
                 + " fd_count=" + fd + " java_heap_used_bytes=" + javaBytes
                 + " process_rss_bytes=" + memory[0] + " process_data_bytes=" + memory[1]
                 + " process_vmsize_bytes=" + memory[2]
-                + " copy_hist=" + encode(copy) + " present_hist=" + encode(present);
+                + " copy_hist=" + encode(copy) + " present_hist=" + encode(present)
+                + " generation_histograms=" + byGeneration;
     }
 
     private static long countFileDescriptors() {
