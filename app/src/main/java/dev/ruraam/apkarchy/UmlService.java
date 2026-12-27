@@ -823,7 +823,7 @@ public final class UmlService extends Service {
         Thread reader = null;
         try {
             appendSessionHeader(log);
-            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "deploy"));
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "deploy"));
             Process active = process;
             if (active != null && active.isAlive())
                 throw new IllegalStateException("UML active; refusing agent maintenance without stopping the guest.");
@@ -838,7 +838,7 @@ public final class UmlService extends Service {
             if (!expectedRootfs.equals(installedRootfs))
                 throw new IllegalStateException("Rootfs release marker mismatch; refusing maintenance.");
             requireBtrfs(guest);
-            appendLogLine(log, "APKARCHY_AGENT_ROOTFS_GUARD=passed bytes=" + guest.length() + " release_sha256=" + installedRootfs);
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_ROOTFS_GUARD=passed bytes=" + guest.length() + " release_sha256=" + installedRootfs);
 
             String backupId;
             AgentDeploymentManifest manifest = null;
@@ -850,7 +850,7 @@ public final class UmlService extends Service {
                 manifest = AgentDeploymentManifest.read(getAssets().open(AgentDeploymentManifest.MANIFEST_ASSET),
                         getAssets().open(AgentDeploymentManifest.BINARY_ASSET));
                 backupId = "agent-" + System.currentTimeMillis() + "-" + (SystemClock.elapsedRealtime() % 1000000L);
-                appendLogLine(log, "APKARCHY_AGENT_ASSET_VERIFIED=1 source_commit=" + manifest.sourceCommit + " sha256=" + manifest.sha256);
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_ASSET_VERIFIED=1 source_commit=" + manifest.sourceCommit + " sha256=" + manifest.sha256);
             }
 
             File runtime = new File(getFilesDir(), "uml-runtime");
@@ -874,7 +874,7 @@ public final class UmlService extends Service {
                 try (FileOutputStream out = new FileOutputStream(stagedManifest, false)) {
                     out.write(manifest.manifestBytes); out.getFD().sync();
                 }
-                appendLogLine(log, "APKARCHY_AGENT_STAGED=1 bytes=" + stagedBinary.length());
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_STAGED=1 bytes=" + stagedBinary.length());
             }
             String script = AgentDeploymentManifest.maintenanceScript(rollback, backupId,
                     rollback ? null : manifest.sha256, rollback ? null : manifest.sourceCommit);
@@ -882,7 +882,7 @@ public final class UmlService extends Service {
             try (FileOutputStream out = new FileOutputStream(hostfsScript, false)) {
                 out.write(script.getBytes(StandardCharsets.UTF_8)); out.getFD().sync();
             }
-            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_MODE=K5-systemd-mask");
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_MODE=K5-systemd-mask");
             maintenance = command.builder.start();
             process = maintenance;
             setState(rollback ? "agent-rollback-running" : "agent-deploy-running");
@@ -892,7 +892,7 @@ public final class UmlService extends Service {
                     byte[] buffer = new byte[4096]; int count;
                     while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
                 } catch (IOException e) {
-                    if (running.isAlive()) appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_LOG_READ_FAILED=" + e);
+                    if (running.isAlive()) appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_LOG_READ_FAILED=" + e);
                 }
             }, "apkarchy-agent-maintenance-log");
             reader.setDaemon(true); reader.start();
@@ -901,7 +901,7 @@ public final class UmlService extends Service {
             if (reader != null) reader.join(3000L);
             File resultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
             String result = resultFile.isFile() ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
-            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
             if (!rollback && result.contains("result=deployed")) setPref("agent_backup_id", backupId);
             if (guest.length() != expectedRootfsBytes) throw new IllegalStateException("Rootfs image size changed during agent maintenance.");
             String markerAfter = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
@@ -916,16 +916,16 @@ public final class UmlService extends Service {
             } else if (!rollback && result.contains("result=already-current")) {
                 setState("agent-already-current");
             } else throw new IllegalStateException("Guest did not confirm the requested agent operation.");
-            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_VERIFIED=1");
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_VERIFIED=1");
         } catch (Exception e) {
-            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_FAILED=" + e);
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_FAILED=" + e);
             setState("agent-maintenance-failed");
             Log.e(TAG, "Agent maintenance failed", e);
         } finally {
             if (reader != null && reader.isAlive()) reader.interrupt();
             Process active = maintenance;
             if (active != null && active.isAlive()) {
-                appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_STILL_RUNNING=1");
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_STILL_RUNNING=1");
             } else {
                 process = null;
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -1255,6 +1255,30 @@ public final class UmlService extends Service {
 
     private static void appendSessionHeader(File log) {
         appendLogLine(log, "\n===== APKARCHY SESSION =====");
+    }
+
+
+    private static void appendAgentMaintenanceLog(File mainLog, String line) {
+        File audit = new File(mainLog.getParentFile(), "agent-maintenance.log");
+        synchronized (LOG_LOCK) {
+            try {
+                makeDirectory(audit.getParentFile());
+                if (audit.isFile() && audit.length() > 65536L) {
+                    byte[] previous = Files.readAllBytes(audit.toPath());
+                    int start = Math.max(0, previous.length - 49152);
+                    try (FileOutputStream out = new FileOutputStream(audit, false)) {
+                        out.write(previous, start, previous.length - start);
+                    }
+                }
+                try (FileOutputStream out = new FileOutputStream(audit, true)) {
+                    out.write((line + "\\n").getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Could not append bounded agent-maintenance log", e);
+            }
+        }
+        appendLogLine(mainLog, line);
     }
 
     private static final Object LOG_LOCK = new Object();
