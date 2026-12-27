@@ -48,6 +48,14 @@ Depuis le terminal invité (login déjà fait, prompt root), lancer deux fois, h
 Attendu : premier run en `get_registry: Broken pipe` (motif connu), deuxième en
 `APKARCHY_WL_PROBE_PASS frames=8`. Si le deuxième échoue aussi : arrêter, rapporter, ne rien lancer d'autre.
 
+Amendement du 2026-12-27 après observation Iceman (premier probe 8 PASS, deuxième Broken pipe,
+après ~30 min d'inactivité depuis le dernier gros run) : le motif n'est pas strictement
+« échec puis succès ». La séquence qui a fonctionné avant chaque gros run réussi est
+**Broken pipe, puis PASS, puis immédiatement le gros run**. Donc : répéter le probe 8 jusqu'à
+obtenir cette séquence exacte, au maximum 4 probes 8. Si un Broken pipe n'est pas suivi d'un PASS,
+arrêter et rapporter. Ne jamais lancer le gros run juste après un PASS isolé sans Broken pipe
+précédent dans la même séquence.
+
 ## Test C — Resize sous charge (rotation)
 
 1. Procédure commune (2 × probe 8).
