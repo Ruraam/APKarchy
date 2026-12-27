@@ -171,7 +171,6 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                 frame.close();
                 return;
             }
-            metrics.bridgePresenterReceived(frameSequence);
             listener.onFrame(frame);
             frame = null; // ownership transferred to the presenter
         } catch (Exception e) {
