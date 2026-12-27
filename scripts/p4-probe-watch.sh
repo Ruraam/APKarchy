@@ -28,8 +28,9 @@ while :; do
                             mkdir -p /run/apkarchy
                             cp "$HOST/apkarchy-wayland-probe" /run/apkarchy/wayland-probe
                             chmod 0755 /run/apkarchy/wayland-probe
-                            if /run/apkarchy/wayland-probe --socket /run/apkarchy/wayland-0 \
-                                    --frames "$frames" --timeout-ms "$timeout_ms" > "$OUTPUT" 2>&1; then
+                            if /usr/bin/timeout --signal=TERM --kill-after=5 540s /run/apkarchy/wayland-probe \
+                                    --socket /run/apkarchy/wayland-0 --frames "$frames" \
+                                    --timeout-ms "$timeout_ms" > "$OUTPUT" 2>&1; then
                                 rc=0
                                 outcome=PASS
                             else
