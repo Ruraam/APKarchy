@@ -198,7 +198,10 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 if (candidate.length >= required) {
                     metrics.stagingReused();
                     for (byte[] spare : undersized) {
-                        if (!pool.offer(spare)) allocatedBuffers--;
+                        if (!pool.offer(spare)) {
+                            stagingBudget.discard();
+                            metrics.stagingDiscarded();
+                        }
                     }
                     return candidate;
                 }
@@ -207,7 +210,10 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
 
             // Restore mismatched buffers before deciding whether to allocate/evict.
             for (byte[] spare : undersized) {
-                if (!pool.offer(spare)) allocatedBuffers--;
+                if (!pool.offer(spare)) {
+                            stagingBudget.discard();
+                            metrics.stagingDiscarded();
+                        }
             }
             if (stagingBudget.tryAllocate()) {
                 metrics.stagingAllocated();
