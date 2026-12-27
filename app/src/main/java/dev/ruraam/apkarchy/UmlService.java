@@ -386,6 +386,7 @@ public final class UmlService extends Service {
             String vhostSocket = null;
             if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
                 final DebaiVhostBackend[] backendHolder = new DebaiVhostBackend[1];
+                p4Metrics.resetTransportSequenceForNewGuest();
                 activeGuestSessionEpoch = guestSessionEpochSequence.incrementAndGet();
                 DebaiMemoryBridge bridge = new DebaiMemoryBridge((slotId, frameSequence) -> {
                     DebaiVhostBackend active = backendHolder[0];
