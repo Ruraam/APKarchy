@@ -802,12 +802,24 @@ public final class UmlService extends Service {
     private void closeDebaiTransport() {
         // Stop frame ingress, then pause presentation without retiring the
         // service-owned Presenter; a later UML guest session reuses it.
+        if (p4Metrics.collecting()) {
+            logPresentation("APKARCHY_P4_GUEST_STOP_BOUNDARY campaign=" + p4Metrics.campaignId()
+                    + " guest_epoch=" + activeGuestSessionEpoch
+                    + " transport_seq=" + p4Metrics.lastTransportSequence());
+        }
         DebaiMemoryBridge bridge = debaiBridge;
         debaiBridge = null;
         if (bridge != null) bridge.close();
         PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
                 presenterLifecycle.snapshot();
-        if (snapshot != null) snapshot.presenter.pauseGuestFrames();
+        if (snapshot != null) {
+            snapshot.presenter.pauseGuestFrames();
+            if (p4Metrics.collecting()) {
+                logPresentation("APKARCHY_P4_GUEST_PAUSE_COMPLETE campaign=" + p4Metrics.campaignId()
+                        + " guest_epoch=" + activeGuestSessionEpoch
+                        + " presenter_drained=" + snapshot.presenter.isDrained());
+            }
+        }
         DebaiVhostBackend backend = debaiBackend;
         debaiBackend = null;
         if (backend != null) backend.stop();
