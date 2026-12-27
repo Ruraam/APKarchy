@@ -456,7 +456,7 @@ public final class MainActivity extends Activity {
                 input.seek(start);
                 input.readFully(bytes);
                 String text = new String(bytes, StandardCharsets.UTF_8);
-                return start > 0 ? "[... tronqué, " + start + " octets omis ...]\\n" + text : text;
+                return start > 0 ? "[... tronqué, " + start + " octets omis ...]\n" + text : text;
             }
         } catch (Exception e) {
             return "Lecture du journal impossible : " + e;
