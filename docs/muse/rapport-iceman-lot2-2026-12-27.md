@@ -94,3 +94,10 @@ file driver 128 avec buffer retenu et backpressure, modèle 260/260 sans perte,
 statut terminal explicite STATUS_RELEASE_TERMINAL=9, mapping driver par switch,
 8 tests backend, harnais agent 68 OK, modèle driver 33 OK, workflow 11/11.
 Huitième audit ChatGPT avant intégration CI.
+
+## Correctif octies sémantique ACK (2026-12-27 au soir)
+
+Huitième audit NO-GO : ESTALE/EPROTO/EINVAL/ENOENT classés terminaux à tort.
+Correctif DeepSeek : DebAI `6795a69`, APKarchy `764b699`, terminal confirmé
+réservé à EALREADY, erreurs non résolues conservant slot et ACK pending,
+harnais 107 OK, 8 tests backend, workflow 11/11. Neuvième audit ChatGPT.
