@@ -83,8 +83,8 @@ final class AgentDeploymentManifest {
          .append("cp -a \"$ERROR_SOURCE/debai-wl-agent.sha256\" \"$CHECKSUM.restore.$$\" && mv -f \"$CHECKSUM.restore.$$\" \"$CHECKSUM\" || restore_rc=1; ")
          .append("cp -a \"$ERROR_SOURCE/debai-agent-provenance.txt\" \"$PROVENANCE.restore.$$\" && mv -f \"$PROVENANCE.restore.$$\" \"$PROVENANCE\" || restore_rc=1; ")
          .append("if [ \"$restore_rc\" = 0 ]; then sync; rb=restored; fi; fi; ")
-         .append("printf 'result=error\\nexit_code=%s\\\\\\nstage=%s\\\\\\nrollback=%s\\\\\\nbackup_id=%s\\\\n' \"$rc\" \"$STAGE\" \"$rb\" '")
-         .append(backupId).append("' > \"$RESULT\"; sync; if [ \"$restore_rc\" != 0 ]; then exit 91; fi; exit \"$rc\"; }\\ntrap on_error EXIT\n")
+         .append("printf 'result=error\\nexit_code=%s\\nstage=%s\\nrollback=%s\\nbackup_id=%s\\n' \"$rc\" \"$STAGE\" \"$rb\" '")
+         .append(backupId).append("' > \"$RESULT\"; sync; if [ \"$restore_rc\" != 0 ]; then exit 91; fi; exit \"$rc\"; }\ntrap on_error EXIT\n")
          .append("[ -f /etc/systemd/system/apkarchy-debai-agent.service ] || { STAGE=unit-missing; exit 20; }\n")
          .append("grep -Fq '").append(AGENT_PATH).append("' /etc/systemd/system/apkarchy-debai-agent.service || { STAGE=unit-path-mismatch; exit 21; }\n")
          .append("[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || { STAGE=unit-not-enabled; exit 22; }\n");
