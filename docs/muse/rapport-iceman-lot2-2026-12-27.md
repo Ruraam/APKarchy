@@ -115,3 +115,9 @@ Dixième audit sans bloquant, GO Rom, fast-forward branche CI à `a2e58d8`,
 CI #280 run 52179636339 : harnais C PASS en CI, échec application patch
 driver K5, fichier virtio_debai_wl.c absent pour un patch de suppression.
 K5 non compilé, APK non produit, arrêt respecté. Mandat correctif CI280.
+
+## CI #281 rouge UAPI manquant (2026-12-27 au soir)
+
+Relance CI sur GO Rom : branche CI à `5ccf014`, run 52181460215, patch driver
+appliqué et driver créé, échec en-tête UAPI include/uapi/linux/debai_wl.h absent.
+Mandat correctif CI281 préparé.
