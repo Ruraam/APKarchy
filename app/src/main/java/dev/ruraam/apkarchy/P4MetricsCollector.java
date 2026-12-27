@@ -101,6 +101,7 @@ final class P4MetricsCollector {
         do { previous = lastTransportSequence.get(); if (sequence <= previous) break; }
         while (!lastTransportSequence.compareAndSet(previous, sequence));
     }
+    String campaignId() { Campaign c = campaign; return !enabled || c == null ? "none" : c.id; }
     long nextTransportSequence() { return lastTransportSequence.get() + 1L; }
     long lastTransportSequence() { return lastTransportSequence.get(); }
     void bridgeValidated() { if (enabled) bridgeValidated.increment(); }
