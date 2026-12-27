@@ -64,6 +64,25 @@ public final class DebaiPresenterLifecycleContractTest {
         assertTrue(coordinator.contains("if (!stopped"));
     }
 
+
+    @Test public void guestStopPausesFramesWithoutRetiringPresenter() throws Exception {
+        String presenter = source("src/main/java/dev/ruraam/apkarchy/DebaiSurfacePresenter.java");
+        String service = source("src/main/java/dev/ruraam/apkarchy/UmlService.java");
+        assertTrue(presenter.contains("void pauseGuestFrames()"));
+        assertTrue(presenter.contains("void resumeGuestFrames()"));
+        assertTrue(presenter.contains("!guestFramesEnabled"));
+        assertTrue(presenter.contains("reason=uml-guest-stopped"));
+        assertTrue(service.contains("snapshot.presenter.pauseGuestFrames()"));
+        assertTrue(service.contains("presenterSnapshot.presenter.resumeGuestFrames()"));
+        assertTrue("guest transport teardown must not terminally stop the Presenter lifecycle",
+                service.substring(service.indexOf("private void closeDebaiTransport()"),
+                        service.indexOf("private static long mirrorDebaiAgentLog"))
+                        .contains("presenterLifecycle.shutdown()") == false);
+        assertTrue("service destruction remains terminal",
+                service.substring(service.indexOf("public void onDestroy()"))
+                        .contains("presenterLifecycle.shutdown()"));
+    }
+
     @Test public void activityMarshalsCallbacksToUiAndRejectsLateActivityCallbacks() throws Exception {
         String activity = source("src/main/java/dev/ruraam/apkarchy/MainActivity.java");
         assertTrue(activity.contains("handler.post(() ->"));
