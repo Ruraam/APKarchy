@@ -41,6 +41,9 @@ final class P4MetricsCollector {
     private final LongAdder postFailed = new LongAdder();
     private final LongAdder dropped = new LongAdder();
     private final ConcurrentHashMap<String, LongAdder> droppedByReason = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, String> terminalOutcomes = new ConcurrentHashMap<>();
+    private final LongAdder terminalDuplicates = new LongAdder();
+    private static final int MAX_TERMINAL_FRAMES = 4096;
     private final LongAdder stagingAllocations = new LongAdder();
     private final LongAdder stagingReuses = new LongAdder();
     private final LongAdder stagingRecycled = new LongAdder();
@@ -124,8 +127,16 @@ final class P4MetricsCollector {
     long guestSlotsInFlight() { return guestSlotsInFlight.get(); }
     void bridgeValidated(long sequence) { if (tracksSequence(sequence)) bridgeValidated.increment(); }
     void bridgePresenterReceived(long sequence) { if (tracksSequence(sequence)) bridgePresenterReceived.increment(); }
-    void bridgeReleasedWithoutSurface(long sequence) { if (tracksSequence(sequence)) bridgeReleasedWithoutSurface.increment(); }
-    void bridgeInvalid(long sequence) { if (tracksSequence(sequence)) bridgeInvalid.increment(); }
+    void bridgeReleasedWithoutSurface(long sequence) {
+        if (!tracksSequence(sequence)) return;
+        bridgeReleasedWithoutSurface.increment();
+        recordTerminal(sequence, "released-without-surface");
+    }
+    void bridgeInvalid(long sequence) {
+        if (!tracksSequence(sequence)) return;
+        bridgeInvalid.increment();
+        recordTerminal(sequence, "bridge-invalid");
+    }
 
     void guestSlotAcquired(long sequence) {
         if (!tracksSequence(sequence)) return;
@@ -136,10 +147,13 @@ final class P4MetricsCollector {
 
     void guestSlotReleased(long sequence, boolean success) {
         if (!tracksSequence(sequence)) return;
-        if (success) guestSlotsReleased.increment();
-        else guestSlotReleaseFailures.increment();
-        long now = guestSlotsInFlight.decrementAndGet();
-        if (now < 0) guestSlotsInFlight.set(0);
+        if (success) {
+            guestSlotsReleased.increment();
+            long now = guestSlotsInFlight.decrementAndGet();
+            if (now < 0) guestSlotsInFlight.set(0);
+        } else {
+            guestSlotReleaseFailures.increment();
+        }
     }
 
     void copied(long sequence, long generation, long nanos) {
@@ -151,30 +165,35 @@ final class P4MetricsCollector {
     void copyFailed(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         copyFailed.increment();
+        recordTerminal(sequence, "copy-failed");
         record(copyHistogram, nanos);
         synchronized (this) { generationHistogram(generation).copy[bucket(nanos)]++; }
     }
     void presentedClean(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         presentedClean.increment();
+        recordTerminal(sequence, "presented-clean");
         record(presentHistogram, nanos);
         synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
     }
     void presentedFallback(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         presentedFallback.increment();
+        recordTerminal(sequence, "presented-fallback");
         record(presentHistogram, nanos);
         synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
     }
     void postFailed(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         postFailed.increment();
+        recordTerminal(sequence, "post-failed");
         record(presentHistogram, nanos);
         synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
     }
     void dropped(long sequence, String reason) {
         if (!tracksSequence(sequence)) return;
         dropped.increment();
+        recordTerminal(sequence, "dropped");
         String key = reason == null ? "unknown" : reason;
         droppedByReason.computeIfAbsent(key, ignored -> new LongAdder()).increment();
     }
@@ -232,7 +251,7 @@ final class P4MetricsCollector {
         presenterCopied.reset(); copyFailed.reset(); presentedClean.reset();
         presentedFallback.reset(); postFailed.reset(); dropped.reset();
         stagingAllocations.reset(); stagingReuses.reset(); stagingRecycled.reset();
-        stagingDiscarded.reset(); droppedByReason.clear(); stagingActive.set(0); stagingPeak.set(0);
+        stagingDiscarded.reset(); droppedByReason.clear(); terminalOutcomes.clear(); terminalDuplicates.reset(); stagingActive.set(0); stagingPeak.set(0);
         guestSlotsInFlight.set(0); guestSlotsPeak.set(0);
         synchronized (this) {
             java.util.Arrays.fill(copyHistogram, 0L);
@@ -281,6 +300,9 @@ final class P4MetricsCollector {
                 + " presented_fallback=" + presentedFallback.sum()
                 + " post_failed=" + postFailed.sum()
                 + " dropped=" + dropped.sum() + " dropped_by_reason=" + encodeReasons()
+                + " terminal_count=" + terminalOutcomes.size()
+                + " terminal_duplicates=" + terminalDuplicates.sum()
+                + " terminal_missing=" + Math.max(0L, bridgeSlotsReceived.sum() - terminalOutcomes.size())
                 + " staging_allocations=" + stagingAllocations.sum()
                 + " staging_reuses=" + stagingReuses.sum()
                 + " staging_recycled=" + stagingRecycled.sum()
@@ -319,6 +341,14 @@ final class P4MetricsCollector {
             }
         } catch (Exception ignored) { }
         return new long[] { rss, data, size };
+    }
+
+    private void recordTerminal(long sequence, String outcome) {
+        if (terminalOutcomes.size() >= MAX_TERMINAL_FRAMES && !terminalOutcomes.containsKey(sequence)) {
+            terminalDuplicates.increment();
+            return;
+        }
+        if (terminalOutcomes.putIfAbsent(sequence, outcome) != null) terminalDuplicates.increment();
     }
 
     private String encodeReasons() {
