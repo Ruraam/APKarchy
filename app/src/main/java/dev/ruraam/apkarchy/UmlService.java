@@ -1126,7 +1126,32 @@ public final class UmlService extends Service {
             completed = true;
         } catch (Exception e) {
             appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_FAILED=" + e);
-            setState("p4-probe-support-maintenance-failed");
+            Process pending = maintenance;
+            if (pending != null && pending.isAlive()) {
+                maintenanceProcessProtected = true;
+                setState("p4-probe-support-maintenance-unknown");
+                final Process pendingProcess = pending;
+                Thread monitor = new Thread(() -> {
+                    try {
+                        int exitCode = pendingProcess.waitFor();
+                        appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_EXIT_AFTER_EXCEPTION=" + exitCode
+                                + " result=unconfirmed");
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_MONITOR_INTERRUPTED=1");
+                    } finally {
+                        process = null;
+                        maintenanceProcessProtected = false;
+                        agentMaintenancePending = false;
+                        stopForeground(STOP_FOREGROUND_REMOVE);
+                        stopSelfResult(startId);
+                    }
+                }, "apkarchy-p4-probe-maintenance-recovery");
+                monitor.setDaemon(true);
+                monitor.start();
+            } else {
+                setState("p4-probe-support-maintenance-failed");
+            }
             Log.e(TAG, "P4 probe support maintenance failed", e);
         } finally {
             Process active = maintenance;
