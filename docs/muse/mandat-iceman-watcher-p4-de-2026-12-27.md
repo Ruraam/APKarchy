@@ -93,3 +93,11 @@ quatre témoins, probe 8 par bouton PASS sans console. Probe 10000 ensuite :
 Diagnostic immédiat demandé à Iceman : relancer un probe 8 par bouton dans la même
 session et rapporter résultat et lignes agent autour, pour distinguer agent bloqué
 après première déconnexion et échec transitoire d'acceptation.
+
+## Diagnostic relance probe 8 : agent/transport bloqué (2026-12-27 19:51 CET)
+
+Probe 1-3 demandé, aucun résultat, journal figé à 100 672 lignes, flux
+`release_wait` arrêté : agent ou transport bloqué après le `globals-timeout`
+du probe 1-2, pas un échec transitoire. Session UML laissée en l'état,
+rootfs inchangé. Audit code agent acceptation/déconnexion et boucle transport
+à ouvrir côté ChatGPT sur GO de Rom ; D/E suspendus à ce correctif.
