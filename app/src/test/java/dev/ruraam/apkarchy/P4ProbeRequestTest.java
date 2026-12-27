@@ -5,9 +5,12 @@ import static org.junit.Assert.*;
 
 public final class P4ProbeRequestTest {
     @Test public void acceptsOnlyMandatedFrameCountsAndSerializesFixedSocketArguments() {
-        P4ProbeRequest request = P4ProbeRequest.create("p4-probe-1", 10000, 5000);
-        assertEquals("format=apkarchy-p4-probe-v1\nid=p4-probe-1\nframes=10000\ntimeout_ms=5000\n",
-                request.serialize());
+        int[] supported = {8, 1000, 10000};
+        for (int frames : supported) {
+            P4ProbeRequest request = P4ProbeRequest.create("p4-probe-1", frames, 5000);
+            assertEquals("format=apkarchy-p4-probe-v1\nid=p4-probe-1\nframes=" + frames
+                    + "\ntimeout_ms=5000\n", request.serialize());
+        }
     }
 
     @Test public void rejectsUnboundedOrUnsupportedFrameCounts() {
