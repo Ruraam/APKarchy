@@ -23,6 +23,7 @@ final class P4MetricsCollector {
     private final boolean enabled;
     private final Object campaignLock = new Object();
     private volatile Campaign campaign;
+    private final LongAdder bridgeSlotsReceived = new LongAdder();
     private final LongAdder bridgeValidated = new LongAdder();
     private final LongAdder bridgePresenterReceived = new LongAdder();
     private final LongAdder bridgeReleasedWithoutSurface = new LongAdder();
@@ -88,6 +89,7 @@ final class P4MetricsCollector {
         return "campaign=" + current.id;
     }
 
+    void bridgeSlotReceived() { if (enabled) bridgeSlotsReceived.increment(); }
     void bridgeValidated() { if (enabled) bridgeValidated.increment(); }
     void bridgePresenterReceived() { if (enabled) bridgePresenterReceived.increment(); }
     void bridgeReleasedWithoutSurface() { if (enabled) bridgeReleasedWithoutSurface.increment(); }
@@ -139,7 +141,7 @@ final class P4MetricsCollector {
 
     private void resetCounters() {
         // Campaigns are sequential; LongAdder reset is safe at the host-side boundary.
-        bridgeValidated.reset(); bridgePresenterReceived.reset();
+        bridgeSlotsReceived.reset(); bridgeValidated.reset(); bridgePresenterReceived.reset();
         bridgeReleasedWithoutSurface.reset(); bridgeInvalid.reset();
         guestSlotsAcquired.reset(); guestSlotsReleased.reset(); guestSlotReleaseFailures.reset();
         presenterCopied.reset(); copyFailed.reset(); presentedClean.reset();
@@ -166,6 +168,7 @@ final class P4MetricsCollector {
                 + " guest_epoch=" + (c == null ? -1 : c.guestSessionEpoch)
                 + " transport_first=" + (c == null ? -1 : c.firstTransportSequence)
                 + " transport_last=" + (c == null ? -1 : c.lastTransportSequence)
+                + " bridge_slots_received=" + bridgeSlotsReceived.sum()
                 + " bridge_validated=" + bridgeValidated.sum()
                 + " presenter_received=" + bridgePresenterReceived.sum()
                 + " released_without_surface=" + bridgeReleasedWithoutSurface.sum()
