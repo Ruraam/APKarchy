@@ -253,6 +253,7 @@ jobs:
           readelf -h app/src/main/assets/debai-wl/wayland-probe | grep -q 'Machine:.*AArch64'
           readelf -d app/src/main/assets/debai-wl/wayland-probe 2>&1 | grep -q 'There is no dynamic section'
           sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
+          sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service >> g2-transport.sha256
       - name: Write Android build provenance
         env:
           GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
@@ -365,6 +366,8 @@ jobs:
           test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
           test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
+          unzip -l "$APK" | grep -q 'assets/debai-wl/p4-probe-watch.sh'
+          unzip -l "$APK" | grep -q 'assets/debai-wl/apkarchy-p4-probe-watch.service'
           unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
           if unzip -l "$APK" | grep -q 'assets/uml/rootfs'; then
             echo "Guest rootfs must be downloaded from the pinned GitHub Release, not bundled in the APK"
