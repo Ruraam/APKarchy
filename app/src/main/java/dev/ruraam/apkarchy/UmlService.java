@@ -47,6 +47,8 @@ public final class UmlService extends Service {
     public static final String ACTION_PATCH_ROOTFS = "dev.ruraam.apkarchy.action.PATCH_ROOTFS";
     public static final String ACTION_DEPLOY_AGENT = "dev.ruraam.apkarchy.action.DEPLOY_AGENT";
     public static final String ACTION_ROLLBACK_AGENT = "dev.ruraam.apkarchy.action.ROLLBACK_AGENT";
+    public static final String ACTION_INSTALL_P4_PROBE_SUPPORT = "dev.ruraam.apkarchy.action.INSTALL_P4_PROBE_SUPPORT";
+    public static final String ACTION_ROLLBACK_P4_PROBE_SUPPORT = "dev.ruraam.apkarchy.action.ROLLBACK_P4_PROBE_SUPPORT";
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
     static final long AGENT_MAINTENANCE_TIMEOUT_SECONDS = 240L;
@@ -466,6 +468,20 @@ public final class UmlService extends Service {
             agentMaintenancePending = true;
             startForegroundCompat();
             worker.execute(() -> maintainAgent(startId, ACTION_ROLLBACK_AGENT.equals(action)));
+            return START_NOT_STICKY;
+        }
+        if (ACTION_INSTALL_P4_PROBE_SUPPORT.equals(action)
+                || ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)) {
+            Process current = process;
+            if (!BuildConfig.DEBUG || agentMaintenancePending || guestStartPending
+                    || (current != null && current.isAlive())) {
+                appendLogLine(logFile(), "APKARCHY_P4_PROBE_MAINTENANCE_REFUSED=guest-or-maintenance-active");
+                return START_NOT_STICKY;
+            }
+            agentMaintenancePending = true;
+            startForegroundCompat();
+            worker.execute(() -> maintainP4ProbeSupport(startId,
+                    ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)));
             return START_NOT_STICKY;
         }
         if (ACTION_PATCH_ROOTFS.equals(action)) {
@@ -984,6 +1000,113 @@ public final class UmlService extends Service {
         }
     }
 
+
+    /** Installs or rolls back the debug-only HostFS probe watcher through explicit K5 maintenance. */
+    private void maintainP4ProbeSupport(int startId, boolean rollback) {
+        File log = logFile();
+        Process maintenance = null;
+        Thread reader = null;
+        boolean completed = false;
+        try {
+            if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 probe support is debug-only");
+            appendSessionHeader(log);
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "install"));
+            File guest = new File(new File(getFilesDir(), "guest"), "rootfs.btrfs");
+            File digestFile = new File(guest.getParentFile(), "rootfs.release.sha256");
+            String expected = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile()) {
+                throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed");
+            }
+            long rootfsBytesBefore = guest.length();
+            String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
+                    .trim().toLowerCase(Locale.US);
+            if (!expected.equals(installed)) throw new IllegalStateException("Rootfs release marker mismatch");
+            requireBtrfs(guest);
+            Process active = process;
+            if (active != null && active.isAlive()) throw new IllegalStateException("UML guest is active");
+            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_GUARD=passed bytes=" + rootfsBytesBefore
+                    + " release_sha256=" + installed);
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
+                            "systemd.run=\\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-p4-probe-maintenance.sh'\\"",
+                            "systemd.run_success_action=poweroff",
+                            "systemd.run_failure_action=poweroff"
+                    )));
+            stageWaylandProbe(command.hostfsDir, log);
+            stageP4ProbeSupport(command.hostfsDir, log);
+            File script = new File(command.hostfsDir, "apkarchy-p4-probe-maintenance.sh");
+            try (FileOutputStream out = new FileOutputStream(script, false)) {
+                out.write(P4ProbeSupportDeployment.script(rollback ? "rollback" : "install")
+                        .getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_CMD=" + join(command.command));
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState("p4-probe-support-maintenance");
+            final Process activeMaintenance = maintenance;
+            reader = new Thread(() -> {
+                try (InputStream input = activeMaintenance.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
+                } catch (IOException e) {
+                    if (activeMaintenance.isAlive()) appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_LOG_FAILED=" + e);
+                }
+            }, "apkarchy-p4-probe-maintenance-log");
+            reader.setDaemon(true);
+            reader.start();
+            boolean exited = maintenance.waitFor(240, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_TIMEOUT=240s process_retained=true");
+                setState("p4-probe-support-maintenance-unknown");
+                return; // Never terminate a guest that may still be modifying the Btrfs image.
+            }
+            if (reader != null) reader.join(3000L);
+            File resultFile = new File(command.hostfsDir, "apkarchy-p4-probe-maintenance.result");
+            String result = resultFile.isFile()
+                    ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            String expectedResult = rollback ? "result=rolled-back" : "result=installed";
+            if (!result.contains(expectedResult) || maintenance.exitValue() != 0) {
+                throw new IllegalStateException("P4 probe maintenance not confirmed: exit="
+                        + maintenance.exitValue() + " result=" + result.trim());
+            }
+            if (guest.length() != rootfsBytesBefore) {
+                throw new IllegalStateException("Rootfs image size changed during P4 probe maintenance");
+            }
+            requireBtrfs(guest);
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_RESULT=" + expectedResult);
+            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_SIZE_UNCHANGED=" + rootfsBytesBefore);
+            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_RELEASE_MARKER_UNCHANGED=" + installed);
+            setState(rollback ? "p4-probe-support-rolled-back" : "p4-probe-support-installed");
+            completed = true;
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_FAILED=" + e);
+            setState("p4-probe-support-maintenance-failed");
+            Log.e(TAG, "P4 probe support maintenance failed", e);
+        } finally {
+            Process active = maintenance;
+            if (active == null || !active.isAlive()) {
+                if (active != null) {
+                    try { active.getOutputStream().close(); } catch (IOException ignored) {}
+                }
+                if (reader != null && reader.isAlive()) reader.interrupt();
+                process = null;
+                agentMaintenancePending = false;
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelfResult(startId);
+            } else if (completed) {
+                agentMaintenancePending = true;
+            }
+        }
+    }
 
     /** Explicit offline deployment/rollback. Never invoked by normal boot or APK update. */
     private void maintainAgent(int startId, boolean rollback) {
