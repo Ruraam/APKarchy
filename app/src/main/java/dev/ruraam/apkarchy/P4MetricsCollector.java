@@ -1,7 +1,5 @@
 package dev.ruraam.apkarchy;
 
-import android.os.Debug;
-
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -176,7 +174,7 @@ final class P4MetricsCollector {
         synchronized (this) { copy = copyHistogram.clone(); present = presentHistogram.clone(); }
         long fd = countFileDescriptors();
         long javaBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
-        long nativeBytes = Debug.getNativeHeapAllocatedSize();
+        long[] memory = readProcessMemory();
         return "APKARCHY_P4_METRICS reason=" + reason
                 + " campaign=" + (c == null ? "none" : c.id)
                 + " guest_epoch=" + (c == null ? -1 : c.guestSessionEpoch)
@@ -204,8 +202,9 @@ final class P4MetricsCollector {
                 + " staging_discarded=" + stagingDiscarded.sum()
                 + " staging_active=" + stagingActive.get()
                 + " staging_peak=" + stagingPeak.get()
-                + " fd_count=" + fd + " java_heap_bytes=" + javaBytes
-                + " native_heap_bytes=" + nativeBytes
+                + " fd_count=" + fd + " java_heap_used_bytes=" + javaBytes
+                + " process_rss_bytes=" + memory[0] + " process_data_bytes=" + memory[1]
+                + " process_vmsize_bytes=" + memory[2]
                 + " copy_hist=" + encode(copy) + " present_hist=" + encode(present);
     }
 
@@ -219,6 +218,21 @@ final class P4MetricsCollector {
         } catch (IOException | SecurityException e) {
             return -1;
         }
+    }
+
+    private static long[] readProcessMemory() {
+        long rss = -1L, data = -1L, size = -1L;
+        try {
+            for (String line : Files.readAllLines(Paths.get("/proc/self/status"))) {
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length < 2) continue;
+                long bytes = Long.parseLong(parts[1]) * 1024L;
+                if (line.startsWith("VmRSS:")) rss = bytes;
+                else if (line.startsWith("VmData:")) data = bytes;
+                else if (line.startsWith("VmSize:")) size = bytes;
+            }
+        } catch (Exception ignored) { }
+        return new long[] { rss, data, size };
     }
 
     private static String encode(long[] values) {
