@@ -386,6 +386,11 @@ public final class UmlService extends Service {
                 backendHolder[0] = backend;
                 debaiBridge = bridge;
                 debaiBackend = backend;
+                PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> presenterSnapshot =
+                        presenterLifecycle.snapshot();
+                if (presenterSnapshot != null) {
+                    presenterSnapshot.presenter.resumeGuestFrames();
+                }
                 backend.start();
                 vhostSocket = DebaiVhostBackend.socketPaths(runtime)[0].getAbsolutePath();
                 appendLogLine(log, "APKARCHY_DEBAI_BACKEND_READY=1 socket=" + vhostSocket);
@@ -738,12 +743,14 @@ public final class UmlService extends Service {
     }
 
     private void closeDebaiTransport() {
-        // Stop frame ingress before invalidating the Presenter. Any already-copied
-        // frames still queued in the Presenter are dropped with uml-guest-stopped.
+        // Stop frame ingress, then pause presentation without retiring the
+        // service-owned Presenter; a later UML guest session reuses it.
         DebaiMemoryBridge bridge = debaiBridge;
         debaiBridge = null;
         if (bridge != null) bridge.close();
-        presenterLifecycle.shutdown();
+        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                presenterLifecycle.snapshot();
+        if (snapshot != null) snapshot.presenter.pauseGuestFrames();
         DebaiVhostBackend backend = debaiBackend;
         debaiBackend = null;
         if (backend != null) backend.stop();
