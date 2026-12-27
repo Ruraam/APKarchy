@@ -56,6 +56,22 @@ public final class P4MetricsCollectorTest {
         assertTrue(report.contains("generation_histograms=3{"));
     }
 
+    @Test public void transportSequenceWindowResetsBetweenGuestSessions() {
+        P4MetricsCollector metrics = new P4MetricsCollector(true);
+        metrics.bridgeSlotReceived(900L);
+        metrics.resetTransportSequenceForNewGuest();
+        metrics.beginCampaign("p4-next-guest", 2L);
+        metrics.bridgeSlotReceived(1L);
+        metrics.bridgeInvalid(1L);
+        metrics.closeCampaignWindow(1L);
+        metrics.finishCampaign();
+        String report = metrics.snapshot("campaign-end");
+        assertTrue(report.contains("transport_first=0"));
+        assertTrue(report.contains("transport_last=1"));
+        assertTrue(report.contains("bridge_slots_received=1"));
+        assertTrue(report.contains("bridge_invalid=1"));
+    }
+
     @Test public void saturatedThreeBufferPoolIsBoundedAndDropsHaveReasons() {
         P4MetricsCollector metrics = new P4MetricsCollector(true);
         metrics.beginCampaign("p4-saturation", 2L);
