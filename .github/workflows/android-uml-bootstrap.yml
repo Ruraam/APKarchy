@@ -91,6 +91,22 @@ jobs:
           grep -Fq 'release_wait' "$DRIVER_PATCH"
           grep -Fq 'return -ETIMEDOUT;' "$DRIVER_PATCH"
           grep -Fq 'return -EPROTO;' "$DRIVER_PATCH"
+      - name: Run pinned DebAI C release harnesses
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        run: |
+          set -Eeuo pipefail
+          # Compile and run the harnesses directly from the pinned DebAI checkout; no copy.
+          DEBAI_WL=reference/debai/guest/debai-wl
+          HARNESS_BUILD="$RUNNER_TEMP/debai-release-harnesses"
+          mkdir -p "$HARNESS_BUILD"
+          # -Werror is incompatible with agent_b1b2_test.c because agent.c has pre-existing
+          # unused static helpers; keep -Wall -Wextra there. The driver model is warning-clean.
+          gcc -O2 -Wall -Wextra -D_GNU_SOURCE -I "$DEBAI_WL" -o "$HARNESS_BUILD/agent_b1b2_test" "$DEBAI_WL/agent_b1b2_test.c"
+          "$HARNESS_BUILD/agent_b1b2_test"
+          echo "agent_b1b2_test: ALL OK"
+          gcc -O2 -Wall -Wextra -Werror -o "$HARNESS_BUILD/driver_release_model_test" "$DEBAI_WL/driver_release_model_test.c"
+          "$HARNESS_BUILD/driver_release_model_test"
+          echo "driver_release_model_test: ALL OK"
       - name: Apply bounded RELEASE_WAIT host diagnostics
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
