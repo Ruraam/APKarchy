@@ -262,13 +262,15 @@ int main(int argc, char **argv) {
 
     for (unsigned frame = 1; frame <= frames; frame++) {
         unsigned slot = (frame - 1u) % PROBE_BUFFERS;
-        if (frame > PROBE_BUFFERS && (!released[slot] || !callbacks_done[slot])) {
-            if (wait_frame_events(fd, buffer_ids, callback_ids, released,
-                                  callbacks_done, slot, timeout_ms) < 0) {
-                fprintf(stderr, "APKARCHY_WL_PROBE_FAIL reuse_wait seq=%u slot=%u\n", frame, slot);
-                munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
+        if (in_flight[slot]) {
+            if (!released[slot] || !callbacks_done[slot]) {
+                if (wait_frame_events(fd, buffer_ids, callback_ids, released,
+                                      callbacks_done, slot, timeout_ms) < 0) {
+                    fprintf(stderr, "APKARCHY_WL_PROBE_FAIL reuse_wait seq=%u slot=%u\n", frame, slot);
+                    munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
+                }
             }
-            in_flight[slot] = 0;
+            log_completed_frames(buffer_ids, slot_sequences, released, callbacks_done, in_flight);
         }
         void *pixels = (uint8_t *)mapping + slot * FRAME_BYTES;
         fill_pattern(pixels, frame);
@@ -284,6 +286,7 @@ int main(int argc, char **argv) {
                 || send_request(fd, 5, 6, NULL, 0, -1) < 0) {
             perror("surface commit"); munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
         }
+        slot_sequences[slot] = frame;
         fprintf(stderr, "APKARCHY_P4_PROBE_FRAME seq=%u buffer=%u pattern=sequence\n", frame, buffer_ids[slot]);
         fprintf(stderr, "APKARCHY_WL_PROBE_FRAME frame=%u commit=1 buffer=%u rotating=3\n",
                 frame, buffer_ids[slot]);
