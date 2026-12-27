@@ -4,11 +4,11 @@
 
 Correctif préparé sur branches isolées, sans CI, build, fusion, tag, accès appareil ni modification du rootfs. K5 reste le seul runtime de référence.
 
-## Cause établie
+## Diagnostic statique — cause immédiate établie, reproduction locale manquante
 
 La CI #280 échoue dans `uml-kernel-variant.sh K5 .`, au moment où le script applique `patches/uml/debai-wl-g1.patch` avec GNU `patch -p1`. Le message observé est une demande de traitement inversé (« would delete ... which does not exist »), suivie d'un hunk ignoré.
 
-Le commit K5 épinglé par le workflow (`zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750`) ne contient pas `drivers/virtio/virtio_debai_wl.c` ni `include/uapi/linux/debai_wl.h`. Le patch DebAI est un diff Git qui ajoute ces fichiers (en-tête `new file mode`, ancien chemin `/dev/null`). Le défaut est donc au niveau de l'application de ce diff Git par la commande `patch`, pas une collision avec un driver déjà présent dans l'arbre K5.
+Le commit K5 épinglé par le workflow (`zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750`) ne contient pas `drivers/virtio/virtio_debai_wl.c` ni `include/uapi/linux/debai_wl.h`. Le patch DebAI est un diff Git qui ajoute ces fichiers (en-tête `new file mode`, ancien chemin `/dev/null`). La cause immédiate est donc l'appel GNU `patch -p1` sur ce diff de création Git : son heuristique a classé le changement comme une suppression inversée alors que le chemin cible est absent. Ce n'est pas une collision avec un driver déjà présent dans l'arbre K5. La reproduction de cette heuristique n'a pas été possible dans cet atelier ; le remplacement par `git apply` est le correctif ciblé, pas encore une preuve d'application réussie.
 
 ## Correction poussée
 
@@ -27,7 +27,8 @@ Le commit K5 épinglé par le workflow (`zalexdev/linux-um-arm64@32e5e10b81d8882
   - HEAD : `6d2cd8217e2789e10ff6a43969707ea2a25f2354`
 - APKarchy : `fix/ci280-k5-patch-application`
   - base : `a2e58d83b147889c70b0b7a05a02e495f75dc13a`
-  - HEAD : `3bd2c837325e200069e4998435cc62b1f74d296f`
+  - commit workflow : `3bd2c837325e200069e4998435cc62b1f74d296f`
+  - commit du rapport : `0a63ce80a8efd446e1306e35fc1cad900206343e`
 
 ## Limite de validation — atelier local requis
 
