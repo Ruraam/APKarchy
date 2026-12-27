@@ -121,3 +121,10 @@ K5 non compilé, APK non produit, arrêt respecté. Mandat correctif CI280.
 Relance CI sur GO Rom : branche CI à `5ccf014`, run 52181460215, patch driver
 appliqué et driver créé, échec en-tête UAPI include/uapi/linux/debai_wl.h absent.
 Mandat correctif CI281 préparé.
+
+## CI #282 à #284 UAPI créé, assertion READ_ONCE (2026-12-27 au soir)
+
+Correctif UAPI ChatGPT, relances CI sur GO Rom groupé : UAPI v3 créé dans le
+patch K5, identité octet pour octet, chemin cmp corrigé, CI #284 rouge sur
+assertion READ_ONCE(d->removed) absente du patch driver. Mandat correctif
+CI284 préparé, vérification complète des assertions exigée en une passe.
