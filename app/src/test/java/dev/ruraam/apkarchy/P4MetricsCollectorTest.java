@@ -1,0 +1,64 @@
+package dev.ruraam.apkarchy;
+
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+public final class P4MetricsCollectorTest {
+    @Test public void disabledCollectorIsObservationalNoOp() {
+        P4MetricsCollector metrics = P4MetricsCollector.disabled();
+        metrics.beginCampaign("ignored", 1L);
+        metrics.bridgeSlotReceived(1L);
+        metrics.guestSlotAcquired(1L);
+        metrics.guestSlotReleased(1L, true);
+        metrics.endCampaign(1L);
+        assertEquals("APKARCHY_P4_METRICS disabled=true", metrics.snapshot("test"));
+    }
+
+    @Test public void campaignAccountsBridgePresenterAndSlotOutcomesBySequenceWindow() {
+        P4MetricsCollector metrics = new P4MetricsCollector(true);
+        metrics.bridgeSlotReceived(40L);
+        metrics.beginCampaign("p4-test-1", 7L);
+
+        metrics.bridgeSlotReceived(41L);
+        metrics.bridgeValidated(41L);
+        metrics.bridgePresenterReceived(41L);
+        metrics.guestSlotAcquired(41L);
+        metrics.copied(41L, 3L, 1_000_000L);
+        metrics.presentedClean(41L, 3L, 2_000_000L);
+        metrics.guestSlotReleased(41L, true);
+
+        metrics.bridgeSlotReceived(42L);
+        metrics.bridgeInvalid(42L);
+        metrics.endCampaign(42L);
+        String report = metrics.snapshot("campaign-end");
+
+        assertTrue(report.contains("campaign=p4-test-1"));
+        assertTrue(report.contains("guest_epoch=7"));
+        assertTrue(report.contains("transport_first=41"));
+        assertTrue(report.contains("transport_last=42"));
+        assertTrue(report.contains("bridge_slots_received=2"));
+        assertTrue(report.contains("bridge_validated=1"));
+        assertTrue(report.contains("presenter_received=1"));
+        assertTrue(report.contains("bridge_invalid=1"));
+        assertTrue(report.contains("guest_slots_acquired=1"));
+        assertTrue(report.contains("guest_slots_released=1"));
+        assertTrue(report.contains("guest_slots_in_flight=0"));
+        assertTrue(report.contains("copied=1"));
+        assertTrue(report.contains("presented_clean=1"));
+        assertTrue(report.contains("generation_histograms=3{"));
+    }
+
+    @Test public void generationHistogramsRemainBounded() {
+        P4MetricsCollector metrics = new P4MetricsCollector(true);
+        metrics.beginCampaign("p4-test-bounded", 1L);
+        for (long generation = 1; generation <= 100; generation++) {
+            metrics.bridgeSlotReceived(generation);
+            metrics.copied(generation, generation, generation * 1000L);
+        }
+        metrics.endCampaign(100L);
+        String report = metrics.snapshot("campaign-end");
+        assertTrue(report.contains("generation_histograms="));
+        assertTrue(report.contains("-1{"));
+    }
+}
