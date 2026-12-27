@@ -174,7 +174,7 @@ jobs:
           ../reference/debai/scripts/uml-kernel-variant.sh K5 .
           # The kernel UAPI must be byte-identical to the audited guest ABI header.
           test -s include/uapi/linux/debai_wl.h
-          cmp reference/debai/guest/debai-wl/debai_wl.h include/uapi/linux/debai_wl.h
+          cmp ../reference/debai/guest/debai-wl/debai_wl.h include/uapi/linux/debai_wl.h
           for symbol in VIRTIO_ID_DEBAI_WL DEBAI_WL_VERSION DEBAI_WL_VERSION_EVENT DEBAI_WL_MAX_SLOTS DEBAI_WL_SLOT_STRIDE DEBAI_WL_CAP_EVENT_RELEASE DEBAI_WL_IOC_CREATE DEBAI_WL_IOC_DESTROY DEBAI_WL_IOC_SEND DEBAI_WL_IOC_STATS DEBAI_WL_IOC_WAIT_RELEASE DEBAI_WL_IOC_ACK_RELEASE DEBAI_WL_IOC_GET_CAPS DEBAI_WL_IOC_DEQUEUE_RELEASE; do
             grep -Fq "$symbol" include/uapi/linux/debai_wl.h
           done
