@@ -222,6 +222,36 @@ public final class MainActivity extends Activity {
         });
         p4Buttons.addView(p4Probe);
 
+        Button installP4Watcher = new Button(this);
+        installP4Watcher.setText("Installer watcher P4");
+        installP4Watcher.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Installer le watcher P4 debug")
+                .setMessage("Maintenance K5 explicite du rootfs Btrfs existant : sauvegarde des éventuels fichiers précédents, installation du service HostFS et activation au prochain démarrage. Aucun téléchargement ni rebuild. Action réservée aux builds debug.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Installer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class)
+                            .setAction(UmlService.ACTION_INSTALL_P4_PROBE_SUPPORT);
+                    startForegroundService(intent);
+                    followTail = true;
+                    refresh();
+                }).show());
+        p4Buttons.addView(installP4Watcher);
+
+        Button rollbackP4Watcher = new Button(this);
+        rollbackP4Watcher.setText("Retirer watcher P4");
+        rollbackP4Watcher.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Retirer le watcher P4 debug")
+                .setMessage("Maintenance K5 : désactivation du service et restauration des fichiers sauvegardés, ou suppression des fichiers créés par l'installation. Le rootfs existant est modifié sur place.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Restaurer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class)
+                            .setAction(UmlService.ACTION_ROLLBACK_P4_PROBE_SUPPORT);
+                    startForegroundService(intent);
+                    followTail = true;
+                    refresh();
+                }).show());
+        p4Buttons.addView(rollbackP4Watcher);
+
         Button patchRootfs = new Button(this);
         patchRootfs.setText("Réparer le rootfs (sans téléchargement)");
         patchRootfs.setOnClickListener(v -> new AlertDialog.Builder(this)
