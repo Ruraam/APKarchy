@@ -225,11 +225,13 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOL/aarch64-linux-android29-clang"
           cargo test --locked --manifest-path reference/debai/host/vhost/Cargo.toml
           cargo build --locked --release --target aarch64-linux-android --manifest-path reference/debai/host/vhost/Cargo.toml
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/debai-wl
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/debai-wl app/src/debug/assets/debai-wl
           install -m 755 reference/debai/host/vhost/target/aarch64-linux-android/release/debai-vhost app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
           aarch64-linux-gnu-gcc -O2 -Wall -Wextra -static -I reference/debai/guest/debai-wl -o app/src/main/assets/debai-wl/debai-wl-agent reference/debai/guest/debai-wl/agent.c
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-probe scripts/wayland-probe.c
           install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
+          install -m 755 scripts/p4-probe-watch.sh app/src/debug/assets/debai-wl/p4-probe-watch.sh
+          install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/debug/assets/debai-wl/apkarchy-p4-probe-watch.service
           # Generate provenance from the exact pinned source and the binary just built.
           PINNED_AGENT_COMMIT=68a85ad531e7ad532271f0af1e11e4a4b80878a1
           ACTUAL_AGENT_COMMIT="$(git -C reference/debai rev-parse HEAD)"
