@@ -149,8 +149,18 @@ public final class MainActivity extends Activity {
         buttons.addView(copy);
 
         LinearLayout p4Buttons = new LinearLayout(this);
-        p4Buttons.setOrientation(LinearLayout.HORIZONTAL);
+        p4Buttons.setOrientation(LinearLayout.VERTICAL);
         p4Buttons.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout p4Row1 = new LinearLayout(this);
+        p4Row1.setOrientation(LinearLayout.HORIZONTAL);
+        p4Row1.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout p4Row2 = new LinearLayout(this);
+        p4Row2.setOrientation(LinearLayout.HORIZONTAL);
+        p4Row2.setGravity(Gravity.CENTER_VERTICAL);
+        p4Buttons.addView(p4Row1, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        p4Buttons.addView(p4Row2, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         if (BuildConfig.DEBUG) root.addView(p4Buttons);
 
         Button p4Start = new Button(this);
@@ -167,7 +177,7 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
         });
-        p4Buttons.addView(p4Start);
+        p4Row1.addView(p4Start, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button p4Marker = new Button(this);
         p4Marker.setText("Marqueur P4");
@@ -186,7 +196,7 @@ public final class MainActivity extends Activity {
                         }
                     }).show();
         });
-        p4Buttons.addView(p4Marker);
+        p4Row1.addView(p4Marker, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button p4End = new Button(this);
         p4End.setText("P4 fin");
@@ -199,7 +209,7 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
         });
-        p4Buttons.addView(p4End);
+        p4Row1.addView(p4End, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button p4Probe = new Button(this);
         p4Probe.setText("Probe P4");
@@ -220,10 +230,10 @@ public final class MainActivity extends Activity {
                         }
                     }).setNegativeButton("Annuler", null).show();
         });
-        p4Buttons.addView(p4Probe);
+        p4Row2.addView(p4Probe, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button installP4Watcher = new Button(this);
-        installP4Watcher.setText("Installer watcher P4");
+        installP4Watcher.setText("Installer\nwatcher P4");
         installP4Watcher.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Installer le watcher P4 debug")
                 .setMessage("Maintenance K5 explicite du rootfs Btrfs existant : sauvegarde des éventuels fichiers précédents, installation du service HostFS et activation au prochain démarrage. Aucun téléchargement ni rebuild. Action réservée aux builds debug.")
@@ -235,10 +245,10 @@ public final class MainActivity extends Activity {
                     followTail = true;
                     refresh();
                 }).show());
-        p4Buttons.addView(installP4Watcher);
+        p4Row2.addView(installP4Watcher, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button rollbackP4Watcher = new Button(this);
-        rollbackP4Watcher.setText("Retirer watcher P4");
+        rollbackP4Watcher.setText("Retirer\nwatcher P4");
         rollbackP4Watcher.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Retirer le watcher P4 debug")
                 .setMessage("Maintenance K5 : désactivation du service et restauration des fichiers sauvegardés, ou suppression des fichiers créés par l'installation. Le rootfs existant est modifié sur place.")
@@ -250,7 +260,7 @@ public final class MainActivity extends Activity {
                     followTail = true;
                     refresh();
                 }).show());
-        p4Buttons.addView(rollbackP4Watcher);
+        p4Row2.addView(rollbackP4Watcher, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button patchRootfs = new Button(this);
         patchRootfs.setText("Réparer le rootfs (sans téléchargement)");
@@ -308,7 +318,7 @@ public final class MainActivity extends Activity {
 
         logScroll = new ScrollView(this);
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(220));
         logScroll.setLayoutParams(scrollParams);
         logScroll.addView(logView);
         logScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
@@ -319,7 +329,11 @@ public final class MainActivity extends Activity {
         });
         root.addView(logScroll);
 
-        setContentView(root, new LinearLayout.LayoutParams(
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(true);
+        pageScroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        setContentView(pageScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
         refresh();
     }
