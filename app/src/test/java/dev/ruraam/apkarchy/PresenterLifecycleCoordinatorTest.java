@@ -43,6 +43,24 @@ public final class PresenterLifecycleCoordinatorTest {
         final ArrayDeque<Long> queuedFrames = new ArrayDeque<>();
         final List<String> events = new ArrayList<>();
         final AtomicInteger posts = new AtomicInteger();
+        boolean guestFramesEnabled = true;
+
+        void pauseGuestFrames() {
+            guestFramesEnabled = false;
+            while (!queuedFrames.isEmpty()) {
+                long sequence = queuedFrames.removeFirst();
+                events.add("APKARCHY_PRESENT_DROPPED seq=" + sequence
+                        + " reason=uml-guest-stopped");
+            }
+        }
+
+        void resumeGuestFrames() { guestFramesEnabled = true; }
+
+        void submitFrame(long sequence) {
+            if (guestFramesEnabled) posts.incrementAndGet();
+            else events.add("APKARCHY_PRESENT_DROPPED seq=" + sequence
+                    + " reason=uml-guest-stopped");
+        }
 
         @Override public void closeAsync(Runnable callback, String dropReason) {
             while (!queuedFrames.isEmpty()) {
@@ -313,25 +331,44 @@ public final class PresenterLifecycleCoordinatorTest {
         assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
     }
 
-    @Test public void umlShutdownDropsQueuedFrameWithoutPostingAndDestroysPresenterOnce()
+    @Test public void umlGuestStopDropsQueuedFrameAndReusesActivePresenterOnRestart()
             throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         QueuedFramePresenter queued = new QueuedFramePresenter();
+        AtomicInteger creations = new AtomicInteger();
         PresenterLifecycleCoordinator<String, QueuedFramePresenter> lifecycle =
                 new PresenterLifecycleCoordinator<>(executor, executor,
-                        (surface, width, height, generation, id) -> queued,
-                        surface -> true, message -> {}, () -> {});
+                        (surface, width, height, generation, id) -> {
+                            creations.incrementAndGet();
+                            return queued;
+                        }, surface -> true, message -> {}, () -> {});
         lifecycle.request("surface-A", 640, 480, null);
         awaitState(lifecycle, PresenterLifecycleCoordinator.State.ACTIVE);
 
         queued.queuedFrames.addLast(4242L);
-        lifecycle.shutdown();
+        queued.pauseGuestFrames();
 
-        assertEquals("shutdown must not post a final frozen frame", 0, queued.posts.get());
+        assertEquals("guest stop must not post a final frozen frame", 0, queued.posts.get());
         assertTrue("queued frame must be removed", queued.queuedFrames.isEmpty());
         assertEquals(1, queued.events.size());
         assertEquals("APKARCHY_PRESENT_DROPPED seq=4242 reason=uml-guest-stopped",
                 queued.events.get(0));
+        assertEquals("guest stop must preserve the active Presenter",
+                PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
+        assertEquals(0, queued.destroyCount.get());
+        assertEquals(1, creations.get());
+
+        queued.submitFrame(4243L);
+        assertEquals("frames remain blocked while guest is stopped", 0, queued.posts.get());
+        assertEquals("APKARCHY_PRESENT_DROPPED seq=4243 reason=uml-guest-stopped",
+                queued.events.get(1));
+
+        queued.resumeGuestFrames();
+        queued.submitFrame(4244L);
+        assertEquals("same Presenter must accept frames after guest restart", 1, queued.posts.get());
+        assertEquals(1, creations.get());
+
+        lifecycle.shutdown();
         assertEquals(1, queued.destroyCount.get());
         assertEquals(PresenterLifecycleCoordinator.State.STOPPED, lifecycle.state());
         assertTrue(executor.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
