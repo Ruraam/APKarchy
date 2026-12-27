@@ -57,5 +57,10 @@ public final class AgentDeploymentManifestTest {
         assertTrue(deploy.contains("mv -f"));
         assertTrue(rollback.contains("result=rolled-back"));
         assertTrue(rollback.contains("backup-binary-corrupt"));
+        assertTrue(rollback.contains("ROLLBACK_SNAPSHOT"));
+        assertTrue(rollback.contains("current-install-incomplete"));
+        assertTrue(deploy.contains("old-checksum-invalid"));
+        assertTrue(deploy.contains("old-agent-sha-mismatch"));
+        assertTrue(deploy.contains("backup-copy-sha-mismatch"));
     }
 }
