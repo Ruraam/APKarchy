@@ -23,6 +23,7 @@ final class P4MetricsCollector {
     private final boolean enabled;
     private final Object campaignLock = new Object();
     private volatile Campaign campaign;
+    private final AtomicLong lastTransportSequence = new AtomicLong(-1L);
     private final LongAdder bridgeSlotsReceived = new LongAdder();
     private final LongAdder bridgeValidated = new LongAdder();
     private final LongAdder bridgePresenterReceived = new LongAdder();
@@ -65,7 +66,11 @@ final class P4MetricsCollector {
 
     boolean enabled() { return enabled; }
 
-    void beginCampaign(String id, long guestSessionEpoch, long firstTransportSequence) {
+    void beginCampaign(String id, long guestSessionEpoch) {
+        beginCampaign(id, guestSessionEpoch, nextTransportSequence());
+    }
+
+    private void beginCampaign(String id, long guestSessionEpoch, long firstTransportSequence) {
         if (!enabled) return;
         if (id == null || id.trim().isEmpty()) throw new IllegalArgumentException("campaign id required");
         synchronized (campaignLock) {
@@ -89,7 +94,15 @@ final class P4MetricsCollector {
         return "campaign=" + current.id;
     }
 
-    void bridgeSlotReceived() { if (enabled) bridgeSlotsReceived.increment(); }
+    void bridgeSlotReceived(long sequence) {
+        if (!enabled) return;
+        bridgeSlotsReceived.increment();
+        long previous;
+        do { previous = lastTransportSequence.get(); if (sequence <= previous) break; }
+        while (!lastTransportSequence.compareAndSet(previous, sequence));
+    }
+    long nextTransportSequence() { return lastTransportSequence.get() + 1L; }
+    long lastTransportSequence() { return lastTransportSequence.get(); }
     void bridgeValidated() { if (enabled) bridgeValidated.increment(); }
     void bridgePresenterReceived() { if (enabled) bridgePresenterReceived.increment(); }
     void bridgeReleasedWithoutSurface() { if (enabled) bridgeReleasedWithoutSurface.increment(); }
