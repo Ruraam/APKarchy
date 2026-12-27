@@ -68,3 +68,12 @@ sauf ANR traité par « Attendre » comme ci-dessus.
 Par test : verdict, chronologie prouvée par le log (première validation,
 détachement ou arrêt, dernière validation, fin probe), ligne campaign-end intégrale,
 `fd_count`, écarts, état final.
+
+## Blocage login console rapporté par Iceman (2026-12-27 16:41 CET)
+
+Reprise D/E non exécutée : console invitée bloquée sur login tty1 en boucle getty,
+`root`/`root` refusé (mot de passe expiré/non accepté, Login incorrect).
+Aucune campagne créée, rootfs inchangé, session UML active laissée en l'état.
+Le compte guest a vraisemblablement été défini lors de l'installation Omarchy :
+Rom se connecte lui-même une fois dans le terminal invité et laisse le shell ouvert,
+puis Iceman reprend D/E dans cette session. Ne pas transmettre de mot de passe en chat.
