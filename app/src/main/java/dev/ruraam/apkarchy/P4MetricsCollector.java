@@ -105,58 +105,64 @@ final class P4MetricsCollector {
         return "campaign=" + current.id;
     }
 
+    boolean tracksSequence(long sequence) {
+        Campaign current = campaign;
+        return collecting && current != null
+                && sequence >= current.firstTransportSequence
+                && sequence <= current.lastTransportSequence;
+    }
+
     void bridgeSlotReceived(long sequence) {
-        if (!collecting) return;
-        bridgeSlotsReceived.increment();
         long previous;
         do { previous = lastTransportSequence.get(); if (sequence <= previous) break; }
         while (!lastTransportSequence.compareAndSet(previous, sequence));
+        if (tracksSequence(sequence)) bridgeSlotsReceived.increment();
     }
     String campaignId() { Campaign c = campaign; return !enabled || c == null ? "none" : c.id; }
     long nextTransportSequence() { return lastTransportSequence.get() + 1L; }
     long lastTransportSequence() { return lastTransportSequence.get(); }
-    void bridgeValidated() { if (collecting) bridgeValidated.increment(); }
-    void bridgePresenterReceived() { if (collecting) bridgePresenterReceived.increment(); }
-    void bridgeReleasedWithoutSurface() { if (collecting) bridgeReleasedWithoutSurface.increment(); }
-    void bridgeInvalid() { if (collecting) bridgeInvalid.increment(); }
+    void bridgeValidated(long sequence) { if (tracksSequence(sequence)) bridgeValidated.increment(); }
+    void bridgePresenterReceived(long sequence) { if (tracksSequence(sequence)) bridgePresenterReceived.increment(); }
+    void bridgeReleasedWithoutSurface(long sequence) { if (tracksSequence(sequence)) bridgeReleasedWithoutSurface.increment(); }
+    void bridgeInvalid(long sequence) { if (tracksSequence(sequence)) bridgeInvalid.increment(); }
 
-    void guestSlotAcquired() {
-        if (!collecting) return;
+    void guestSlotAcquired(long sequence) {
+        if (!tracksSequence(sequence)) return;
         guestSlotsAcquired.increment();
         long now = guestSlotsInFlight.incrementAndGet();
         updatePeak(guestSlotsPeak, now);
     }
 
-    void guestSlotReleased(boolean success) {
-        if (!collecting) return;
+    void guestSlotReleased(long sequence, boolean success) {
+        if (!tracksSequence(sequence)) return;
         if (success) guestSlotsReleased.increment();
         else guestSlotReleaseFailures.increment();
         long now = guestSlotsInFlight.decrementAndGet();
         if (now < 0) guestSlotsInFlight.set(0);
     }
 
-    void copied(long generation, long nanos) {
-        if (!collecting) return;
+    void copied(long sequence, long generation, long nanos) {
+        if (!tracksSequence(sequence)) return;
         presenterCopied.increment();
         record(copyHistogram, nanos);
         synchronized (this) { generationHistogram(generation).copy[bucket(nanos)]++; }
     }
-    void copyFailed() { if (collecting) copyFailed.increment(); }
-    void presentedClean(long generation, long nanos) {
-        if (!collecting) return;
+    void copyFailed(long sequence) { if (tracksSequence(sequence)) copyFailed.increment(); }
+    void presentedClean(long sequence, long generation, long nanos) {
+        if (!tracksSequence(sequence)) return;
         presentedClean.increment();
         record(presentHistogram, nanos);
         synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
     }
-    void presentedFallback(long generation, long nanos) {
-        if (!collecting) return;
+    void presentedFallback(long sequence, long generation, long nanos) {
+        if (!tracksSequence(sequence)) return;
         presentedFallback.increment();
         record(presentHistogram, nanos);
         synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
     }
-    void postFailed() { if (collecting) postFailed.increment(); }
-    void dropped(String reason) {
-        if (!collecting) return;
+    void postFailed(long sequence) { if (tracksSequence(sequence)) postFailed.increment(); }
+    void dropped(long sequence, String reason) {
+        if (!tracksSequence(sequence)) return;
         dropped.increment();
         String key = reason == null ? "unknown" : reason;
         droppedByReason.computeIfAbsent(key, ignored -> new LongAdder()).increment();
