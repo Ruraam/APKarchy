@@ -59,3 +59,12 @@ alignés sur le même SHA, fermeture différée tant que transport vivant,
 échec contrôle propagé sans publier le slot, harnais étendu ALL OK,
 6 tests backend verts. Limites : K5 et VirtIO réel à prouver en CI puis appareil.
 Quatrième audit ChatGPT avant intégration CI.
+
+## Correctif quater, cycle d'arrêt réel (2026-12-27 au soir)
+
+Quatrième audit NO-GO : main retournait malgré fermeture différée, guillemet
+shell cassé dans le workflow. Correctif quater Iceman : DebAI `7df7378`,
+APKarchy `dae6b09`, boucle d'arrêt réelle jusqu'à résolution ou transport mort
+prouvé, workflow corrigé et 11/11 blocs vérifiés syntaxiquement, test B2 par
+appel réel à tx_configure, harnais ALL OK, 6 tests verts, pin aligné.
+Cinquième audit ChatGPT avant intégration CI.
