@@ -902,6 +902,7 @@ public final class UmlService extends Service {
             File resultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
             String result = resultFile.isFile() ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
             appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
+            if (!rollback && (result.contains("rollback=restored") || result.contains("rollback=failed"))) setPref("agent_backup_id", backupId);
             if (!rollback && result.contains("result=deployed")) setPref("agent_backup_id", backupId);
             if (guest.length() != expectedRootfsBytes) throw new IllegalStateException("Rootfs image size changed during agent maintenance.");
             String markerAfter = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
