@@ -69,7 +69,7 @@ public final class P4MetricsCollectorTest {
         metrics.finishCampaign();
         String report = metrics.snapshot("campaign-end");
         assertTrue(report.contains("staging_allocations=3"));
-        assertTrue(report.contains("staging_peak=3"));
+        assertTrue(report.contains("staging_buffers_allocated_peak=3"));
         assertTrue(report.contains("dropped_by_reason=staging-pool-exhausted:1"));
         assertTrue(report.contains("terminal_missing=3"));
     }
