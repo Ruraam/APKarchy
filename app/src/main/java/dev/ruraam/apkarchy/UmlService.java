@@ -50,6 +50,7 @@ public final class UmlService extends Service {
     private volatile Process process;
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
+    private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
     private volatile boolean stopRequested;
     private final ExecutorService presentationLifecycle =
             Executors.newSingleThreadExecutor(r -> new Thread(r, "apkarchy-presenter-lifecycle"));
@@ -66,7 +67,7 @@ public final class UmlService extends Service {
                             throw new IllegalStateException("Requested Surface is no longer valid");
                         }
                         return new DebaiSurfacePresenter(surface, width, height, generation,
-                                line -> logPresentation("presenter_id=" + presenterId + " " + line));
+                                line -> logPresentation("presenter_id=" + presenterId + " " + line), p4Metrics);
                     }, Surface::isValid, this::logPresentation, presentationLogWriter::shutdown);
 
     private void logPresentation(String line) {
@@ -351,6 +352,7 @@ public final class UmlService extends Service {
                         long generation = snapshot == null
                                 ? presenterLifecycle.publishedGeneration() : snapshot.generation;
                         if (presenter == null) {
+                            p4Metrics.bridgeReleasedWithoutSurface();
                             appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                     + frame.layout.slotId + " seq=" + frame.frameSequence
                                     + " size=" + frame.layout.size
@@ -381,7 +383,7 @@ public final class UmlService extends Service {
                     @Override public void onFailure(String reason) {
                         appendLogLine(log, "APKARCHY_DEBAI_BRIDGE_FAILED=" + reason);
                     }
-                });
+                }, p4Metrics);
                 DebaiVhostBackend backend = new DebaiVhostBackend(nativeDir, runtime, log, bridge);
                 backendHolder[0] = backend;
                 debaiBridge = bridge;
