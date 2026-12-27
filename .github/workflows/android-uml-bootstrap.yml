@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: 6d2cd8217e2789e10ff6a43969707ea2a25f2354
+          ref: b9ca2d250584459288cbfb13892dcfd24106c90e
           path: reference/debai
           persist-credentials: false
       - name: Verify pinned DebAI lot2 v3 transport source
@@ -134,7 +134,7 @@ jobs:
             K5.config
             uml-binaries-K5.sha256
             apkarchy-k5-payload.sha256
-          key: apkarchy-k5-r3-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-6d2cd8217e2789e10ff6a43969707ea2a25f2354-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
+          key: apkarchy-k5-r4-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-b9ca2d250584459288cbfb13892dcfd24106c90e-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
       - name: Checkout pinned K5 kernel source
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -172,6 +172,12 @@ jobs:
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
           # Keep the K5 build configuration aligned with .github/workflows/uml-kernel.yml.
           ../reference/debai/scripts/uml-kernel-variant.sh K5 .
+          # The kernel UAPI must be byte-identical to the audited guest ABI header.
+          test -s include/uapi/linux/debai_wl.h
+          cmp reference/debai/guest/debai-wl/debai_wl.h include/uapi/linux/debai_wl.h
+          for symbol in VIRTIO_ID_DEBAI_WL DEBAI_WL_VERSION DEBAI_WL_VERSION_EVENT DEBAI_WL_MAX_SLOTS DEBAI_WL_SLOT_STRIDE DEBAI_WL_CAP_EVENT_RELEASE DEBAI_WL_IOC_CREATE DEBAI_WL_IOC_DESTROY DEBAI_WL_IOC_SEND DEBAI_WL_IOC_STATS DEBAI_WL_IOC_WAIT_RELEASE DEBAI_WL_IOC_ACK_RELEASE DEBAI_WL_IOC_GET_CAPS DEBAI_WL_IOC_DEQUEUE_RELEASE; do
+            grep -Fq "$symbol" include/uapi/linux/debai_wl.h
+          done
           # v3 event-driven debai-wl driver comes from the pinned DebAI patch (applied by variant script).
           grep -Fq 'DEBWL_VERSION_EVENT 3' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'DEBAI_WL_IOC_GET_CAPS' include/uapi/linux/debai_wl.h
@@ -279,7 +285,7 @@ jobs:
           install -m 755 scripts/p4-probe-watch.sh app/src/debug/assets/debai-wl/p4-probe-watch.sh
           install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/debug/assets/debai-wl/apkarchy-p4-probe-watch.service
           # Generate provenance from the exact pinned source and the binary just built.
-          PINNED_AGENT_COMMIT=6d2cd8217e2789e10ff6a43969707ea2a25f2354
+          PINNED_AGENT_COMMIT=b9ca2d250584459288cbfb13892dcfd24106c90e
           ACTUAL_AGENT_COMMIT="$(git -C reference/debai rev-parse HEAD)"
           test "$ACTUAL_AGENT_COMMIT" = "$PINNED_AGENT_COMMIT" || { echo "DebAI agent checkout does not match pinned commit"; exit 1; }
           AGENT=app/src/main/assets/debai-wl/debai-wl-agent
@@ -311,7 +317,7 @@ jobs:
             echo "uml_kernel_delivery=verified cached build or pinned source build"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@6d2cd8217e2789e10ff6a43969707ea2a25f2354"
+            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@b9ca2d250584459288cbfb13892dcfd24106c90e"
             sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
             sha256sum patches/uml/defer-sigio-irq-free.patch patches/uml/debai-wl-remove-aware-instrumentation.patch
             cat uml-binaries-K5.sha256
@@ -319,7 +325,7 @@ jobs:
             sha256sum K5.config
             echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button') && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@6d2cd8217e2789e10ff6a43969707ea2a25f2354"
+              echo "g2_reference=Ruraam/DebAI-Launcher@b9ca2d250584459288cbfb13892dcfd24106c90e"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
@@ -408,7 +414,7 @@ jobs:
           MANIFEST_AGENT_SHA256="$(awk -F= '$1 == "sha256" {print $2}' "$VERIFY_DIR/agent.manifest")"
           MANIFEST_AGENT_COMMIT="$(awk -F= '$1 == "source_commit" {print $2}' "$VERIFY_DIR/agent.manifest")"
           test "$APK_AGENT_SHA256" = "$MANIFEST_AGENT_SHA256" || { echo "APK agent differs from generated manifest"; exit 1; }
-          test "$MANIFEST_AGENT_COMMIT" = '6d2cd8217e2789e10ff6a43969707ea2a25f2354' || { echo "APK agent manifest source commit mismatch"; exit 1; }
+          test "$MANIFEST_AGENT_COMMIT" = 'b9ca2d250584459288cbfb13892dcfd24106c90e' || { echo "APK agent manifest source commit mismatch"; exit 1; }
           test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
           test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
