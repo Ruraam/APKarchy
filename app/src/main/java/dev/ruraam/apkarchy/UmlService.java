@@ -427,6 +427,7 @@ public final class UmlService extends Service {
                         appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                 + frame.layout.slotId + " seq=" + frame.frameSequence
                                 + " size=" + frame.layout.size + " action=surface-copy");
+                        p4Metrics.bridgePresenterReceived(frame.frameSequence);
                         presenter.present(frame, generation);
                     }
 
