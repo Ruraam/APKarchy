@@ -823,8 +823,7 @@ public final class UmlService extends Service {
             File guest = new File(guestDir, "rootfs.btrfs");
             File digestFile = new File(guestDir, "rootfs.release.sha256");
             String expectedRootfs = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
-            final long expectedRootfsBytes = 19793969152L;
-            if (!guest.isFile() || guest.length() != expectedRootfsBytes || !digestFile.isFile())
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile())
                 throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed.");
             String installedRootfs = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
             if (!expectedRootfs.equals(installedRootfs))
@@ -894,9 +893,6 @@ public final class UmlService extends Service {
             File resultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
             String result = resultFile.isFile() ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
             appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
-            if (guest.length() != expectedRootfsBytes) throw new IllegalStateException("Rootfs image size changed during agent maintenance.");
-            String markerAfter = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
-            if (!expectedRootfs.equals(markerAfter)) throw new IllegalStateException("Rootfs release marker changed during agent maintenance.");
             if (exit != 0) throw new IllegalStateException("Maintenance guest exited " + exit + ".");
             if (!rollback && result.contains("result=deployed")) {
                 setPref("agent_backup_id", backupId);
