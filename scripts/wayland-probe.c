@@ -18,6 +18,8 @@
 #define HEIGHT 64u
 #define STRIDE (WIDTH * 4u)
 #define FRAME_BYTES (STRIDE * HEIGHT)
+#define PROBE_BUFFERS 3u
+#define PROBE_BYTES (FRAME_BYTES * PROBE_BUFFERS)
 
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, sizeof(v)); }
 static uint32_t get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, sizeof(v)); return v; }
@@ -121,15 +123,23 @@ static int connect_wayland(const char *path) {
 
 static int make_shm(void **mapping) {
     int fd = memfd_create("apkarchy-wayland-probe", MFD_CLOEXEC);
-    if (fd < 0 || ftruncate(fd, (off_t)FRAME_BYTES) < 0) { if (fd >= 0) close(fd); return -1; }
-    *mapping = mmap(NULL, FRAME_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (fd < 0 || ftruncate(fd, (off_t)PROBE_BYTES) < 0) { if (fd >= 0) close(fd); return -1; }
+    *mapping = mmap(NULL, PROBE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (*mapping == MAP_FAILED) { close(fd); return -1; }
-    uint32_t *pixels = *mapping;
+    memset(*mapping, 0, PROBE_BYTES);
+    return fd;
+}
+
+static void fill_pattern(void *mapping, unsigned sequence) {
+    uint32_t *pixels = mapping;
     for (uint32_t y = 0; y < HEIGHT; y++) for (uint32_t x = 0; x < WIDTH; x++) {
-        uint8_t r = (uint8_t)(x * 4u), g = (uint8_t)(y * 4u), b = (uint8_t)((x ^ y) * 4u);
+        uint8_t r = (uint8_t)(x * 4u + sequence * 17u);
+        uint8_t g = (uint8_t)(y * 4u + sequence * 29u);
+        uint8_t b = (uint8_t)((x ^ y) * 4u + sequence * 43u);
         pixels[y * WIDTH + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
     }
-    return fd;
+    for (unsigned bit = 0; bit < 32; bit++)
+        pixels[bit] = (sequence & (1u << bit)) ? 0x00ffffffu : 0x00000000u;
 }
 
 static int64_t monotonic_ms(void) {
