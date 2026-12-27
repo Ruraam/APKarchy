@@ -193,11 +193,12 @@ public final class UmlService extends Service {
         if (!ready.isFile()) {
             throw new IllegalStateException("P4 guest watcher is not installed; no probe request was queued");
         }
+        String id = "p4-probe-" + activeGuestSessionEpoch + "-" + (p4ProbeSequence.get() + 1L);
+        P4ProbeRequest request = P4ProbeRequest.create(id, frames, P4ProbeRequest.DEFAULT_TIMEOUT_MS);
         if (!p4ProbeRunning.compareAndSet(false, true)) {
             throw new IllegalStateException("A P4 probe is already running or has an unconfirmed timeout");
         }
-        String id = "p4-probe-" + activeGuestSessionEpoch + "-" + p4ProbeSequence.incrementAndGet();
-        P4ProbeRequest request = P4ProbeRequest.create(id, frames, P4ProbeRequest.DEFAULT_TIMEOUT_MS);
+        p4ProbeSequence.incrementAndGet();
         File requestFile = new File(hostfs, "apkarchy-p4-probe.request");
         File runningFile = new File(hostfs, "apkarchy-p4-probe.running");
         File resultFile = new File(hostfs, "apkarchy-p4-probe.result");
@@ -1815,6 +1816,16 @@ public final class UmlService extends Service {
     @Override
     public void onDestroy() {
         stopRequested = true;
+        if (p4Metrics.collecting()) {
+            appendLogLine(logFile(), "APKARCHY_P4_CAMPAIGN_STATE campaign="
+                    + p4CampaignClose.campaignId() + " state="
+                    + p4CampaignClose.state().name().toLowerCase(Locale.US)
+                    + " reason=service-destroyed");
+            if (p4CampaignClose.state() == P4CampaignCloseController.State.CLOSING) {
+                appendLogLine(logFile(), "APKARCHY_P4_CAMPAIGN_END_ERROR campaign="
+                        + p4CampaignClose.campaignId() + " state=failed reason=service-destroyed");
+            }
+        }
         presenterLifecycle.shutdown();
         closeGuestConsole("service-destroyed");
         closeDebaiTransport();
