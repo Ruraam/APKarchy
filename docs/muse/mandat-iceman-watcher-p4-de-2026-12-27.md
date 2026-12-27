@@ -71,3 +71,14 @@ horizontale que P4 DÉBUT/MARQUEUR/FIN/PROBE, hors écran à droite, rangée non
 défilante (vérifié MainActivity lignes 154-253). Défaut d'interface du lot
 instrumentation, pas une erreur Iceman. Correction demandée : rangée P4 en deux
 lignes ou défilement horizontal, tous boutons atteignables, puis CI et reprise Iceman.
+
+## Reprise après correction boutons, CI #279 (2026-12-27)
+
+Boutons P4 répartis sur deux lignes, zone principale défilable verticalement
+(commit `1bdc821`, MainActivity seul). CI #279 verte, run `52140473564`,
+`build-guest` sauté. Nouvel artefact à installer par-dessus l'existant :
+`apkarchy-android-uml-debug` ID `17988219225`, archive 5 742 043 octets,
+digest archive `sha256:75f868582ede3539fff050585e09e6966a280f10ea3d1a0cd0311a72b5bdbde2` ;
+SHA APK extrait à vérifier contre le fichier sha256 interne de l'artefact.
+Reprise à l'étape 2 (installation), puis watcher, probe 8, D, E, même mandat.
+Vérifier visuellement que les six boutons P4 sont atteignables avant de continuer.
