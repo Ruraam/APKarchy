@@ -414,6 +414,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
                 outstandingStagedFrames.decrementAndGet();
+                metrics.dropped(frame.sequence, closeDropReason);
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                         + " generation=" + frame.generation + " reason=" + closeDropReason);
                 recycle(frame.pixels);
