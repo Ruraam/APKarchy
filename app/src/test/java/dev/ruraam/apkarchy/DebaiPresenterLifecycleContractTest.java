@@ -112,6 +112,19 @@ public final class DebaiPresenterLifecycleContractTest {
         assertFalse(presenter.contains("metrics.postFailed(frame.sequence);"));
     }
 
+    @Test public void p4PresenterUsesTheTestedThreeAllocationBudgetAndDrainLedger() throws Exception {
+        String presenter = source("src/main/java/dev/ruraam/apkarchy/DebaiSurfacePresenter.java");
+        String budget = source("src/main/java/dev/ruraam/apkarchy/P4StagingPoolAccounting.java");
+        assertTrue(presenter.contains("new ArrayBlockingQueue<>(STAGING_BUFFERS)"));
+        assertTrue(presenter.contains("stagingBudget.tryAllocate()"));
+        assertTrue(presenter.contains("stagingBudget.replaceIdle()"));
+        assertTrue(presenter.contains("stagingBudget.allocated()"));
+        assertTrue(presenter.contains("outstandingStagedFrames.incrementAndGet()"));
+        assertTrue(presenter.contains("outstandingStagedFrames.decrementAndGet()"));
+        assertTrue(presenter.contains("boolean isDrained()"));
+        assertTrue(budget.contains("static final int MAX_BUFFERS = 3"));
+    }
+
     @Test public void p4ProbeUsesThreeRotatingBuffersAndSequencePatterns() throws Exception {
         String probe = source("../scripts/wayland-probe.c");
         assertTrue(probe.contains("#define PROBE_BUFFERS 3u"));
