@@ -129,7 +129,7 @@ public final class PresenterLifecycleCoordinatorTest {
     }
 
     private static void awaitState(
-            PresenterLifecycleCoordinator<String, FakePresenter> lifecycle,
+            PresenterLifecycleCoordinator<?, ?> lifecycle,
             PresenterLifecycleCoordinator.State expected) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (lifecycle.state() != expected && System.nanoTime() < deadline) {
