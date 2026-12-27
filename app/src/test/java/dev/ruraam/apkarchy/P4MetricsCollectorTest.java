@@ -54,6 +54,8 @@ public final class P4MetricsCollectorTest {
         assertTrue(report.contains("terminal_duplicates=1"));
         assertTrue(report.contains("terminal_missing=0"));
         assertTrue(report.contains("generation_histograms=3{"));
+        assertTrue(report.contains("copy_distribution=n=1;min_ns=1000000;"));
+        assertTrue(report.contains("present_distribution=n=1;min_ns=2000000;"));
     }
 
     @Test public void transportSequenceWindowResetsBetweenGuestSessions() {
