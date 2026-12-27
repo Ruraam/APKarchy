@@ -28,7 +28,7 @@ new file mode 100644
 index 000000000..000000000
 --- /dev/null
 +++ b/drivers/virtio/virtio_debai_wl.c
-@@ -0,0 +1,691 @@
+@@ -0,0 +1,730 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +#include <linux/device.h>
 +#include <linux/fs.h>
@@ -120,6 +120,11 @@ index 000000000..000000000
 +	unsigned int release_head;
 +	unsigned int release_tail;
 +	unsigned int release_count;
++	struct {
++		u32 slot;
++		u64 frame_seq;
++		bool used;
++	} overflow_release;
 +	struct idr slots;
 +	unsigned long opened;
 +	u64 seq;
@@ -179,6 +184,10 @@ index 000000000..000000000
 +					break;
 +				}
 +			}
++			if (!exists && d->overflow_release.used &&
++			    d->overflow_release.slot == buf->slot &&
++			    d->overflow_release.frame_seq == buf->frame_seq)
++				exists = true;
 +			if (!exists && d->release_count < DEBAI_WL_MAX_SLOTS) {
 +				unsigned int tail = d->release_tail;
 +				d->releases[tail].slot = buf->slot;
@@ -188,7 +197,14 @@ index 000000000..000000000
 +				d->release_count++;
 +				release_notify = true;
 +			} else if (!exists) {
-+				stale_count = ++d->stale_completions;
++				/* B4: queue full but notification valid - preserve event (no drop).
++				 * Max unique pending <= DEBAI_WL_MAX_SLOTS by slot invariant, so
++				 * overflow (1 entry) is sufficient when main queue is full. */
++				WARN_ON_ONCE(d->overflow_release.used);
++				d->overflow_release.slot = buf->slot;
++				d->overflow_release.frame_seq = buf->frame_seq;
++				d->overflow_release.used = true;
++				release_notify = true;
 +			}
 +		} else if (len >= sizeof(*buf) && !d->completion.done &&
 +		    debwl_completion_matches(buf, expected_seq)) {
@@ -345,7 +361,7 @@ index 000000000..000000000
 +
 +	poll_wait(file, &d->release_wait, wait);
 +	spin_lock(&d->lock);
-+	if (d->release_count > 0)
++	if (d->release_count > 0 || d->overflow_release.used)
 +		mask |= EPOLLIN | EPOLLRDNORM;
 +	if (d->removed || d->failed)
 +		mask |= EPOLLHUP;
@@ -544,6 +560,7 @@ index 000000000..000000000
 +	case DEBAI_WL_IOC_DEQUEUE_RELEASE: {
 +		struct debai_wl_release rel;
 +		bool found = false;
++		bool from_overflow = false;
 +
 +		spin_lock(&d->lock);
 +		if (d->release_count > 0) {
@@ -552,6 +569,12 @@ index 000000000..000000000
 +			rel.frame_seq = d->releases[head].frame_seq;
 +			rel.pad = 0;
 +			found = true;
++		} else if (d->overflow_release.used) {
++			rel.slot = d->overflow_release.slot;
++			rel.frame_seq = d->overflow_release.frame_seq;
++			rel.pad = 0;
++			found = true;
++			from_overflow = true;
 +		}
 +		spin_unlock(&d->lock);
 +		if (!found)
@@ -560,7 +583,13 @@ index 000000000..000000000
 +			return -EFAULT;
 +		/* Remove only after successful copy to userspace. */
 +		spin_lock(&d->lock);
-+		if (d->release_count > 0) {
++		if (from_overflow) {
++			if (d->overflow_release.used &&
++			    d->overflow_release.slot == rel.slot &&
++			    d->overflow_release.frame_seq == rel.frame_seq) {
++				d->overflow_release.used = false;
++			}
++		} else if (d->release_count > 0) {
 +			unsigned int head = d->release_head;
 +			if (d->releases[head].used &&
 +			    d->releases[head].slot == rel.slot &&
@@ -569,6 +598,16 @@ index 000000000..000000000
 +				d->release_head = (head + 1) % DEBAI_WL_MAX_SLOTS;
 +				d->release_count--;
 +			}
++		}
++		/* Promote overflow into main queue when there is space. */
++		if (d->overflow_release.used && d->release_count < DEBAI_WL_MAX_SLOTS) {
++			unsigned int tail = d->release_tail;
++			d->releases[tail].slot = d->overflow_release.slot;
++			d->releases[tail].frame_seq = d->overflow_release.frame_seq;
++			d->releases[tail].used = true;
++			d->release_tail = (tail + 1) % DEBAI_WL_MAX_SLOTS;
++			d->release_count++;
++			d->overflow_release.used = false;
 +		}
 +		spin_unlock(&d->lock);
 +		return 0;
@@ -613,7 +652,6 @@ index 000000000..000000000
 +	.open = debwl_open,
 +	.release = debwl_release,
 +	.unlocked_ioctl = debwl_ioctl,
-+	.poll = debwl_poll,
 +	.mmap = debwl_mmap,
 +	.llseek = noop_llseek,
 +};
