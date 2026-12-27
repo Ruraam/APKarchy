@@ -42,6 +42,8 @@ public final class P4MetricsCollectorTest {
         assertTrue(report.contains("bridge_validated=1"));
         assertTrue(report.contains("presenter_received=1"));
         assertTrue(report.contains("bridge_invalid=1"));
+        assertTrue(report.contains("bridge_validation_unresolved=0"));
+        assertTrue(report.contains("validated_disposition_unresolved=0"));
         assertTrue(report.contains("guest_slots_acquired=1"));
         assertTrue(report.contains("guest_slots_released=1"));
         assertTrue(report.contains("guest_slots_in_flight=0"));
