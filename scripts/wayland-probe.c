@@ -275,6 +275,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "APKARCHY_P4_PROBE_FRAME seq=%u buffer=%u pattern=sequence\n", frame, buffer_ids[slot]);
         fprintf(stderr, "APKARCHY_WL_PROBE_FRAME frame=%u commit=1 buffer=%u rotating=3\n",
                 frame, buffer_ids[slot]);
+        in_flight[slot] = 1;
     }
     for (unsigned slot = 0; slot < PROBE_BUFFERS; slot++) {
         if (in_flight[slot] && (!released[slot] || !callbacks_done[slot])) {
