@@ -58,6 +58,31 @@ public final class P4MetricsCollectorTest {
         assertTrue(report.contains("present_distribution=n=1;min_ns=2000000;"));
     }
 
+    @Test public void lifecycleTransitionDropsRemainDistinctTerminalOutcomes() {
+        P4MetricsCollector metrics = new P4MetricsCollector(true);
+        metrics.beginCampaign("p4-transitions", 3L);
+        String[] reasons = {
+                "surface-replaced",
+                "surface-detached",
+                "presenter-invalidated-before-post",
+                "uml-guest-stopped"
+        };
+        for (int i = 0; i < reasons.length; i++) {
+            long sequence = i + 1L;
+            metrics.bridgeSlotReceived(sequence);
+            metrics.bridgeValidated(sequence);
+            metrics.bridgePresenterReceived(sequence);
+            metrics.dropped(sequence, reasons[i]);
+        }
+        metrics.closeCampaignWindow(4L);
+        metrics.finishCampaign();
+        String report = metrics.snapshot("campaign-end");
+        assertTrue(report.contains("terminal_count=4"));
+        assertTrue(report.contains("terminal_duplicates=0"));
+        assertTrue(report.contains("terminal_missing=0"));
+        for (String reason : reasons) assertTrue(report.contains(reason + ":1"));
+    }
+
     @Test public void transportSequenceWindowResetsBetweenGuestSessions() {
         P4MetricsCollector metrics = new P4MetricsCollector(true);
         metrics.bridgeSlotReceived(900L);
