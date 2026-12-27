@@ -127,7 +127,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     + " generation=" + generation + " bytes=" + layout.size);
         } catch (Exception e) {
             if (!poolExhausted && !rejectedBeforeCopy) {
-                metrics.copyFailed(frame.frameSequence);
+                metrics.copyFailed(frame.frameSequence, generation, System.nanoTime() - copyStartedNanos);
                 log("APKARCHY_PRESENT_COPY_FAILED seq=" + frame.frameSequence
                         + " generation=" + generation + " error=" + e.getMessage());
             }
@@ -276,7 +276,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-posted");
                     } else if (status == -10002) {
-                        metrics.postFailed(frame.sequence);
+                        metrics.postFailed(frame.sequence, frame.generation, presentDurationNanos);
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-unlock-failed");
