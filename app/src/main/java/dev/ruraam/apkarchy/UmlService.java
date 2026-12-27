@@ -87,10 +87,17 @@ public final class UmlService extends Service {
             throw new IllegalStateException("P4 campaign requires a running debug K5 guest");
         }
         long epoch = activeGuestSessionEpoch;
-        String id = "p4-" + epoch + "-" + SystemClock.elapsedRealtime()
-                + "-" + p4CampaignSequence.incrementAndGet();
+        DebaiMemoryBridge bridge = debaiBridge;
+        if (bridge == null || bridge.inFlightSlots() != 0) {
+            throw new IllegalStateException("Start P4 only at a bridge slot boundary with no guest lease in flight");
+        }
         PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
                 presenterLifecycle.snapshot();
+        if (snapshot != null && !snapshot.presenter.isDrained()) {
+            throw new IllegalStateException("Start P4 only after the Presenter queue and native post have drained");
+        }
+        String id = "p4-" + epoch + "-" + SystemClock.elapsedRealtime()
+                + "-" + p4CampaignSequence.incrementAndGet();
         if (snapshot != null) snapshot.presenter.beginP4Campaign(id, epoch);
         else p4Metrics.beginCampaign(id, epoch);
         logPresentation(p4Metrics.snapshot("campaign-begin"));
