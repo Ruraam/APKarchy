@@ -55,7 +55,12 @@ public final class AgentDeploymentManifestTest {
         assertTrue(deploy.contains("chown --reference"));
         assertTrue(deploy.contains("chmod --reference"));
         assertTrue(deploy.contains("mv -f"));
+        assertTrue(deploy.indexOf("STAGE=backup-preflight") < deploy.indexOf("STAGE=atomic-agent-replacement"));
+        assertTrue(deploy.contains("MUTATED=0"));
+        assertTrue(deploy.contains("ERROR_SOURCE"));
         assertTrue(rollback.contains("result=rolled-back"));
         assertTrue(rollback.contains("backup-binary-corrupt"));
+        assertTrue(rollback.contains("ROLLBACK_SNAPSHOT"));
+        assertTrue(rollback.contains("current-install-incomplete"));
     }
 }
