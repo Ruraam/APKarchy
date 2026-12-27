@@ -359,6 +359,13 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 + " enabled=" + (!closed && guestFramesEnabled));
     }
 
+    void beginP4Campaign(String campaignId, long guestSessionEpoch) {
+        synchronized (poolLock) {
+            metrics.beginCampaign(campaignId, guestSessionEpoch);
+            metrics.stagingBaseline(allocatedBuffers);
+        }
+    }
+
     private void log(String line) {
         if (logger != null) logger.log(line);
     }
