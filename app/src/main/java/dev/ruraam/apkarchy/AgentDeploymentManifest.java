@@ -98,9 +98,9 @@ final class AgentDeploymentManifest {
              .append("STAGE=restore\ncp -a \"$BACKUP/debai-wl-agent\" \"$AGENT.restore.$\"; mv -f \"$AGENT.restore.$\" \"$AGENT\"\n")
              .append("cp -a \"$BACKUP/debai-wl-agent.sha256\" \"$CHECKSUM.restore.$$\"; mv -f \"$CHECKSUM.restore.$$\" \"$CHECKSUM\"\n")
              .append("cp -a \"$BACKUP/debai-agent-provenance.txt\" \"$PROVENANCE.restore.$$\"; mv -f \"$PROVENANCE.restore.$$\" \"$PROVENANCE\"\n")
-             .append("sync\n[ \"$(sha256sum \"$AGENT\" | awk '{print $1}')\" = \"$OLD_SHA\" ] || { STAGE=restore-sha-failed; exit 34; }\nrm -rf \"$ROLLBACK_SNAPSHOT\"\n")
+             .append("sync\n[ \"$(sha256sum \"$AGENT\" | awk '{print $1}')\" = \"$OLD_SHA\" ] || { STAGE=restore-sha-failed; exit 34; }\n")
              .append("printf 'result=rolled-back\\nbackup_id=%s\\nsha256=%s\\n' '").append(backupId)
-             .append("' \"$OLD_SHA\" > \"$RESULT\"; sync; trap - EXIT; exit 0\n");
+             .append("' \"$OLD_SHA\" > \"$RESULT\"; sync; trap - EXIT; rm -rf \"$ROLLBACK_SNAPSHOT\"; sync; exit 0\n");
         } else {
             s.append("STAGE=staged-payload-verify\n[ -f \"$HOST/apkarchy-debai-wl-agent\" ] && [ -f \"$HOST/apkarchy-debai-wl-agent.manifest\" ] || { STAGE=staged-payload-missing; exit 40; }\n")
              .append("grep -Fxq 'format=apkarchy-debai-agent-v1' \"$HOST/apkarchy-debai-wl-agent.manifest\" || { STAGE=manifest-format; exit 41; }\n")

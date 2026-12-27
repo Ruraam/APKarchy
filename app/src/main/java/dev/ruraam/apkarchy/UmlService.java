@@ -824,7 +824,7 @@ public final class UmlService extends Service {
             File digestFile = new File(guestDir, "rootfs.release.sha256");
             String expectedRootfs = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
             final long expectedRootfsBytes = 19793969152L;
-            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile())
+            if (!guest.isFile() || guest.length() != expectedRootfsBytes || !digestFile.isFile())
                 throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed.");
             String installedRootfs = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
             if (!expectedRootfs.equals(installedRootfs))
