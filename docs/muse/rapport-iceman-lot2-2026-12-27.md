@@ -28,3 +28,13 @@ Driver non compilé contre l'arbre K5, aucune reproduction harnais avant/après,
 négociation v3 non exercée sur VirtIO réel, saturation file driver théorique
 à valider sous charge. La compilation K5 et l'intégration se prouveront en CI,
 la qualification sur le S24+ après déploiement en place sur GO de Rom.
+
+## Correctif B1 à B3 et retour audit (2026-12-27 au soir)
+
+Audit ChatGPT NO-GO intégration : B1 ACK perdu définitivement, B2 slots retirés
+au resize jamais acquittés, B3 backend abandonnant sous saturation, workflow
+épinglant encore l'ancien commit. Correctif Iceman poussé : DebAI `821ebf6`,
+APKarchy `40768de`, têtes vérifiées par Muse. Agent compilé, backend release
+compilé, 5 tests verts dont nouveau test B3 saturation sans perte.
+Limites : pas de harnais C pour B1/B2, driver K5 non compilé ici.
+Retour à l'audit ChatGPT avant intégration CI, sur le GO déjà donné par Rom.
