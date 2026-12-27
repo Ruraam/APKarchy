@@ -357,6 +357,8 @@ public final class PresenterLifecycleCoordinatorTest {
                 PresenterLifecycleCoordinator.State.ACTIVE, lifecycle.state());
         assertEquals(0, queued.destroyCount.get());
         assertEquals(1, creations.get());
+        assertSame("guest stop must retain the exact active Presenter instance",
+                queued, lifecycle.snapshot().presenter);
 
         queued.submitFrame(4243L);
         assertEquals("frames remain blocked while guest is stopped", 0, queued.posts.get());
@@ -367,6 +369,8 @@ public final class PresenterLifecycleCoordinatorTest {
         queued.submitFrame(4244L);
         assertEquals("same Presenter must accept frames after guest restart", 1, queued.posts.get());
         assertEquals(1, creations.get());
+        assertSame("guest restart must reuse the exact same Presenter instance",
+                queued, lifecycle.snapshot().presenter);
 
         lifecycle.shutdown();
         assertEquals(1, queued.destroyCount.get());
