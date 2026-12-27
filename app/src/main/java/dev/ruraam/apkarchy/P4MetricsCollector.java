@@ -133,6 +133,10 @@ final class P4MetricsCollector {
     }
     String campaignId() { Campaign c = campaign; return !enabled || c == null ? "none" : c.id; }
     long nextTransportSequence() { return lastTransportSequence.get() + 1L; }
+    void resetTransportSequenceForNewGuest() {
+        if (collecting) throw new IllegalStateException("End the active P4 campaign before starting another guest session");
+        lastTransportSequence.set(-1L);
+    }
     long lastTransportSequence() { return lastTransportSequence.get(); }
     long guestSlotsInFlight() { return guestSlotsInFlight.get(); }
     void bridgeValidated(long sequence) { if (tracksSequence(sequence)) bridgeValidated.increment(); }
