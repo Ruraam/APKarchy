@@ -19,8 +19,8 @@ replace_once(
     "atomic imports",
 )
 replace_once(
-    "const MAX_PENDING_RELEASES: usize = 128;",
-    """const MAX_PENDING_RELEASES: usize = 128;
+    "const MAX_PENDING_RELEASES: usize = 256;",
+    """const MAX_PENDING_RELEASES: usize = 256;
 const RELEASE_DIAG_BURST: u64 = 32;
 const RELEASE_DIAG_INTERVAL: u64 = 128;
 static RELEASE_WAIT_RX_LOGS: AtomicU64 = AtomicU64::new(0);

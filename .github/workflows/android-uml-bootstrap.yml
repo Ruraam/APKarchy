@@ -48,30 +48,38 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: 68a85ad531e7ad532271f0af1e11e4a4b80878a1
+          ref: 92e0f5f6310ce0ac4e92074b5f0a5f33d8ebcfc7
           path: reference/debai
           persist-credentials: false
-      - name: Verify pinned DebAI release ABI v2 source
+      - name: Verify pinned DebAI lot2 v3 transport source
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
           set -Eeuo pipefail
+          # v3 event-driven negotiation (v2 legacy kept for compat)
           grep -Fq '#define DEBAI_WL_VERSION 2' reference/debai/guest/debai-wl/debai_wl.h
-          grep -Fq 'DEBAI_WL_IOC_WAIT_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq '#define DEBAI_WL_VERSION_EVENT 3' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq 'DEBAI_WL_CAP_EVENT_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
           grep -Fq 'DEBAI_WL_IOC_ACK_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
-          grep -Fq 'CMD_RELEASE_WAIT: u32 = 3' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'CMD_GET_CAPS: u32 = 5' reference/debai/host/vhost/src/main.rs
           grep -Fq 'CMD_RELEASE_ACK: u32 = 4' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'CAP_EVENT_RELEASE' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'STATUS_RELEASE_NOTIFY' reference/debai/host/vhost/src/main.rs
           grep -Fq 'slot2 ' reference/debai/host/vhost/src/main.rs
           grep -Fq 'release2' reference/debai/host/vhost/src/main.rs
           ! grep -Fq 'fgets(line, sizeof(line), stdin)' reference/debai/guest/debai-wl/agent.c
           ! grep -Fq 'fds[1].fd = 0' reference/debai/guest/debai-wl/agent.c
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' reference/debai/guest/debai-wl/agent.c
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' reference/debai/guest/debai-wl/agent.c
           DRIVER_PATCH=reference/debai/patches/uml/debai-wl-g1.patch
-          grep -Fq 'static bool debwl_completion_matches' "$DRIVER_PATCH"
-          grep -Fq 'debwl_completion_matches(buf, expected_seq)' "$DRIVER_PATCH"
-          grep -Fq 'd->completion.expected_seq = msg->seq;' "$DRIVER_PATCH"
-          grep -Fq 'd->stale_completions' "$DRIVER_PATCH"
-          grep -Fq 'dev_warn_ratelimited' "$DRIVER_PATCH"
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' "$DRIVER_PATCH"
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' "$DRIVER_PATCH"
+          grep -Fq 'DEBWL_STATUS_RELEASE_NOTIFY' "$DRIVER_PATCH"
+          grep -Fq 'debwl_poll' "$DRIVER_PATCH"
+          grep -Fq 'release_wait' "$DRIVER_PATCH"
           grep -Fq 'return -ETIMEDOUT;' "$DRIVER_PATCH"
-          grep -Fq 'return -EPROTO;' "$DRIVER_PATCH"
+          grep -Fq 'return -EPROTO;' "$DRIVER_PATCH\"
       - name: Apply bounded RELEASE_WAIT host diagnostics
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
@@ -95,7 +103,7 @@ jobs:
             K5.config
             uml-binaries-K5.sha256
             apkarchy-k5-payload.sha256
-          key: apkarchy-k5-r2-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-68a85ad531e7ad532271f0af1e11e4a4b80878a1-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
+          key: apkarchy-k5-r2-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-92e0f5f6310ce0ac4e92074b5f0a5f33d8ebcfc7-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
       - name: Checkout pinned K5 kernel source
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -133,19 +141,19 @@ jobs:
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
           # Keep the K5 build configuration aligned with .github/workflows/uml-kernel.yml.
           ../reference/debai/scripts/uml-kernel-variant.sh K5 .
-          git apply --check ../patches/uml/debai-wl-remove-aware-instrumentation.patch
-          git apply ../patches/uml/debai-wl-remove-aware-instrumentation.patch
-          grep -Fq 'READ_ONCE(d->completion.wake_seq) != seen_wake_seq' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'd->completion.wake_seq++' drivers/virtio/virtio_debai_wl.c
+          # v3 event-driven debai-wl driver comes from the pinned DebAI patch (applied by variant script).
+          grep -Fq 'DEBWL_VERSION_EVENT 3' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' include/uapi/linux/debai_wl.h
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' include/uapi/linux/debai_wl.h
+          grep -Fq 'DEBAI_WL_CAP_EVENT_RELEASE' include/uapi/linux/debai_wl.h
+          grep -Fq 'DEBWL_STATUS_RELEASE_NOTIFY' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'static __poll_t debwl_poll' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'wake_up(&d->release_wait)' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'READ_ONCE(d->removed)' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'wake_up_all(&d->wait)' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'stale completion wake cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=0 left=%ld wakeups_without_match=%u' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'completion diagnostic cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=0 left=%ld wakeups_without_match=%u' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'request aborted cmd=%u expected_seq=%llu done.seq=%llu magic=%08x removed=1 left=%ld wakeups_without_match=%u' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'd->removed = true;' drivers/virtio/virtio_debai_wl.c
           ! grep -Fq 'APKARCHY_G2_WAIT_RELEASE_V1' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'dev_err_ratelimited' drivers/virtio/virtio_debai_wl.c
-          ! grep -Fq 'dev_warn_ratelimited' drivers/virtio/virtio_debai_wl.c
-          grep -Fq 'ret = -EPROTO;' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'return -ETIMEDOUT;' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'return -EPROTO;' drivers/virtio/virtio_debai_wl.c
           scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
           # K5 enables the required runtime features and DebAI VirtIO support:
           # Btrfs, OverlayFS, cgroups/namespaces and DebAI VirtIO; ZRAM is
@@ -233,7 +241,7 @@ jobs:
           install -m 755 scripts/p4-probe-watch.sh app/src/debug/assets/debai-wl/p4-probe-watch.sh
           install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/debug/assets/debai-wl/apkarchy-p4-probe-watch.service
           # Generate provenance from the exact pinned source and the binary just built.
-          PINNED_AGENT_COMMIT=68a85ad531e7ad532271f0af1e11e4a4b80878a1
+          PINNED_AGENT_COMMIT=92e0f5f6310ce0ac4e92074b5f0a5f33d8ebcfc7
           ACTUAL_AGENT_COMMIT="$(git -C reference/debai rev-parse HEAD)"
           test "$ACTUAL_AGENT_COMMIT" = "$PINNED_AGENT_COMMIT" || { echo "DebAI agent checkout does not match pinned commit"; exit 1; }
           AGENT=app/src/main/assets/debai-wl/debai-wl-agent
@@ -265,7 +273,7 @@ jobs:
             echo "uml_kernel_delivery=verified cached build or pinned source build"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@68a85ad531e7ad532271f0af1e11e4a4b80878a1"
+            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@92e0f5f6310ce0ac4e92074b5f0a5f33d8ebcfc7"
             sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
             sha256sum patches/uml/defer-sigio-irq-free.patch patches/uml/debai-wl-remove-aware-instrumentation.patch
             cat uml-binaries-K5.sha256
@@ -273,7 +281,7 @@ jobs:
             sha256sum K5.config
             echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button') && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@68a85ad531e7ad532271f0af1e11e4a4b80878a1"
+              echo "g2_reference=Ruraam/DebAI-Launcher@92e0f5f6310ce0ac4e92074b5f0a5f33d8ebcfc7"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
@@ -362,7 +370,7 @@ jobs:
           MANIFEST_AGENT_SHA256="$(awk -F= '$1 == "sha256" {print $2}' "$VERIFY_DIR/agent.manifest")"
           MANIFEST_AGENT_COMMIT="$(awk -F= '$1 == "source_commit" {print $2}' "$VERIFY_DIR/agent.manifest")"
           test "$APK_AGENT_SHA256" = "$MANIFEST_AGENT_SHA256" || { echo "APK agent differs from generated manifest"; exit 1; }
-          test "$MANIFEST_AGENT_COMMIT" = '68a85ad531e7ad532271f0af1e11e4a4b80878a1' || { echo "APK agent manifest source commit mismatch"; exit 1; }
+          test "$MANIFEST_AGENT_COMMIT" = '92e0f5f6310ce0ac4e92074b5f0a5f33d8ebcfc7' || { echo "APK agent manifest source commit mismatch"; exit 1; }
           test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
           test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
