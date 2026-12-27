@@ -202,9 +202,9 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--socket") && i + 1 < argc) path = argv[++i];
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--timeout-ms") && i + 1 < argc) timeout_ms = atoi(argv[++i]);
-        else { fprintf(stderr, "usage: %s [--socket ABS_PATH] [--frames 1..1000] [--timeout-ms N]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--socket ABS_PATH] [--frames 1..10000] [--timeout-ms N]\n", argv[0]); return 2; }
     }
-    if (!frames || frames > 1000 || timeout_ms < 100 || timeout_ms > 30000) return 2;
+    if (!frames || frames > 10000 || timeout_ms < 100 || timeout_ms > 30000) return 2;
     fprintf(stderr, "APKARCHY_WL_PROBE_CONNECT path=%s frames=%u\n", path, frames);
     int fd = connect_wayland(path);
     if (fd < 0) { perror("wayland connect"); return 1; }
