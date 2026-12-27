@@ -154,7 +154,7 @@ public final class UmlService extends Service {
         p4CloseExecutor.execute(() -> pollP4CampaignClose(campaign, requestedAt));
     }
 
-    private void pollP4CampaignClose(String campaign, long requestedAt) {
+    private synchronized void pollP4CampaignClose(String campaign, long requestedAt) {
         try {
             if (!p4Metrics.collecting() || !campaign.equals(p4CampaignClose.campaignId())) return;
             PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
@@ -186,7 +186,7 @@ public final class UmlService extends Service {
         }
     }
 
-    private void failOpenP4Campaign(String reason) {
+    private synchronized void failOpenP4Campaign(String reason) {
         if (!p4Metrics.collecting()) return;
         String campaign = p4CampaignClose.campaignId();
         p4Metrics.closeCampaignWindow(p4Metrics.lastTransportSequence());
