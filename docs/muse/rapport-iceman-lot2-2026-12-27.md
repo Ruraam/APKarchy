@@ -108,3 +108,10 @@ Neuvième audit NO-GO : harnais C absents du workflow. Correctif DeepSeek :
 APKarchy `a2e58d8`, DebAI inchangé `6795a69`, étape workflow exécutant les
 deux harnais depuis le checkout épinglé, 107 et 33 OK, workflow 12/12.
 Dixième audit ChatGPT avant intégration CI.
+
+## Intégration CI #280 rouge patch K5 (2026-12-27 au soir)
+
+Dixième audit sans bloquant, GO Rom, fast-forward branche CI à `a2e58d8`,
+CI #280 run 52179636339 : harnais C PASS en CI, échec application patch
+driver K5, fichier virtio_debai_wl.c absent pour un patch de suppression.
+K5 non compilé, APK non produit, arrêt respecté. Mandat correctif CI280.
