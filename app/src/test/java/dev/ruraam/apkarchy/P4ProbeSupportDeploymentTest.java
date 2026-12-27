@@ -10,6 +10,7 @@ public final class P4ProbeSupportDeploymentTest {
         assertTrue(script.contains("install -m 0755"));
         assertTrue(script.contains("mv -f \"$SCRIPT.new\" \"$SCRIPT\""));
         assertTrue(script.contains("apkarchy-p4-probe-watch.service"));
+        assertTrue(script.contains("cp -a \\"$WANTS\\" \\"$BACKUP/wants\\""));
         assertTrue(script.contains("result=installed"));
     }
 
