@@ -186,6 +186,25 @@ public final class UmlService extends Service {
         }
     }
 
+    private void failOpenP4Campaign(String reason) {
+        if (!p4Metrics.collecting()) return;
+        String campaign = p4CampaignClose.campaignId();
+        p4Metrics.closeCampaignWindow(p4Metrics.lastTransportSequence());
+        try {
+            if (p4CampaignClose.state() == P4CampaignCloseController.State.OPEN) {
+                p4CampaignClose.requestClose();
+            }
+            if (p4CampaignClose.state() == P4CampaignCloseController.State.CLOSING) {
+                p4CampaignClose.failed();
+            }
+        } catch (RuntimeException ignored) { }
+        logPresentation("APKARCHY_P4_CAMPAIGN_END_ERROR campaign=" + campaign
+                + " state=failed reason=" + reason
+                + " guest_slots_in_flight=" + p4Metrics.guestSlotsInFlight());
+        p4Metrics.finishCampaign();
+        logPresentation(p4Metrics.snapshot("campaign-end-error"));
+    }
+
     public String requestP4Probe(int frames) {
         if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 probe is debug-only");
         Process active = process;
@@ -846,6 +865,7 @@ public final class UmlService extends Service {
         } finally {
             closeGuestConsole("service-stopped");
             closeDebaiTransport();
+            failOpenP4Campaign("guest-session-ended");
             Process current = process;
             if (current != null && current.isAlive()) {
                 current.destroy();
