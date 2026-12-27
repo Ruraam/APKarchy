@@ -11,7 +11,7 @@ public final class P4MetricsCollectorTest {
         metrics.bridgeSlotReceived(1L);
         metrics.guestSlotAcquired(1L);
         metrics.guestSlotReleased(1L, true);
-        metrics.endCampaign(1L);
+        metrics.closeCampaignWindow(1L);
         assertEquals("APKARCHY_P4_METRICS disabled=true", metrics.snapshot("test"));
     }
 
@@ -31,7 +31,8 @@ public final class P4MetricsCollectorTest {
 
         metrics.bridgeSlotReceived(42L);
         metrics.bridgeInvalid(42L);
-        metrics.endCampaign(42L);
+        metrics.closeCampaignWindow(42L);
+        metrics.finishCampaign();
         String report = metrics.snapshot("campaign-end");
 
         assertTrue(report.contains("campaign=p4-test-1"));
@@ -64,7 +65,8 @@ public final class P4MetricsCollectorTest {
         metrics.stagingAllocated();
         metrics.stagingReused();
         metrics.dropped(4L, "staging-pool-exhausted");
-        metrics.endCampaign(4L);
+        metrics.closeCampaignWindow(4L);
+        metrics.finishCampaign();
         String report = metrics.snapshot("campaign-end");
         assertTrue(report.contains("staging_allocations=3"));
         assertTrue(report.contains("staging_peak=3"));
@@ -79,7 +81,8 @@ public final class P4MetricsCollectorTest {
             metrics.bridgeSlotReceived(generation);
             metrics.copied(generation, generation, generation * 1000L);
         }
-        metrics.endCampaign(100L);
+        metrics.closeCampaignWindow(100L);
+        metrics.finishCampaign();
         String report = metrics.snapshot("campaign-end");
         assertTrue(report.contains("generation_histograms="));
         assertTrue(report.contains("-1{"));
