@@ -114,7 +114,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     layout.width, layout.height, layout.stride);
             if (status != 0) throw new IOException("Guest-to-staging copy failed: " + status);
             copied = true;
-            metrics.copied(System.nanoTime() - copyStartedNanos);
+            metrics.copied(generation, System.nanoTime() - copyStartedNanos);
             log("APKARCHY_PRESENT_COPIED seq=" + frame.frameSequence
                     + " generation=" + generation + " bytes=" + layout.size);
         } catch (Exception e) {
@@ -256,12 +256,12 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                         presentDurationNanos = System.nanoTime() - presentStartedNanos;
                     }
                     if (status == 0) {
-                        metrics.presentedClean(presentDurationNanos);
+                        metrics.presentedClean(frame.generation, presentDurationNanos);
                         log("APKARCHY_PRESENT_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " evidence=ANativeWindow_unlockAndPost");
                     } else if (status == -10001) {
-                        metrics.presentedFallback(presentDurationNanos);
+                        metrics.presentedFallback(frame.generation, presentDurationNanos);
                         log("APKARCHY_PRESENT_FALLBACK_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-posted");
