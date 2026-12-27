@@ -82,3 +82,14 @@ digest archive `sha256:75f868582ede3539fff050585e09e6966a280f10ea3d1a0cd0311a72b
 SHA APK extrait à vérifier contre le fichier sha256 interne de l'artefact.
 Reprise à l'étape 2 (installation), puis watcher, probe 8, D, E, même mandat.
 Vérifier visuellement que les six boutons P4 sont atteignables avant de continuer.
+
+## Reprise CI #279 : watcher PASS, probe 8 PASS, D bloqué globals-timeout (2026-12-27 19:44 CET)
+
+Six boutons atteignables, watcher installé en maintenance, rootfs inchangé,
+quatre témoins, probe 8 par bouton PASS sans console. Probe 10000 ensuite :
+`APKARCHY_WL_PROBE_FAIL globals-timeout`, aucune frame, D non exercé, E non lancé.
+`P4 FIN` a émis CLOSE_REQUESTED puis campaign-end propre (campagne vide
+`p4-1-180574068-1`, fd_count=176) : la correction P4 FIN fonctionne.
+Diagnostic immédiat demandé à Iceman : relancer un probe 8 par bouton dans la même
+session et rapporter résultat et lignes agent autour, pour distinguer agent bloqué
+après première déconnexion et échec transitoire d'acceptation.
