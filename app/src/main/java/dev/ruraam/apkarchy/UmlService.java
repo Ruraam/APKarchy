@@ -87,7 +87,8 @@ public final class UmlService extends Service {
             throw new IllegalStateException("P4 campaign requires a running debug K5 guest");
         }
         long epoch = activeGuestSessionEpoch;
-        String id = "p4-" + epoch + "-" + p4CampaignSequence.incrementAndGet();
+        String id = "p4-" + epoch + "-" + SystemClock.elapsedRealtime()
+                + "-" + p4CampaignSequence.incrementAndGet();
         PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
                 presenterLifecycle.snapshot();
         if (snapshot != null) snapshot.presenter.beginP4Campaign(id, epoch);
