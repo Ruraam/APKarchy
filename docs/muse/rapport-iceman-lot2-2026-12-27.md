@@ -68,3 +68,11 @@ APKarchy `dae6b09`, boucle d'arrêt réelle jusqu'à résolution ou transport mo
 prouvé, workflow corrigé et 11/11 blocs vérifiés syntaxiquement, test B2 par
 appel réel à tx_configure, harnais ALL OK, 6 tests verts, pin aligné.
 Cinquième audit ChatGPT avant intégration CI.
+
+## Correctif quinquies B4 poll raccordé (2026-12-27 au soir)
+
+Cinquième audit NO-GO : debwl_poll défini mais non raccordé dans debwl_fops.
+Correctif Iceman : DebAI `eb7cf80`, APKarchy `af51f93`, affectation exacte
+dans source et copie, contrôle workflow renforcé, modèle logique B4 ALL OK,
+agent compilé, 6 tests verts, workflow 11/11. K5 et VirtIO réel à prouver
+en CI puis qualification. Sixième audit ChatGPT avant intégration CI.
