@@ -201,6 +201,27 @@ public final class MainActivity extends Activity {
         });
         p4Buttons.addView(p4End);
 
+        Button p4Probe = new Button(this);
+        p4Probe.setText("Probe P4");
+        p4Probe.setOnClickListener(v -> {
+            if (umlService == null) {
+                Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] choices = {"8 frames", "1000 frames", "10000 frames"};
+            int[] frameCounts = {8, 1000, 10000};
+            new AlertDialog.Builder(this).setTitle("Lancer le probe Wayland")
+                    .setItems(choices, (dialog, which) -> {
+                        try {
+                            String request = umlService.requestP4Probe(frameCounts[which]);
+                            Toast.makeText(this, "Probe " + request + " demandé", Toast.LENGTH_SHORT).show();
+                        } catch (RuntimeException e) {
+                            Toast.makeText(this, "Probe P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }).setNegativeButton("Annuler", null).show();
+        });
+        p4Buttons.addView(p4Probe);
+
         Button patchRootfs = new Button(this);
         patchRootfs.setText("Réparer le rootfs (sans téléchargement)");
         patchRootfs.setOnClickListener(v -> new AlertDialog.Builder(this)
