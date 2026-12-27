@@ -37,6 +37,7 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
@@ -51,6 +52,9 @@ public final class UmlService extends Service {
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
+    private final AtomicLong guestSessionEpochSequence = new AtomicLong();
+    private final AtomicLong p4CampaignSequence = new AtomicLong();
+    private volatile long activeGuestSessionEpoch;
     private volatile boolean stopRequested;
     private final ExecutorService presentationLifecycle =
             Executors.newSingleThreadExecutor(r -> new Thread(r, "apkarchy-presenter-lifecycle"));
@@ -76,6 +80,34 @@ public final class UmlService extends Service {
         } catch (java.util.concurrent.RejectedExecutionException e) {
             Log.w(TAG, "Presenter log writer already stopped: " + line);
         }
+    }
+
+    public String beginP4Campaign() {
+        if (!BuildConfig.DEBUG || debaiBridge == null) {
+            throw new IllegalStateException("P4 campaign requires a running debug K5 guest");
+        }
+        long epoch = activeGuestSessionEpoch;
+        String id = "p4-" + epoch + "-" + p4CampaignSequence.incrementAndGet();
+        p4Metrics.beginCampaign(id, epoch);
+        logPresentation(p4Metrics.snapshot("campaign-begin"));
+        return id;
+    }
+
+    /** Records a marker only; the user performs the Android transition separately. */
+    public void markP4Transition(String marker) {
+        if (!BuildConfig.DEBUG || marker == null || !marker.matches("[a-z0-9-]{1,48}")) {
+            throw new IllegalArgumentException("Invalid P4 transition marker");
+        }
+        logPresentation("APKARCHY_P4_TRANSITION_MARKER campaign=" + p4Metrics.campaignId()
+                + " guest_epoch=" + activeGuestSessionEpoch
+                + " transport_seq=" + p4Metrics.lastTransportSequence()
+                + " marker=" + marker);
+    }
+
+    public void endP4Campaign() {
+        if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 campaigns are debug-only");
+        p4Metrics.endCampaign(p4Metrics.lastTransportSequence());
+        logPresentation(p4Metrics.snapshot("campaign-end"));
     }
 
     public interface PresentationListener {
@@ -340,6 +372,7 @@ public final class UmlService extends Service {
             String vhostSocket = null;
             if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
                 final DebaiVhostBackend[] backendHolder = new DebaiVhostBackend[1];
+                activeGuestSessionEpoch = guestSessionEpochSequence.incrementAndGet();
                 DebaiMemoryBridge bridge = new DebaiMemoryBridge((slotId, frameSequence) -> {
                     DebaiVhostBackend active = backendHolder[0];
                     if (active == null) throw new IllegalStateException("DebAI backend is not initialized");
