@@ -469,13 +469,13 @@ public final class MainActivity extends Activity {
             return;
         }
         // Clipboard has size limits; copy tail if huge.
-        String clip = text.length() > 200000 ? text.substring(text.length() - 200000) : text;
+        String clip = text.length() > 60000 ? text.substring(text.length() - 60000) : text;
         cm.setPrimaryClip(ClipData.newPlainText("apkarchy-uml-log", clip));
         Toast.makeText(this, "Journal copié (" + clip.length() + " caractères)", Toast.LENGTH_SHORT).show();
     }
 
     private static String readLog(File file) {
-        final int max = 256 * 1024;
+        final int max = 64 * 1024;
         try {
             if (!file.isFile()) return "";
             try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
