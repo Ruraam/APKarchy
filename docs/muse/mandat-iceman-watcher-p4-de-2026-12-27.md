@@ -1,0 +1,64 @@
+# APKarchy — Mandat Iceman : watcher P4, D et E (2026-12-27)
+
+GO de Rom le 2026-12-27 : intégration CI, puis watcher et D/E par Iceman.
+Iceman : tests ADB uniquement. ChatGPT : code. Muse : vérification et mandats.
+
+## Faits établis
+
+- Branche CI `fix/apk-rootfs-patch-button` à `b8bd8f1`, CI #278 verte,
+  run `52137782323`, 96 tests JVM exécutés, 0 échec, `build-guest` sauté.
+- Artefact `apkarchy-android-uml-debug` ID `17987422321`, archive 5 741 843 octets,
+  digest archive `sha256:ac546b95b8c28d08ce576423867b9dacb54f9edc76c154498d7056e45e637321`,
+  APK extrait SHA-256 `300d81ffe7325d57caabf7aac705fbd730839faae778ae0721d8dfa233d9c326`.
+  Attention : digest archive et SHA APK sont deux valeurs différentes, ne pas les confondre.
+- Instrumentation nouvelle : bouton debug Probe P4 (8/1000/10000 frames, lancement
+  guest sans console via watcher HostFS), `P4 FIN` asynchrone avec
+  `CLOSE_REQUESTED` puis campaign-end ou `END_ERROR` après 30 s,
+  lecture journal hors thread UI bornée.
+- Agent lot 1 déjà déployé et qualifié, sauvegarde `agent-1798381359290-206215` conservée.
+  Rootfs 19 793 969 152 octets : aucun téléchargement, remplacement, rebuild,
+  `pm clear`, désinstallation. P4 A/B/C conformes ; D/E à exercer pendant les frames.
+
+## Séquence, arrêt au premier échec bloquant
+
+1. **Préflight** : un appareil ADB, package présent, log lisible par `run-as`,
+   rootfs 19 793 969 152 octets avant toute action. Session UML arrêtée proprement.
+2. **Installation** : artefact CI #278 téléchargé, digest archive et SHA APK vérifiés
+   chacun contre sa valeur ci-dessus, `adb install -r` par-dessus l'existant,
+   rootfs inchangé après installation.
+3. **Watcher** : action explicite d'installation du support probe P4 en maintenance
+   depuis l'UI, résultat vérifié dans le log, rootfs inchangé. Aucun retour arrière
+   sans décision de Rom. Démarrage UML normal, quatre témoins agent, watcher prêt.
+4. **Contrôle probe 8** par le bouton Probe P4 : résultat PASS dans le log,
+   sans console ni login. Échec ici = arrêt, D/E non lancés.
+5. **D detach/attach** : `P4 DÉBUT`, probe 10000 par bouton, dès les premiers posts
+   de la campagne dans le log basculer écran terminal environ 3 s puis retour écran
+   principal, pendant les frames. Fin du probe, `P4 FIN`, attendre campaign-end
+   ou `END_ERROR` explicite. Condition exercée seulement si détachement prouvé
+   pendant les frames (`surface-detached`, `released_without_surface` > 0, ou
+   `RETIRING`/`DESTROYED` entre première et dernière validation).
+6. **E arrêt sous charge** : `P4 DÉBUT`, probe 10000 par bouton, dès les premiers
+   posts déclencher l'arrêt UML depuis l'UI pendant les frames. Aucun post commencé
+   après l'arrêt guest, abandons journalisés, arrêt propre, `P4 FIN` et campaign-end
+   ou `END_ERROR`. Redémarrage, quatre témoins, probe 8 par bouton PASS.
+7. **État final** : rootfs inchangé, rotation restaurée, session rapportée,
+   débogage sans fil à désactiver par Rom.
+
+## Critères bloquants D/E
+
+Comptabilité exhaustive, `terminal_missing=0`, `terminal_duplicates=0`,
+unresolved à 0, slots équilibrés, staging peak ≤ 3, aucun post après invalidation
+ni après arrêt guest, aucun abandon silencieux. Ligne campaign-end intégrale par test.
+Dialogue ANR éventuel : « Attendre », jamais « Fermer », heure et extrait logcat rapportés.
+Un test non concluant se rapporte comme tel.
+
+## Interdits
+
+Console invitée et login pour lancer les probes : le bouton suffit.
+Aucun `pm clear`, désinstallation, redéploiement agent, restauration,
+téléchargement ou remplacement du rootfs, aucun push/CI/fusion/code.
+
+## Rapport attendu
+
+Par étape : verdict, preuves brutes du log, chronologie D/E prouvée,
+lignes campaign-end intégrales, `fd_count`, écarts, état final.

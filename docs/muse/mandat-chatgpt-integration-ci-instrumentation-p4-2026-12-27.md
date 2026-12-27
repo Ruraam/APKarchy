@@ -18,3 +18,10 @@ Travail demandé à ChatGPT :
 4. Arrêt après la CI : aucune installation S24+, aucun déploiement watcher,
    aucun ADB. L'appareil, le watcher et D/E attendent le mandat Iceman de Muse
    sur le GO déjà donné par Rom. Aucune fusion sur `main`.
+
+## Résultat CI #278 (2026-12-27)
+
+Fast-forward vers `b8bd8f1`, run `52137782323` success vérifié par Muse,
+96 tests JVM, 0 échec, `build-guest` sauté. Artefact ID `17987422321`,
+archive 5 741 843 octets digest `sha256:ac546b95…`, APK SHA-256 `300d81ff…`.
+Aucun accès appareil. Watcher et D/E : mandat Iceman séparé.
