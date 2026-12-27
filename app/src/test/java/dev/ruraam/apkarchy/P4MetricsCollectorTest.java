@@ -26,6 +26,7 @@ public final class P4MetricsCollectorTest {
         metrics.guestSlotAcquired(41L);
         metrics.copied(41L, 3L, 1_000_000L);
         metrics.presentedClean(41L, 3L, 2_000_000L);
+        metrics.dropped(41L, "latest-frame-wins"); // Deliberate duplicate terminal outcome.
         metrics.guestSlotReleased(41L, true);
 
         metrics.bridgeSlotReceived(42L);
@@ -46,6 +47,9 @@ public final class P4MetricsCollectorTest {
         assertTrue(report.contains("guest_slots_in_flight=0"));
         assertTrue(report.contains("copied=1"));
         assertTrue(report.contains("presented_clean=1"));
+        assertTrue(report.contains("terminal_count=2"));
+        assertTrue(report.contains("terminal_duplicates=1"));
+        assertTrue(report.contains("terminal_missing=0"));
         assertTrue(report.contains("generation_histograms=3{"));
     }
 
