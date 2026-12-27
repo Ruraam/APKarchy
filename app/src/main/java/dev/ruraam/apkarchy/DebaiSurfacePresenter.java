@@ -140,6 +140,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 layout.stride, frame.frameSequence, generation);
         synchronized (queueLock) {
             if (closed || !guestFramesEnabled || generation != presenterGeneration) {
+                metrics.dropped(closed ? closeDropReason
+                        : (!guestFramesEnabled ? "uml-guest-stopped" : "presenter-invalidated"));
                 recycle(staging);
                 String reason = closed ? closeDropReason
                         : (!guestFramesEnabled ? "uml-guest-stopped" : "presenter-invalidated");
@@ -150,11 +152,13 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             if (!pending.offer(next)) {
                 StagedFrame stale = pending.poll();
                 if (stale != null) {
+                    metrics.dropped("latest-frame-wins");
                     recycle(stale.pixels);
                     log("APKARCHY_PRESENT_DROPPED seq=" + stale.sequence
                             + " generation=" + stale.generation + " reason=latest-frame-wins");
                 }
                 if (!pending.offer(next)) {
+                    metrics.dropped("queue-full");
                     recycle(staging);
                     log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
                             + " generation=" + generation + " reason=queue-full");
@@ -176,6 +180,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             byte[] candidate;
             while ((candidate = pool.poll()) != null) {
                 if (candidate.length >= required) {
+                    metrics.stagingReused();
                     for (byte[] spare : undersized) {
                         if (!pool.offer(spare)) allocatedBuffers--;
                     }
@@ -190,6 +195,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             }
             if (allocatedBuffers < MAX_STAGING_ALLOCATIONS) {
                 allocatedBuffers++;
+                metrics.stagingAllocated();
                 return new byte[required];
             }
 
@@ -197,6 +203,8 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             candidate = pool.poll();
             if (candidate != null) {
                 // Allocation count stays constant: one idle array is replaced.
+                metrics.stagingDiscarded();
+                metrics.stagingAllocated();
                 return new byte[required];
             }
             return null;
@@ -208,9 +216,12 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         synchronized (poolLock) {
             if (closed) return;
             if (!pool.offer(pixels)) {
+                metrics.stagingDiscarded();
                 // Defensive accounting: never retain more than the fixed pool size.
                 allocatedBuffers--;
                 log("APKARCHY_PRESENT_POOL_ACCOUNTING_ERROR");
+            } else {
+                metrics.stagingRecycled();
             }
         }
     }
