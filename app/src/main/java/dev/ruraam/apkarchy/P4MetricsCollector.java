@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -21,6 +23,7 @@ final class P4MetricsCollector {
     private final boolean enabled;
     private final Object campaignLock = new Object();
     private volatile Campaign campaign;
+    private volatile boolean collecting;
     private final AtomicLong lastTransportSequence = new AtomicLong(-1L);
     private final LongAdder bridgeSlotsReceived = new LongAdder();
     private final LongAdder bridgeValidated = new LongAdder();
@@ -36,6 +39,7 @@ final class P4MetricsCollector {
     private final LongAdder presentedFallback = new LongAdder();
     private final LongAdder postFailed = new LongAdder();
     private final LongAdder dropped = new LongAdder();
+    private final ConcurrentHashMap<String, LongAdder> droppedByReason = new ConcurrentHashMap<>();
     private final LongAdder stagingAllocations = new LongAdder();
     private final LongAdder stagingReuses = new LongAdder();
     private final LongAdder stagingRecycled = new LongAdder();
@@ -74,6 +78,7 @@ final class P4MetricsCollector {
         synchronized (campaignLock) {
             campaign = new Campaign(id, guestSessionEpoch, firstTransportSequence);
             resetCounters();
+            collecting = true;
         }
     }
 
@@ -81,6 +86,7 @@ final class P4MetricsCollector {
         if (!enabled) return;
         Campaign current = campaign;
         if (current != null) current.lastTransportSequence = lastTransportSequence;
+        collecting = false;
     }
 
     String campaignTag(long sequence, long guestSessionEpoch) {
@@ -93,7 +99,7 @@ final class P4MetricsCollector {
     }
 
     void bridgeSlotReceived(long sequence) {
-        if (!enabled) return;
+        if (!collecting) return;
         bridgeSlotsReceived.increment();
         long previous;
         do { previous = lastTransportSequence.get(); if (sequence <= previous) break; }
@@ -102,37 +108,42 @@ final class P4MetricsCollector {
     String campaignId() { Campaign c = campaign; return !enabled || c == null ? "none" : c.id; }
     long nextTransportSequence() { return lastTransportSequence.get() + 1L; }
     long lastTransportSequence() { return lastTransportSequence.get(); }
-    void bridgeValidated() { if (enabled) bridgeValidated.increment(); }
-    void bridgePresenterReceived() { if (enabled) bridgePresenterReceived.increment(); }
-    void bridgeReleasedWithoutSurface() { if (enabled) bridgeReleasedWithoutSurface.increment(); }
-    void bridgeInvalid() { if (enabled) bridgeInvalid.increment(); }
+    void bridgeValidated() { if (collecting) bridgeValidated.increment(); }
+    void bridgePresenterReceived() { if (collecting) bridgePresenterReceived.increment(); }
+    void bridgeReleasedWithoutSurface() { if (collecting) bridgeReleasedWithoutSurface.increment(); }
+    void bridgeInvalid() { if (collecting) bridgeInvalid.increment(); }
 
     void guestSlotAcquired() {
-        if (!enabled) return;
+        if (!collecting) return;
         guestSlotsAcquired.increment();
         long now = guestSlotsInFlight.incrementAndGet();
         updatePeak(guestSlotsPeak, now);
     }
 
     void guestSlotReleased(boolean success) {
-        if (!enabled) return;
+        if (!collecting) return;
         if (success) guestSlotsReleased.increment();
         else guestSlotReleaseFailures.increment();
         long now = guestSlotsInFlight.decrementAndGet();
         if (now < 0) guestSlotsInFlight.set(0);
     }
 
-    void copied(long nanos) { if (enabled) { presenterCopied.increment(); record(copyHistogram, nanos); } }
-    void copyFailed() { if (enabled) copyFailed.increment(); }
-    void presentedClean(long nanos) { if (enabled) { presentedClean.increment(); record(presentHistogram, nanos); } }
-    void presentedFallback(long nanos) { if (enabled) { presentedFallback.increment(); record(presentHistogram, nanos); } }
-    void postFailed() { if (enabled) postFailed.increment(); }
-    void dropped(String reason) { if (enabled) dropped.increment(); }
+    void copied(long nanos) { if (collecting) { presenterCopied.increment(); record(copyHistogram, nanos); } }
+    void copyFailed() { if (collecting) copyFailed.increment(); }
+    void presentedClean(long nanos) { if (collecting) { presentedClean.increment(); record(presentHistogram, nanos); } }
+    void presentedFallback(long nanos) { if (collecting) { presentedFallback.increment(); record(presentHistogram, nanos); } }
+    void postFailed() { if (collecting) postFailed.increment(); }
+    void dropped(String reason) {
+        if (!collecting) return;
+        dropped.increment();
+        String key = reason == null ? "unknown" : reason;
+        droppedByReason.computeIfAbsent(key, ignored -> new LongAdder()).increment();
+    }
 
-    void stagingAllocated() { if (enabled) { stagingAllocations.increment(); stagingChanged(1); } }
-    void stagingReused() { if (enabled) stagingReuses.increment(); }
-    void stagingRecycled() { if (enabled) stagingRecycled.increment(); }
-    void stagingDiscarded() { if (enabled) { stagingDiscarded.increment(); stagingChanged(-1); } }
+    void stagingAllocated() { if (collecting) { stagingAllocations.increment(); stagingChanged(1); } }
+    void stagingReused() { if (collecting) stagingReuses.increment(); }
+    void stagingRecycled() { if (collecting) stagingRecycled.increment(); }
+    void stagingDiscarded() { if (collecting) { stagingDiscarded.increment(); stagingChanged(-1); } }
 
     private void stagingChanged(long delta) {
         long now = stagingActive.addAndGet(delta);
@@ -159,7 +170,7 @@ final class P4MetricsCollector {
         presenterCopied.reset(); copyFailed.reset(); presentedClean.reset();
         presentedFallback.reset(); postFailed.reset(); dropped.reset();
         stagingAllocations.reset(); stagingReuses.reset(); stagingRecycled.reset();
-        stagingDiscarded.reset(); stagingActive.set(0); stagingPeak.set(0);
+        stagingDiscarded.reset(); droppedByReason.clear(); stagingActive.set(0); stagingPeak.set(0);
         guestSlotsInFlight.set(0); guestSlotsPeak.set(0);
         synchronized (this) {
             java.util.Arrays.fill(copyHistogram, 0L);
@@ -195,7 +206,7 @@ final class P4MetricsCollector {
                 + " presented_clean=" + presentedClean.sum()
                 + " presented_fallback=" + presentedFallback.sum()
                 + " post_failed=" + postFailed.sum()
-                + " dropped=" + dropped.sum()
+                + " dropped=" + dropped.sum() + " dropped_by_reason=" + encodeReasons()
                 + " staging_allocations=" + stagingAllocations.sum()
                 + " staging_reuses=" + stagingReuses.sum()
                 + " staging_recycled=" + stagingRecycled.sum()
@@ -233,6 +244,16 @@ final class P4MetricsCollector {
             }
         } catch (Exception ignored) { }
         return new long[] { rss, data, size };
+    }
+
+    private String encodeReasons() {
+        if (droppedByReason.isEmpty()) return "empty";
+        StringBuilder out = new StringBuilder();
+        for (Map.Entry<String, LongAdder> entry : droppedByReason.entrySet()) {
+            if (out.length() != 0) out.append(',');
+            out.append(entry.getKey()).append(':').append(entry.getValue().sum());
+        }
+        return out.toString();
     }
 
     private static String encode(long[] values) {
