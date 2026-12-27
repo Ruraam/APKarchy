@@ -912,8 +912,13 @@ public final class UmlService extends Service {
             boolean exited = maintenance.waitFor(AGENT_MAINTENANCE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
             if (!exited) {
                 File timeoutResultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
-                String timeoutResult = timeoutResultFile.isFile()
-                        ? new String(Files.readAllBytes(timeoutResultFile.toPath()), StandardCharsets.UTF_8) : "";
+                String timeoutResult = "";
+                try {
+                    if (timeoutResultFile.isFile())
+                        timeoutResult = new String(Files.readAllBytes(timeoutResultFile.toPath()), StandardCharsets.UTF_8);
+                } catch (IOException resultReadError) {
+                    appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_RESULT_READ_FAILED=" + resultReadError);
+                }
                 boolean resultPresent = hasAgentMaintenanceResult(timeoutResult);
                 appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_TIMEOUT=" + AGENT_MAINTENANCE_TIMEOUT_SECONDS + "s outcome="
                         + (resultPresent ? "result-present-poweroff-pending" : "unknown-no-result"));
@@ -991,6 +996,8 @@ public final class UmlService extends Service {
                     && expectedRootfs.equals(marker);
             appendAgentMaintenanceLog(logFile(), "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_COMPLETED exit="
                     + exit + " result=" + result.trim().replace('\n', ';') + " rootfs_stable=" + rootfsStable);
+            if (!rollback && (result.contains("rollback=restored") || result.contains("rollback=failed")))
+                setPref("agent_backup_id", backupId);
             if (exit == 0 && rootfsStable && hasAgentMaintenanceResult(result)) {
                 if (!rollback && result.contains("result=deployed")) {
                     setPref("agent_backup_id", backupId);
