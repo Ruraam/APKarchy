@@ -51,7 +51,6 @@ public final class UmlService extends Service {
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
-    private volatile boolean guestStartPending;
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
@@ -300,11 +299,6 @@ public final class UmlService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_DEPLOY_AGENT.equals(action) || ACTION_ROLLBACK_AGENT.equals(action)) {
-            Process current = process;
-            if (guestStartPending || (current != null && current.isAlive())) {
-                appendLogLine(logFile(), "APKARCHY_AGENT_MAINTENANCE_REFUSED=guest-active-or-starting");
-                return START_NOT_STICKY;
-            }
             startForegroundCompat();
             worker.execute(() -> maintainAgent(startId, ACTION_ROLLBACK_AGENT.equals(action)));
             return START_NOT_STICKY;
@@ -333,7 +327,6 @@ public final class UmlService extends Service {
         final String kernelVariant = UmlKernelCommand.KERNEL_K5;
         startForegroundCompat();
         setState("starting");
-        guestStartPending = true;
         worker.execute(() -> startGuest(startId, kernelVariant));
         return START_NOT_STICKY;
     }
@@ -664,7 +657,6 @@ public final class UmlService extends Service {
                 current.destroy();
             }
             process = null;
-            guestStartPending = false;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
         }
@@ -901,7 +893,6 @@ public final class UmlService extends Service {
             File resultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
             String result = resultFile.isFile() ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
             appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
-            if (!rollback && result.contains("result=deployed")) setPref("agent_backup_id", backupId);
             if (exit != 0) throw new IllegalStateException("Maintenance guest exited " + exit + ".");
             if (!rollback && result.contains("result=deployed")) {
                 setPref("agent_backup_id", backupId);

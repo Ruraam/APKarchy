@@ -114,8 +114,35 @@ final class AgentDeploymentManifest {
              .append("' ]; then printf 'result=already-current\\nsha256=%s\\n' '").append(expected)
              .append("' > \"$RESULT\"; sync; trap - EXIT; exit 0; fi\n")
              .append("STAGE=backup-preflight\n[ -f \"$AGENT\" ] && [ -f \"$CHECKSUM\" ] && [ -f \"$PROVENANCE\" ] || { STAGE=old-install-incomplete; exit 50; }\n")
+             .append("OLD_INSTALLED_SHA=$(awk 'NR==1 {print $1}' \"$CHECKSUM\")\nprintf '%s' \"$OLD_INSTALLED_SHA\" | grep -Eq '^[0-9a-f]{64}
+             .append("STAGE=atomic-agent-replacement\nTMP=\"$AGENT.apkarchy-new.$$\"; cp \"$HOST/apkarchy-debai-wl-agent\" \"$TMP\"; chown --reference=\"$AGENT\" \"$TMP\"; chmod --reference=\"$AGENT\" \"$TMP\"; mv -f \"$TMP\" \"$AGENT\"; MUTATED=1\n")
+             .append("STAGE=provenance-update\nTMP=\"$CHECKSUM.apkarchy-new.$$\"; printf '%s  debai-wl-agent\\n' '").append(expected)
+             .append("' > \"$TMP\"; chown --reference=\"$CHECKSUM\" \"$TMP\"; chmod --reference=\"$CHECKSUM\" \"$TMP\"; mv -f \"$TMP\" \"$CHECKSUM\"\n")
+             .append("TMP=\"$PROVENANCE.apkarchy-new.$$\"; printf 'source=Ruraam/DebAI-Launcher@%s\\nsha256=%s\\nformat=apkarchy-debai-agent-v1\\n' '")
+             .append(commit).append("' '").append(expected)
+             .append("' > \"$TMP\"; chown --reference=\"$PROVENANCE\" \"$TMP\"; chmod --reference=\"$PROVENANCE\" \"$TMP\"; mv -f \"$TMP\" \"$PROVENANCE\"\nsync\n")
+             .append("STAGE=final-sha-verification\n[ \"$(sha256sum \"$AGENT\" | awk '{print $1}')\" = '").append(expected)
+             .append("' ] || { STAGE=installed-sha-mismatch; exit 52; }\n")
+             .append("printf 'result=deployed\\nbackup_id=%s\\nsha256=%s\\nsource_commit=%s\\n' '")
+             .append(backupId).append("' '").append(expected).append("' '").append(commit)
+             .append("' > \"$RESULT\"; sync; trap - EXIT; exit 0\n");
+        }
+        return s.toString();
+    }
+
+    private static byte[] readAll(InputStream input) throws IOException {
+        try (InputStream in = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[32768]; int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return out.toByteArray();
+        }
+    }
+}
+ || { STAGE=old-checksum-invalid; exit 53; }\n")
+             .append("[ \"$(sha256sum \"$AGENT\" | awk '{print $1}')\" = \"$OLD_INSTALLED_SHA\" ] || { STAGE=old-agent-sha-mismatch; exit 54; }\n")
              .append("[ ! -e \"$BACKUP\" ] || { STAGE=backup-exists; exit 51; }\nmkdir -p \"$(dirname \"$BACKUP\")\"; mkdir \"$BACKUP\"\n")
              .append("cp -a \"$AGENT\" \"$BACKUP/debai-wl-agent\"; cp -a \"$CHECKSUM\" \"$BACKUP/debai-wl-agent.sha256\"; cp -a \"$PROVENANCE\" \"$BACKUP/debai-agent-provenance.txt\"; sync\n")
+             .append("[ \"$(sha256sum \"$BACKUP/debai-wl-agent\" | awk '{print $1}')\" = \"$OLD_INSTALLED_SHA\" ] || { STAGE=backup-copy-sha-mismatch; exit 55; }\n")
              .append("STAGE=atomic-agent-replacement\nTMP=\"$AGENT.apkarchy-new.$$\"; cp \"$HOST/apkarchy-debai-wl-agent\" \"$TMP\"; chown --reference=\"$AGENT\" \"$TMP\"; chmod --reference=\"$AGENT\" \"$TMP\"; mv -f \"$TMP\" \"$AGENT\"; MUTATED=1\n")
              .append("STAGE=provenance-update\nTMP=\"$CHECKSUM.apkarchy-new.$$\"; printf '%s  debai-wl-agent\\n' '").append(expected)
              .append("' > \"$TMP\"; chown --reference=\"$CHECKSUM\" \"$TMP\"; chmod --reference=\"$CHECKSUM\" \"$TMP\"; mv -f \"$TMP\" \"$CHECKSUM\"\n")
