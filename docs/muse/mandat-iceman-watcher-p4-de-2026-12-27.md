@@ -62,3 +62,12 @@ téléchargement ou remplacement du rootfs, aucun push/CI/fusion/code.
 
 Par étape : verdict, preuves brutes du log, chronologie D/E prouvée,
 lignes campaign-end intégrales, `fd_count`, écarts, état final.
+
+## Blocage bouton watcher hors écran (rapport Iceman 2026-12-27 17:47 CET)
+
+Installation CI #278 PASS, rootfs inchangé. Étape watcher bloquée : boutons
+« Installer watcher P4 » et « Retirer watcher P4 » ajoutés dans la même rangée
+horizontale que P4 DÉBUT/MARQUEUR/FIN/PROBE, hors écran à droite, rangée non
+défilante (vérifié MainActivity lignes 154-253). Défaut d'interface du lot
+instrumentation, pas une erreur Iceman. Correction demandée : rangée P4 en deux
+lignes ou défilement horizontal, tous boutons atteignables, puis CI et reprise Iceman.
