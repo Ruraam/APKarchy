@@ -78,6 +78,7 @@ final class P4MetricsCollector {
     P4MetricsCollector(boolean enabled) { this.enabled = enabled; }
 
     boolean enabled() { return enabled; }
+    boolean collecting() { return enabled && collecting; }
 
     void beginCampaign(String id, long guestSessionEpoch) {
         beginCampaign(id, guestSessionEpoch, nextTransportSequence());
@@ -87,6 +88,7 @@ final class P4MetricsCollector {
         if (!enabled) return;
         if (id == null || id.trim().isEmpty()) throw new IllegalArgumentException("campaign id required");
         synchronized (campaignLock) {
+            if (collecting) throw new IllegalStateException("A P4 campaign is already active");
             campaign = new Campaign(id, guestSessionEpoch, firstTransportSequence);
             resetCounters();
             collecting = true;
