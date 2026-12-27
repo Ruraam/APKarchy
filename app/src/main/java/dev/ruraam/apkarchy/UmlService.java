@@ -1076,7 +1076,6 @@ public final class UmlService extends Service {
                 Thread monitor = new Thread(() -> {
                     try {
                         int exitCode = timedOutProcess.waitFor();
-                        if (reader != null) reader.join(3000L);
                         String finalResult = timedOutResult.isFile()
                                 ? new String(Files.readAllBytes(timedOutResult.toPath()), StandardCharsets.UTF_8) : "";
                         if (exitCode == 0 && finalResult.contains(wantedResult)
