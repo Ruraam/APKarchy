@@ -317,8 +317,8 @@ final class P4MetricsCollector {
                 + " staging_reuses=" + stagingReuses.sum()
                 + " staging_recycled=" + stagingRecycled.sum()
                 + " staging_discarded=" + stagingDiscarded.sum()
-                + " staging_active=" + stagingActive.get()
-                + " staging_peak=" + stagingPeak.get()
+                + " staging_buffers_allocated_current=" + stagingActive.get()
+                + " staging_buffers_allocated_peak=" + stagingPeak.get()
                 + " fd_count=" + fd + " java_heap_used_bytes=" + javaBytes
                 + " process_rss_bytes=" + memory[0] + " process_data_bytes=" + memory[1]
                 + " process_vmsize_bytes=" + memory[2]
