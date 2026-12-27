@@ -1,0 +1,2 @@
+DebAI-Launcher impl/lot2-event-driven-release
+HEAD=821ebf691ef0972c8aa7a0e1a474c9993b3dcb52
