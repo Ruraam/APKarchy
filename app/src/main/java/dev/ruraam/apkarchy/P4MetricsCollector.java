@@ -121,6 +121,7 @@ final class P4MetricsCollector {
     String campaignId() { Campaign c = campaign; return !enabled || c == null ? "none" : c.id; }
     long nextTransportSequence() { return lastTransportSequence.get() + 1L; }
     long lastTransportSequence() { return lastTransportSequence.get(); }
+    long guestSlotsInFlight() { return guestSlotsInFlight.get(); }
     void bridgeValidated(long sequence) { if (tracksSequence(sequence)) bridgeValidated.increment(); }
     void bridgePresenterReceived(long sequence) { if (tracksSequence(sequence)) bridgePresenterReceived.increment(); }
     void bridgeReleasedWithoutSurface(long sequence) { if (tracksSequence(sequence)) bridgeReleasedWithoutSurface.increment(); }
@@ -147,7 +148,12 @@ final class P4MetricsCollector {
         record(copyHistogram, nanos);
         synchronized (this) { generationHistogram(generation).copy[bucket(nanos)]++; }
     }
-    void copyFailed(long sequence) { if (tracksSequence(sequence)) copyFailed.increment(); }
+    void copyFailed(long sequence, long generation, long nanos) {
+        if (!tracksSequence(sequence)) return;
+        copyFailed.increment();
+        record(copyHistogram, nanos);
+        synchronized (this) { generationHistogram(generation).copy[bucket(nanos)]++; }
+    }
     void presentedClean(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         presentedClean.increment();
@@ -160,7 +166,12 @@ final class P4MetricsCollector {
         record(presentHistogram, nanos);
         synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
     }
-    void postFailed(long sequence) { if (tracksSequence(sequence)) postFailed.increment(); }
+    void postFailed(long sequence, long generation, long nanos) {
+        if (!tracksSequence(sequence)) return;
+        postFailed.increment();
+        record(presentHistogram, nanos);
+        synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
+    }
     void dropped(long sequence, String reason) {
         if (!tracksSequence(sequence)) return;
         dropped.increment();
