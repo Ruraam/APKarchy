@@ -88,7 +88,10 @@ public final class UmlService extends Service {
         }
         long epoch = activeGuestSessionEpoch;
         String id = "p4-" + epoch + "-" + p4CampaignSequence.incrementAndGet();
-        p4Metrics.beginCampaign(id, epoch);
+        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                presenterLifecycle.snapshot();
+        if (snapshot != null) snapshot.presenter.beginP4Campaign(id, epoch);
+        else p4Metrics.beginCampaign(id, epoch);
         logPresentation(p4Metrics.snapshot("campaign-begin"));
         return id;
     }
