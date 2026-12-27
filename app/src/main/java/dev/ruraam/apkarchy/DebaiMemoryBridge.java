@@ -141,6 +141,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                              DebaiMemoryMap.Lease lease) {
         if (closed.get()) {
             lease.close();
+            metrics.bridgeInvalid(frameSequence);
             releaseTracked(id, frameSequence);
             return;
         }
@@ -166,8 +167,10 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
             listener.onFrame(frame);
             frame = null; // ownership transferred to the presenter
         } catch (Exception e) {
-            if (frame != null) frame.close();
-            else {
+            if (frame != null) {
+                metrics.dropped(frameSequence, "presenter-closed");
+                frame.close();
+            } else {
                 lease.close();
                 metrics.bridgeInvalid();
                 reject(id, frameSequence, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), true);
