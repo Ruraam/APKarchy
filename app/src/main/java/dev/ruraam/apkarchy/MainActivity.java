@@ -207,6 +207,30 @@ public final class MainActivity extends Activity {
                 .show());
         root.addView(patchRootfs);
 
+        Button deployAgent = new Button(this);
+        deployAgent.setText("Déployer l’agent corrigé (maintenance)");
+        deployAgent.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Déployer l’agent Wayland corrigé")
+                .setMessage("Action manuelle distincte : vérification du rootfs Btrfs existant, maintenance K5 avec le service agent masqué, sauvegarde de l’agent et de ses deux métadonnées, puis remplacement atomique. Aucun téléchargement, rebuild ou démarrage automatique. L’instance UML doit être arrêtée. La sauvegarde sera conservée jusqu’à qualification matérielle.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Déployer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_DEPLOY_AGENT);
+                    startForegroundService(intent); followTail = true; refresh();
+                }).show());
+        root.addView(deployAgent);
+
+        Button rollbackAgent = new Button(this);
+        rollbackAgent.setText("Restaurer la sauvegarde de l’agent");
+        rollbackAgent.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Retour arrière de l’agent")
+                .setMessage("Restauration explicite de la dernière sauvegarde conservée via maintenance K5. L’instance UML doit être arrêtée.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Restaurer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_ROLLBACK_AGENT);
+                    startForegroundService(intent); followTail = true; refresh();
+                }).show());
+        root.addView(rollbackAgent);
+
         Button terminal = new Button(this);
         terminal.setText("Terminal invité");
         terminal.setOnClickListener(v -> startActivity(new Intent(this, TerminalActivity.class)));

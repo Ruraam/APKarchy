@@ -43,6 +43,8 @@ public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
     public static final String ACTION_PATCH_ROOTFS = "dev.ruraam.apkarchy.action.PATCH_ROOTFS";
+    public static final String ACTION_DEPLOY_AGENT = "dev.ruraam.apkarchy.action.DEPLOY_AGENT";
+    public static final String ACTION_ROLLBACK_AGENT = "dev.ruraam.apkarchy.action.ROLLBACK_AGENT";
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
     private static final String CHANNEL = "apkarchy-uml";
@@ -294,6 +296,11 @@ public final class UmlService extends Service {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             requestStop(startId);
+            return START_NOT_STICKY;
+        }
+        if (ACTION_DEPLOY_AGENT.equals(action) || ACTION_ROLLBACK_AGENT.equals(action)) {
+            startForegroundCompat();
+            worker.execute(() -> maintainAgent(startId, ACTION_ROLLBACK_AGENT.equals(action)));
             return START_NOT_STICKY;
         }
         if (ACTION_PATCH_ROOTFS.equals(action)) {
@@ -797,6 +804,120 @@ public final class UmlService extends Service {
             process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
+        }
+    }
+
+
+    /** Explicit offline deployment/rollback. Never invoked by normal boot or APK update. */
+    private void maintainAgent(int startId, boolean rollback) {
+        File log = logFile();
+        Process maintenance = null;
+        Thread reader = null;
+        try {
+            appendSessionHeader(log);
+            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "deploy"));
+            Process active = process;
+            if (active != null && active.isAlive())
+                throw new IllegalStateException("UML active; refusing agent maintenance without stopping the guest.");
+            File guestDir = new File(getFilesDir(), "guest");
+            File guest = new File(guestDir, "rootfs.btrfs");
+            File digestFile = new File(guestDir, "rootfs.release.sha256");
+            String expectedRootfs = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile())
+                throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed.");
+            String installedRootfs = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
+            if (!expectedRootfs.equals(installedRootfs))
+                throw new IllegalStateException("Rootfs release marker mismatch; refusing maintenance.");
+            requireBtrfs(guest);
+            appendLogLine(log, "APKARCHY_AGENT_ROOTFS_GUARD=passed bytes=" + guest.length() + " release_sha256=" + installedRootfs);
+
+            String backupId;
+            AgentDeploymentManifest manifest = null;
+            if (rollback) {
+                backupId = getSharedPreferences(PREFS, MODE_PRIVATE).getString("agent_backup_id", "");
+                if (!AgentDeploymentManifest.validBackupId(backupId))
+                    throw new IllegalStateException("No valid retained agent backup is recorded.");
+            } else {
+                manifest = AgentDeploymentManifest.read(getAssets().open(AgentDeploymentManifest.MANIFEST_ASSET),
+                        getAssets().open(AgentDeploymentManifest.BINARY_ASSET));
+                backupId = "agent-" + System.currentTimeMillis() + "-" + (SystemClock.elapsedRealtime() % 1000000L);
+                appendLogLine(log, "APKARCHY_AGENT_ASSET_VERIFIED=1 source_commit=" + manifest.sourceCommit + " sha256=" + manifest.sha256);
+            }
+
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
+                            "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-agent-maintenance.sh'\"",
+                            "systemd.run_success_action=poweroff", "systemd.run_failure_action=poweroff")));
+            if (!rollback) {
+                File stagedBinary = new File(command.hostfsDir, "apkarchy-debai-wl-agent");
+                try (FileOutputStream out = new FileOutputStream(stagedBinary, false)) {
+                    out.write(manifest.binaryBytes); out.getFD().sync();
+                }
+                if (!stagedBinary.setExecutable(true, false)) throw new IOException("Cannot mark staged agent executable.");
+                File stagedManifest = new File(command.hostfsDir, "apkarchy-debai-wl-agent.manifest");
+                try (FileOutputStream out = new FileOutputStream(stagedManifest, false)) {
+                    out.write(manifest.manifestBytes); out.getFD().sync();
+                }
+                appendLogLine(log, "APKARCHY_AGENT_STAGED=1 bytes=" + stagedBinary.length());
+            }
+            String script = AgentDeploymentManifest.maintenanceScript(rollback, backupId,
+                    rollback ? null : manifest.sha256, rollback ? null : manifest.sourceCommit);
+            File hostfsScript = new File(command.hostfsDir, "apkarchy-agent-maintenance.sh");
+            try (FileOutputStream out = new FileOutputStream(hostfsScript, false)) {
+                out.write(script.getBytes(StandardCharsets.UTF_8)); out.getFD().sync();
+            }
+            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_MODE=K5-systemd-mask");
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState(rollback ? "agent-rollback-running" : "agent-deploy-running");
+            final Process running = maintenance;
+            reader = new Thread(() -> {
+                try (InputStream input = running.getInputStream()) {
+                    byte[] buffer = new byte[4096]; int count;
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
+                } catch (IOException e) {
+                    if (running.isAlive()) appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_LOG_READ_FAILED=" + e);
+                }
+            }, "apkarchy-agent-maintenance-log");
+            reader.setDaemon(true); reader.start();
+
+            int exit = maintenance.waitFor(); // Wait for systemd poweroff; never kill a live maintenance guest.
+            if (reader != null) reader.join(3000L);
+            File resultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
+            String result = resultFile.isFile() ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
+            if (exit != 0) throw new IllegalStateException("Maintenance guest exited " + exit + ".");
+            if (!rollback && result.contains("result=deployed")) {
+                setPref("agent_backup_id", backupId);
+                setState("agent-deployed-awaiting-device-qualification");
+            } else if (rollback && result.contains("result=rolled-back")) {
+                setPref("agent_backup_id", "");
+                setState("agent-rolled-back");
+            } else if (!rollback && result.contains("result=already-current")) {
+                setState("agent-already-current");
+            } else throw new IllegalStateException("Guest did not confirm the requested agent operation.");
+            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_VERIFIED=1");
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_FAILED=" + e);
+            setState("agent-maintenance-failed");
+            Log.e(TAG, "Agent maintenance failed", e);
+        } finally {
+            if (reader != null && reader.isAlive()) reader.interrupt();
+            Process active = maintenance;
+            if (active != null && active.isAlive()) {
+                appendLogLine(log, "APKARCHY_AGENT_MAINTENANCE_STILL_RUNNING=1");
+            } else {
+                process = null;
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelfResult(startId);
+            }
         }
     }
 
