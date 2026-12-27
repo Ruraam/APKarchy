@@ -23,6 +23,7 @@ final class P4ProbeSupportDeployment {
              .append("[ -s \"$HOST/apkarchy-p4-probe-watch.service\" ] || exit 21\n")
              .append("if [ -e \"$SCRIPT\" ] && [ ! -e \"$BACKUP/watch.sh\" ]; then cp -a \"$SCRIPT\" \"$BACKUP/watch.sh\"; fi\n")
              .append("if [ -e \"$UNIT\" ] && [ ! -e \"$BACKUP/watch.service\" ]; then cp -a \"$UNIT\" \"$BACKUP/watch.service\"; fi\n")
+             .append("if [ -L \"$WANTS\" ] && [ ! -e \"$BACKUP/wants\" ]; then cp -a \"$WANTS\" \"$BACKUP/wants\"; fi\n")
              .append("install -m 0755 \"$HOST/apkarchy-p4-probe-watch.sh\" \"$SCRIPT.new\"\n")
              .append("install -m 0644 \"$HOST/apkarchy-p4-probe-watch.service\" \"$UNIT.new\"\n")
              .append("mv -f \"$SCRIPT.new\" \"$SCRIPT\"\n")
@@ -32,6 +33,7 @@ final class P4ProbeSupportDeployment {
              .append("printf 'result=installed\\n' > \"$RESULT\"\n");
         } else {
             s.append("rm -f \"$WANTS\"\n")
+             .append("if [ -L \"$BACKUP/wants\" ]; then cp -a \"$BACKUP/wants\" \"$WANTS\"; fi\n")
              .append("if [ -e \"$BACKUP/watch.sh\" ]; then cp -a \"$BACKUP/watch.sh\" \"$SCRIPT.restore\"; mv -f \"$SCRIPT.restore\" \"$SCRIPT\"; else rm -f \"$SCRIPT\"; fi\n")
              .append("if [ -e \"$BACKUP/watch.service\" ]; then cp -a \"$BACKUP/watch.service\" \"$UNIT.restore\"; mv -f \"$UNIT.restore\" \"$UNIT\"; else rm -f \"$UNIT\"; fi\n")
              .append("systemctl daemon-reload\n")
