@@ -1,2 +1,2 @@
 DebAI-Launcher impl/lot2-event-driven-release
-HEAD=b3aa7aa366aa4d2016f9da46801a0020eafe09f5
+HEAD=ec2c6c9c9914a3cae27d4a52d44f7e34ab462fda

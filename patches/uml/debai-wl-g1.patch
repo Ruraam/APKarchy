@@ -28,7 +28,7 @@ new file mode 100644
 index 000000000..000000000
 --- /dev/null
 +++ b/drivers/virtio/virtio_debai_wl.c
-@@ -0,0 +1,730 @@
+@@ -0,0 +1,775 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +#include <linux/device.h>
 +#include <linux/fs.h>
@@ -55,9 +55,12 @@ index 000000000..000000000
 +#define DEBWL_MAX_EVENTS 8
 +#define DEBWL_MAX_SLOT (64ULL << 20)
 +#define DEBWL_TIMEOUT HZ
++#define DEBWL_STATUS_SLOT 4
 +#define DEBWL_STATUS_EMPTY 7
 +#define DEBWL_STATUS_RELEASE_NOTIFY 8
++#define DEBWL_STATUS_RELEASE_TERMINAL 9
 +#define DEBWL_CMD_GET_CAPS 5
++#define DEBWL_RELEASE_QUEUE_LEN (DEBAI_WL_MAX_SLOTS * 2)
 +#define DEBWL_CAP_EVENT_RELEASE (1ULL << 0)
 +
 +struct debwl_sg {
@@ -105,6 +108,7 @@ index 000000000..000000000
 +	struct miscdevice misc;
 +	struct mutex ioctl_lock;
 +	spinlock_t lock;
++	spinlock_t event_lock;
 +	wait_queue_head_t wait;
 +	wait_queue_head_t release_wait;
 +	struct {
@@ -116,15 +120,13 @@ index 000000000..000000000
 +		u32 slot;
 +		u64 frame_seq;
 +		bool used;
-+	} releases[DEBAI_WL_MAX_SLOTS];
++	} releases[DEBWL_RELEASE_QUEUE_LEN];
 +	unsigned int release_head;
 +	unsigned int release_tail;
 +	unsigned int release_count;
-+	struct {
-+		u32 slot;
-+		u64 frame_seq;
-+		bool used;
-+	} overflow_release;
++	/* Held virtqueue notification buffer when the release queue is full. */
++	struct debwl_done *held_event;
++	unsigned int held_len;
 +	struct idr slots;
 +	unsigned long opened;
 +	u64 seq;
@@ -152,23 +154,50 @@ index 000000000..000000000
 +		kvfree(buf);
 +}
 +
-+static void debwl_event_done(struct virtqueue *vq)
++static void debwl_event_consume(struct virtqueue *vq)
 +{
 +	struct debwl *d = vq->vdev->priv;
 +	struct scatterlist sg;
 +	struct debwl_done *buf;
 +	unsigned int len;
-+	int posted = 0;
++	unsigned long flags;
++	bool wake_wait = false;
++	bool wake_release = false;
++	bool post_kick = false;
++	bool queue_full = false;
 +
-+	while ((buf = virtqueue_get_buf(vq, &len))) {
++	spin_lock_irqsave(&d->event_lock, flags);
++	for (;;) {
 +		bool matched = false;
 +		bool release_notify = false;
++		bool hold = false;
++		bool repost = true;
++		bool from_held = false;
 +		u64 expected_seq = 0;
 +		u64 stale_count = 0;
 +
 +		spin_lock(&d->lock);
++		buf = d->held_event;
++		if (buf) {
++			len = d->held_len;
++			if (d->release_count >= DEBWL_RELEASE_QUEUE_LEN) {
++				spin_unlock(&d->lock);
++				break;
++			}
++			d->held_event = NULL;
++			d->held_len = 0;
++			from_held = true;
++			spin_unlock(&d->lock);
++		} else {
++			spin_unlock(&d->lock);
++			buf = virtqueue_get_buf(vq, &len);
++			if (!buf)
++				break;
++		}
++
++		spin_lock(&d->lock);
 +		expected_seq = d->completion.expected_seq;
-+		if (len >= sizeof(*buf))
++		if (!from_held && len >= sizeof(*buf))
 +			d->stats.completions++;
 +		if (len >= sizeof(*buf) && buf->magic == DEBWL_DONE_MAGIC &&
 +		    buf->status == DEBWL_STATUS_RELEASE_NOTIFY && buf->seq == 0 &&
@@ -176,7 +205,7 @@ index 000000000..000000000
 +			unsigned int i;
 +			bool exists = false;
 +			for (i = 0; i < d->release_count; i++) {
-+				unsigned int idx = (d->release_head + i) % DEBAI_WL_MAX_SLOTS;
++				unsigned int idx = (d->release_head + i) % DEBWL_RELEASE_QUEUE_LEN;
 +				if (d->releases[idx].used &&
 +				    d->releases[idx].slot == buf->slot &&
 +				    d->releases[idx].frame_seq == buf->frame_seq) {
@@ -184,27 +213,27 @@ index 000000000..000000000
 +					break;
 +				}
 +			}
-+			if (!exists && d->overflow_release.used &&
-+			    d->overflow_release.slot == buf->slot &&
-+			    d->overflow_release.frame_seq == buf->frame_seq)
-+				exists = true;
-+			if (!exists && d->release_count < DEBAI_WL_MAX_SLOTS) {
++			if (!exists && d->release_count < DEBWL_RELEASE_QUEUE_LEN) {
 +				unsigned int tail = d->release_tail;
 +				d->releases[tail].slot = buf->slot;
 +				d->releases[tail].frame_seq = buf->frame_seq;
 +				d->releases[tail].used = true;
-+				d->release_tail = (tail + 1) % DEBAI_WL_MAX_SLOTS;
++				d->release_tail = (tail + 1) % DEBWL_RELEASE_QUEUE_LEN;
 +				d->release_count++;
 +				release_notify = true;
 +			} else if (!exists) {
-+				/* B4: queue full but notification valid - preserve event (no drop).
-+				 * Max unique pending <= DEBAI_WL_MAX_SLOTS by slot invariant, so
-+				 * overflow (1 entry) is sufficient when main queue is full. */
-+				WARN_ON_ONCE(d->overflow_release.used);
-+				d->overflow_release.slot = buf->slot;
-+				d->overflow_release.frame_seq = buf->frame_seq;
-+				d->overflow_release.used = true;
-+				release_notify = true;
++				/*
++				 * Queue full: never overwrite a pending release.
++				 * Keep this notification buffer out of the
++				 * virtqueue and stop consuming; remaining used
++				 * buffers stay queued.  DEQUEUE_RELEASE resumes
++				 * consumption after freeing an entry.
++				 */
++				d->held_event = buf;
++				d->held_len = len;
++				hold = true;
++				repost = false;
++				queue_full = true;
 +			}
 +		} else if (len >= sizeof(*buf) && !d->completion.done &&
 +		    debwl_completion_matches(buf, expected_seq)) {
@@ -215,28 +244,47 @@ index 000000000..000000000
 +			stale_count = ++d->stale_completions;
 +		}
 +		spin_unlock(&d->lock);
++
 +		if (matched)
-+			wake_up(&d->wait);
-+		else if (release_notify)
-+			wake_up(&d->release_wait);
-+		else if (len >= sizeof(*buf))
++			wake_wait = true;
++		if (release_notify)
++			wake_release = true;
++		if (!matched && !release_notify && !hold && len >= sizeof(*buf))
 +			dev_warn_ratelimited(&d->vdev->dev,
 +				"debai-wl: ignored stale completion count=%llu magic=%08x seq=%llu expected=%llu status=%u\n",
 +				(unsigned long long)stale_count, buf->magic,
 +				(unsigned long long)buf->seq,
 +				(unsigned long long)expected_seq, buf->status);
-+		else
++		else if (!matched && !release_notify && !hold)
 +			dev_warn_ratelimited(&d->vdev->dev,
 +				"debai-wl: ignored short completion count=%llu len=%u\n",
 +				(unsigned long long)stale_count, len);
-+		sg_init_one(&sg, buf, sizeof(*buf));
-+		if (!virtqueue_add_inbuf(vq, &sg, 1, buf, GFP_ATOMIC))
-+			posted++;
-+		else
-+			kfree(buf);
++		if (hold)
++			break;
++		if (repost) {
++			sg_init_one(&sg, buf, sizeof(*buf));
++			if (!virtqueue_add_inbuf(vq, &sg, 1, buf, GFP_ATOMIC))
++				post_kick = true;
++			else
++				kfree(buf);
++		}
 +	}
-+	if (posted)
++	if (post_kick)
 +		virtqueue_kick(vq);
++	spin_unlock_irqrestore(&d->event_lock, flags);
++	if (queue_full)
++		dev_warn_ratelimited(&d->vdev->dev,
++			"debai-wl: release queue full (%u), holding notification\n",
++			DEBWL_RELEASE_QUEUE_LEN);
++	if (wake_wait)
++		wake_up(&d->wait);
++	if (wake_release)
++		wake_up(&d->release_wait);
++}
++
++static void debwl_event_done(struct virtqueue *vq)
++{
++	debwl_event_consume(vq);
 +}
 +
 +static struct debwl *debwl_of(struct file *file)
@@ -361,7 +409,7 @@ index 000000000..000000000
 +
 +	poll_wait(file, &d->release_wait, wait);
 +	spin_lock(&d->lock);
-+	if (d->release_count > 0 || d->overflow_release.used)
++	if (d->release_count > 0 || d->held_event)
 +		mask |= EPOLLIN | EPOLLRDNORM;
 +	if (d->removed || d->failed)
 +		mask |= EPOLLHUP;
@@ -526,8 +574,21 @@ index 000000000..000000000
 +		hdr.slot = release.slot;
 +		hdr.seed = release.frame_seq;
 +		ret = debwl_send_locked(d, &hdr, NULL, 0, &done, &latency);
-+		if (!ret && done.status != 0)
-+			ret = -ESTALE;
++		if (!ret) {
++			switch (done.status) {
++			case 0:
++				break;
++			case DEBWL_STATUS_RELEASE_TERMINAL:
++				ret = -EALREADY;
++				break;
++			case DEBWL_STATUS_SLOT:
++				ret = -ESTALE;
++				break;
++			default:
++				ret = -EPROTO;
++				break;
++			}
++		}
 +		mutex_unlock(&d->ioctl_lock);
 +		return ret;
 +
@@ -560,7 +621,6 @@ index 000000000..000000000
 +	case DEBAI_WL_IOC_DEQUEUE_RELEASE: {
 +		struct debai_wl_release rel;
 +		bool found = false;
-+		bool from_overflow = false;
 +
 +		spin_lock(&d->lock);
 +		if (d->release_count > 0) {
@@ -569,12 +629,6 @@ index 000000000..000000000
 +			rel.frame_seq = d->releases[head].frame_seq;
 +			rel.pad = 0;
 +			found = true;
-+		} else if (d->overflow_release.used) {
-+			rel.slot = d->overflow_release.slot;
-+			rel.frame_seq = d->overflow_release.frame_seq;
-+			rel.pad = 0;
-+			found = true;
-+			from_overflow = true;
 +		}
 +		spin_unlock(&d->lock);
 +		if (!found)
@@ -583,36 +637,23 @@ index 000000000..000000000
 +			return -EFAULT;
 +		/* Remove only after successful copy to userspace. */
 +		spin_lock(&d->lock);
-+		if (from_overflow) {
-+			if (d->overflow_release.used &&
-+			    d->overflow_release.slot == rel.slot &&
-+			    d->overflow_release.frame_seq == rel.frame_seq) {
-+				d->overflow_release.used = false;
-+			}
-+		} else if (d->release_count > 0) {
++		if (d->release_count > 0) {
 +			unsigned int head = d->release_head;
 +			if (d->releases[head].used &&
 +			    d->releases[head].slot == rel.slot &&
 +			    d->releases[head].frame_seq == rel.frame_seq) {
 +				d->releases[head].used = false;
-+				d->release_head = (head + 1) % DEBAI_WL_MAX_SLOTS;
++				d->release_head = (head + 1) % DEBWL_RELEASE_QUEUE_LEN;
 +				d->release_count--;
 +			}
 +		}
-+		/* Promote overflow into main queue when there is space. */
-+		if (d->overflow_release.used && d->release_count < DEBAI_WL_MAX_SLOTS) {
-+			unsigned int tail = d->release_tail;
-+			d->releases[tail].slot = d->overflow_release.slot;
-+			d->releases[tail].frame_seq = d->overflow_release.frame_seq;
-+			d->releases[tail].used = true;
-+			d->release_tail = (tail + 1) % DEBAI_WL_MAX_SLOTS;
-+			d->release_count++;
-+			d->overflow_release.used = false;
-+		}
 +		spin_unlock(&d->lock);
++		/* Resume event processing: retries a held buffer and drains
++		 * any used event virtqueue buffers left pending at saturation. */
++		if (d->event)
++			debwl_event_consume(d->event);
 +		return 0;
 +	}
-+
 +	case DEBAI_WL_IOC_STATS:
 +		mutex_lock(&d->ioctl_lock);
 +		memcpy(&stats, &d->stats, sizeof(stats));
@@ -653,6 +694,7 @@ index 000000000..000000000
 +	.release = debwl_release,
 +	.unlocked_ioctl = debwl_ioctl,
 +	.mmap = debwl_mmap,
++	.poll = debwl_poll,
 +	.llseek = noop_llseek,
 +};
 +
@@ -674,6 +716,7 @@ index 000000000..000000000
 +	d->vdev = vdev;
 +	mutex_init(&d->ioctl_lock);
 +	spin_lock_init(&d->lock);
++	spin_lock_init(&d->event_lock);
 +	init_waitqueue_head(&d->wait);
 +	init_waitqueue_head(&d->release_wait);
 +	idr_init(&d->slots);
@@ -732,6 +775,8 @@ index 000000000..000000000
 +	d->removed = true;
 +	misc_deregister(&d->misc);
 +	virtio_break_device(vdev);
++	kfree(d->held_event);
++	d->held_event = NULL;
 +	mutex_lock(&d->ioctl_lock);
 +	idr_for_each_entry(&d->slots, slot, id)
 +		debwl_free_slot(d, slot);
