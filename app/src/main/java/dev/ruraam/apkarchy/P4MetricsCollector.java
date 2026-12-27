@@ -289,6 +289,8 @@ final class P4MetricsCollector {
                 + " presenter_received=" + bridgePresenterReceived.sum()
                 + " released_without_surface=" + bridgeReleasedWithoutSurface.sum()
                 + " bridge_invalid=" + bridgeInvalid.sum()
+                + " bridge_validation_unresolved=" + Math.max(0L, bridgeSlotsReceived.sum() - bridgeValidated.sum() - bridgeInvalid.sum())
+                + " validated_disposition_unresolved=" + Math.max(0L, bridgeValidated.sum() - bridgePresenterReceived.sum() - bridgeReleasedWithoutSurface.sum())
                 + " guest_slots_acquired=" + guestSlotsAcquired.sum()
                 + " guest_slots_released=" + guestSlotsReleased.sum()
                 + " guest_slot_release_failures=" + guestSlotReleaseFailures.sum()
