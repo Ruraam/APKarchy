@@ -239,6 +239,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 if (frame == null) continue;
                 try {
                     int status;
+                    long presentDurationNanos;
                     synchronized (presentationLock) {
                         if (closed || !guestFramesEnabled || frame.generation != presenterGeneration) {
                             String reason = closed ? closeDropReason
@@ -252,7 +253,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                         long presentStartedNanos = System.nanoTime();
                         status = nativePresent(nativeHandle, frame.pixels,
                                 frame.width, frame.height, frame.stride);
-                        long presentDurationNanos = System.nanoTime() - presentStartedNanos;
+                        presentDurationNanos = System.nanoTime() - presentStartedNanos;
                     }
                     if (status == 0) {
                         metrics.presentedClean(presentDurationNanos);
@@ -294,6 +295,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         } finally {
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
+                metrics.dropped(closeDropReason);
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                         + " generation=" + frame.generation + " reason=" + closeDropReason);
                 recycle(frame.pixels);
@@ -329,6 +331,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         synchronized (queueLock) {
             StagedFrame frame;
             while ((frame = pending.poll()) != null) {
+                metrics.dropped("uml-guest-stopped");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                         + " generation=" + frame.generation + " reason=uml-guest-stopped");
                 recycle(frame.pixels);
@@ -386,6 +389,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         }
         synchronized (poolLock) {
             pool.clear();
+            for (int i = 0; i < allocatedBuffers; i++) metrics.stagingDiscarded();
             allocatedBuffers = 0;
         }
         presentationThread.interrupt();
