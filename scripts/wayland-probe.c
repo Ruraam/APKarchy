@@ -90,7 +90,7 @@ static void log_completed_frames(const uint32_t *buffer_ids, const unsigned *seq
                                   int *released, int *callbacks_done, int *in_flight) {
     for (unsigned i = 0; i < PROBE_BUFFERS; i++) {
         if (in_flight[i] && released[i] && callbacks_done[i]) {
-            fprintf(stderr, "APKARCHY_WL_PROBE_FRAME_DONE seq=%u buffer=%u callback=done buffer_release=1\\n",
+            fprintf(stderr, "APKARCHY_WL_PROBE_FRAME_DONE seq=%u buffer=%u callback=done buffer_release=1\n",
                     sequences[i], buffer_ids[i]);
             in_flight[i] = 0;
         }
