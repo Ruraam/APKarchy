@@ -36,6 +36,7 @@ import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -57,6 +58,12 @@ public final class UmlService extends Service {
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
+    private final P4CampaignCloseController p4CampaignClose = new P4CampaignCloseController();
+    private final ScheduledExecutorService p4CloseExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "apkarchy-p4-campaign-close");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final AtomicLong guestSessionEpochSequence = new AtomicLong();
     private final AtomicLong p4CampaignSequence = new AtomicLong();
     private volatile long activeGuestSessionEpoch;
@@ -105,6 +112,7 @@ public final class UmlService extends Service {
                 + "-" + p4CampaignSequence.incrementAndGet();
         if (snapshot != null) snapshot.presenter.beginP4Campaign(id, epoch);
         else p4Metrics.beginCampaign(id, epoch);
+        p4CampaignClose.begin(id);
         logPresentation(p4Metrics.snapshot("campaign-begin"));
         return id;
     }
@@ -123,17 +131,47 @@ public final class UmlService extends Service {
     public void endP4Campaign() {
         if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 campaigns are debug-only");
         if (!p4Metrics.collecting()) throw new IllegalStateException("No active P4 campaign");
+        if (!p4CampaignClose.requestClose()) {
+            throw new IllegalStateException("P4 campaign close is already pending");
+        }
         p4Metrics.closeCampaignWindow(p4Metrics.lastTransportSequence());
-        if (p4Metrics.guestSlotsInFlight() != 0L) {
-            throw new IllegalStateException("Campaign input closed; wait for all guest slots to be released, then end P4 again");
+        final String campaign = p4CampaignClose.campaignId();
+        final long requestedAt = SystemClock.elapsedRealtime();
+        logPresentation("APKARCHY_P4_CAMPAIGN_CLOSE_REQUESTED campaign=" + campaign
+                + " transport_last=" + p4Metrics.lastTransportSequence());
+        p4CloseExecutor.execute(() -> pollP4CampaignClose(campaign, requestedAt));
+    }
+
+    private void pollP4CampaignClose(String campaign, long requestedAt) {
+        try {
+            if (!p4Metrics.collecting() || !campaign.equals(p4CampaignClose.campaignId())) return;
+            PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                    presenterLifecycle.snapshot();
+            boolean presenterDrained = snapshot == null || snapshot.presenter.isDrained();
+            long inFlight = p4Metrics.guestSlotsInFlight();
+            if (inFlight == 0L && presenterDrained) {
+                p4Metrics.finishCampaign();
+                p4CampaignClose.finished();
+                logPresentation("APKARCHY_P4_CAMPAIGN_END campaign=" + campaign + " state=finished");
+                logPresentation(p4Metrics.snapshot("campaign-end"));
+                return;
+            }
+            long elapsed = SystemClock.elapsedRealtime() - requestedAt;
+            if (elapsed >= 30000L) {
+                p4CampaignClose.failed();
+                logPresentation("APKARCHY_P4_CAMPAIGN_END_ERROR campaign=" + campaign
+                        + " state=failed reason=drain-timeout elapsed_ms=" + elapsed
+                        + " guest_slots_in_flight=" + inFlight
+                        + " presenter_drained=" + presenterDrained);
+                return;
+            }
+            p4CloseExecutor.schedule(() -> pollP4CampaignClose(campaign, requestedAt),
+                    100L, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            try { p4CampaignClose.failed(); } catch (RuntimeException ignored) {}
+            logPresentation("APKARCHY_P4_CAMPAIGN_END_ERROR campaign=" + campaign
+                    + " state=failed reason=exception detail=" + e);
         }
-        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
-                presenterLifecycle.snapshot();
-        if (snapshot != null && !snapshot.presenter.isDrained()) {
-            throw new IllegalStateException("Campaign input closed; wait for the Presenter queue and native post to drain, then end P4 again");
-        }
-        p4Metrics.finishCampaign();
-        logPresentation(p4Metrics.snapshot("campaign-end"));
     }
 
     public interface PresentationListener {
@@ -1646,6 +1684,7 @@ public final class UmlService extends Service {
             appendLogLine(logFile(), "APKARCHY_SERVICE_DESTROY pid=" + safePid(current));
             current.destroy();
         }
+        p4CloseExecutor.shutdownNow();
         worker.shutdownNow();
         super.onDestroy();
     }
