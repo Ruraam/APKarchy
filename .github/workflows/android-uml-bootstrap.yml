@@ -178,6 +178,9 @@ jobs:
           for symbol in VIRTIO_ID_DEBAI_WL DEBAI_WL_VERSION DEBAI_WL_VERSION_EVENT DEBAI_WL_MAX_SLOTS DEBAI_WL_SLOT_STRIDE DEBAI_WL_CAP_EVENT_RELEASE DEBAI_WL_IOC_CREATE DEBAI_WL_IOC_DESTROY DEBAI_WL_IOC_SEND DEBAI_WL_IOC_STATS DEBAI_WL_IOC_WAIT_RELEASE DEBAI_WL_IOC_ACK_RELEASE DEBAI_WL_IOC_GET_CAPS DEBAI_WL_IOC_DEQUEUE_RELEASE; do
             grep -Fq "$symbol" include/uapi/linux/debai_wl.h
           done
+          for structure in debai_wl_slot debai_wl_send debai_wl_release debai_wl_stats debai_wl_caps; do
+            grep -Fq "struct $structure" include/uapi/linux/debai_wl.h
+          done
           # v3 event-driven debai-wl driver comes from the pinned DebAI patch (applied by variant script).
           grep -Fq 'DEBWL_VERSION_EVENT 3' drivers/virtio/virtio_debai_wl.c
           grep -Fq 'DEBAI_WL_IOC_GET_CAPS' include/uapi/linux/debai_wl.h
