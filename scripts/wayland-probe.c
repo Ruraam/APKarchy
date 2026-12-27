@@ -225,45 +225,77 @@ int main(int argc, char **argv) {
     void *mapping = NULL;
     int shm_fd = make_shm(&mapping);
     if (shm_fd < 0) { perror("memfd/mmap"); close(fd); return 1; }
-    uint8_t pool[8]; put32(pool, 6); put32(pool + 4, FRAME_BYTES);
+    uint8_t pool[8]; put32(pool, 6); put32(pool + 4, PROBE_BYTES);
     if (send_request(fd, 4, 0, pool, sizeof(pool), shm_fd) < 0
             || sync_roundtrip(fd, 91, timeout_ms) < 0) {
-        perror("create_pool/sync"); munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1;
+        perror("create_pool/sync"); munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
     }
-    uint8_t buffer[24]; put32(buffer, 7); put32(buffer + 4, 0); put32(buffer + 8, WIDTH);
-    put32(buffer + 12, HEIGHT); put32(buffer + 16, STRIDE); put32(buffer + 20, 1); /* XRGB8888 */
-    if (send_request(fd, 6, 0, buffer, sizeof(buffer), -1) < 0) { perror("create_buffer"); munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1; }
-    fprintf(stderr, "APKARCHY_WL_PROBE_SURFACE id=5 buffer=7 size=%ux%u\n", WIDTH, HEIGHT);
+    uint32_t buffer_ids[PROBE_BUFFERS], callback_ids[PROBE_BUFFERS];
+    int released[PROBE_BUFFERS] = {0}, callbacks_done[PROBE_BUFFERS] = {0};
+    for (unsigned i = 0; i < PROBE_BUFFERS; i++) {
+        uint8_t buffer[24];
+        buffer_ids[i] = 7u + i;
+        put32(buffer, buffer_ids[i]); put32(buffer + 4, i * FRAME_BYTES);
+        put32(buffer + 8, WIDTH); put32(buffer + 12, HEIGHT);
+        put32(buffer + 16, STRIDE); put32(buffer + 20, 1); /* XRGB8888 */
+        if (send_request(fd, 6, 0, buffer, sizeof(buffer), -1) < 0) {
+            perror("create_buffer"); munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
+        }
+    }
+    if (sync_roundtrip(fd, 92, timeout_ms) < 0) {
+        perror("create_buffers/sync"); munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
+    }
+    fprintf(stderr, "APKARCHY_WL_PROBE_SURFACE id=5 buffers=3 size=%ux%u\n", WIDTH, HEIGHT);
 
     for (unsigned frame = 1; frame <= frames; frame++) {
-        uint32_t *pixels = mapping;
-        pixels[(frame % HEIGHT) * WIDTH + (frame % WIDTH)] ^= 0x00ffffffu;
-        uint8_t attach[12]; put32(attach, 7); put32(attach + 4, 0); put32(attach + 8, 0);
+        unsigned slot = (frame - 1u) % PROBE_BUFFERS;
+        if (frame > PROBE_BUFFERS && (!released[slot] || !callbacks_done[slot])) {
+            if (wait_frame_events(fd, buffer_ids, callback_ids, released,
+                                  callbacks_done, slot, timeout_ms) < 0) {
+                fprintf(stderr, "APKARCHY_WL_PROBE_FAIL reuse_wait seq=%u slot=%u\n", frame, slot);
+                munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
+            }
+        }
+        void *pixels = (uint8_t *)mapping + slot * FRAME_BYTES;
+        fill_pattern(pixels, frame);
+        callback_ids[slot] = 100u + frame;
+        released[slot] = 0;
+        callbacks_done[slot] = 0;
+        uint8_t attach[12]; put32(attach, buffer_ids[slot]); put32(attach + 4, 0); put32(attach + 8, 0);
         uint8_t damage[16]; put32(damage, 0); put32(damage + 4, 0); put32(damage + 8, WIDTH); put32(damage + 12, HEIGHT);
-        uint8_t callback[4]; put32(callback, 100u + frame);
+        uint8_t callback[4]; put32(callback, callback_ids[slot]);
         if (send_request(fd, 5, 1, attach, sizeof(attach), -1) < 0
                 || send_request(fd, 5, 2, damage, sizeof(damage), -1) < 0
                 || send_request(fd, 5, 3, callback, sizeof(callback), -1) < 0
                 || send_request(fd, 5, 6, NULL, 0, -1) < 0) {
-            perror("surface commit"); munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1;
+            perror("surface commit"); munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
         }
-        int released = 0, callback_done = 0;
-        if (wait_frame_events(fd, 7, 100u + frame, &released, &callback_done, timeout_ms) < 0) {
-            fprintf(stderr, "APKARCHY_WL_PROBE_FAIL frame=%u release=%d callback=%d\n", frame, released, callback_done);
-            munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1;
+        fprintf(stderr, "APKARCHY_P4_PROBE_FRAME seq=%u buffer=%u pattern=sequence\n", frame, buffer_ids[slot]);
+        fprintf(stderr, "APKARCHY_WL_PROBE_FRAME frame=%u commit=1 buffer=%u rotating=3\n",
+                frame, buffer_ids[slot]);
+    }
+    for (unsigned slot = 0; slot < PROBE_BUFFERS; slot++) {
+        if (!released[slot] || !callbacks_done[slot]) {
+            if (wait_frame_events(fd, buffer_ids, callback_ids, released,
+                                  callbacks_done, slot, timeout_ms) < 0) {
+                fprintf(stderr, "APKARCHY_WL_PROBE_FAIL drain slot=%u release=%d callback=%d\n",
+                        slot, released[slot], callbacks_done[slot]);
+                munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
+            }
         }
-        fprintf(stderr, "APKARCHY_WL_PROBE_FRAME frame=%u commit=1 callback=done buffer_release=1\n", frame);
     }
 
-    /* Destroy live protocol objects with their own interface opcodes. */
-    if (send_request(fd, 7, 0, NULL, 0, -1) < 0  /* wl_buffer.destroy */
-            || send_request(fd, 6, 1, NULL, 0, -1) < 0 /* wl_shm_pool.destroy */
-            || send_request(fd, 5, 0, NULL, 0, -1) < 0 /* wl_surface.destroy */
-            || sync_roundtrip(fd, 92, timeout_ms) < 0) {
+    /* Destroy all rotating buffers and their pool/surface. */
+    int cleanup_failed = 0;
+    for (unsigned i = 0; i < PROBE_BUFFERS; i++)
+        if (send_request(fd, buffer_ids[i], 0, NULL, 0, -1) < 0) cleanup_failed = 1;
+    if (cleanup_failed || send_request(fd, 6, 1, NULL, 0, -1) < 0
+            || send_request(fd, 5, 0, NULL, 0, -1) < 0
+            || sync_roundtrip(fd, 93, timeout_ms) < 0) {
         fprintf(stderr, "APKARCHY_WL_PROBE_FAIL cleanup-sync\n");
-        munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd); return 1;
+        munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
     }
-    munmap(mapping, FRAME_BYTES); close(shm_fd); close(fd);
-    fprintf(stderr, "APKARCHY_WL_PROBE_PASS frames=%u clean_disconnect=1\n", frames);
+    munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd);
+    fprintf(stderr, "APKARCHY_WL_PROBE_PASS frames=%u buffers=3 clean_disconnect=1\n", frames);
     return 0;
 }
