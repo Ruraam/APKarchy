@@ -58,3 +58,9 @@ Rootfs de Rom 19 793 969 152 octets intouché. Périmètre borné au transport r
 Branches et HEAD exacts par dépôt, diff net, compilations et tests réellement
 exécutés avec résultats, reproduction avant/après, limites restantes,
 ce que la qualification Iceman devra prouver avant D/E.
+
+## Règle de Rom ajoutée le 2026-12-27 au soir
+
+Ne rien garder uniquement en local : chaque branche de travail, document et rapport
+du lot 2 est commité et poussé sur GitHub dans sa branche isolée dès sa production,
+hashes rapportés. Aucun travail seulement sur la machine de SubQ.
