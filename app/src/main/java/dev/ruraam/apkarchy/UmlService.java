@@ -1099,8 +1099,11 @@ public final class UmlService extends Service {
                         int exitCode = timedOutProcess.waitFor();
                         String finalResult = timedOutResult.isFile()
                                 ? new String(Files.readAllBytes(timedOutResult.toPath()), StandardCharsets.UTF_8) : "";
+                        String markerAfter = new String(Files.readAllBytes(digestFile.toPath()),
+                                StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
                         if (exitCode == 0 && finalResult.contains(wantedResult)
-                                && timedOutGuest.length() == rootfsBytesBefore) {
+                                && timedOutGuest.length() == rootfsBytesBefore
+                                && installed.equals(markerAfter)) {
                             requireBtrfs(timedOutGuest);
                             appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_RESULT=" + wantedResult
                                     + " observed_after_timeout=true");
@@ -1138,6 +1141,11 @@ public final class UmlService extends Service {
             }
             if (guest.length() != rootfsBytesBefore) {
                 throw new IllegalStateException("Rootfs image size changed during P4 probe maintenance");
+            }
+            String markerAfter = new String(Files.readAllBytes(digestFile.toPath()),
+                    StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
+            if (!installed.equals(markerAfter)) {
+                throw new IllegalStateException("Rootfs release marker changed during P4 probe maintenance");
             }
             requireBtrfs(guest);
             appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_RESULT=" + expectedResult);
