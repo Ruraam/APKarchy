@@ -65,3 +65,13 @@ ChatGPT : code. Muse : architecture, vérification, mandats.
 
 Par étape : verdict, preuves brutes (marqueurs, lignes de log, tailles, SHA),
 écarts au protocole, état final. Lignes campaign-end D et E intégrales si exécutés.
+
+## Clarification digest du 2026-12-27 après arrêt Iceman
+
+Iceman a correctement arrêté : l'APK extrait fait 5 836 435 octets, SHA-256
+`7edc91c2f3b9a8329d47cb236b7a3fca98d69feb7973f0e5cac4e2b7e351707e`, conforme au
+`apkarchy-debug.apk.sha256` interne à l'artefact. Le digest `8ce10e4b…` et la taille
+5 729 719 du mandat sont ceux de l'archive zip de l'artefact GitHub, pas de l'APK
+extrait : ambiguïté du mandat, pas une non-conformité. Reprise autorisée :
+vérifier le digest de l'archive téléchargée si disponible, sinon le SHA interne
+`7edc91c2…` de l'APK, puis poursuivre la séquence à l'étape installation.
