@@ -66,6 +66,7 @@ final class P4MetricsCollector {
         final long guestSessionEpoch;
         final long firstTransportSequence;
         volatile long lastTransportSequence;
+        volatile boolean windowClosed;
         Campaign(String id, long epoch, long firstSequence) {
             this.id = id;
             this.guestSessionEpoch = epoch;
@@ -92,10 +93,17 @@ final class P4MetricsCollector {
         }
     }
 
-    void endCampaign(long lastTransportSequence) {
+    void closeCampaignWindow(long lastTransportSequence) {
         if (!enabled) return;
         Campaign current = campaign;
-        if (current != null) current.lastTransportSequence = lastTransportSequence;
+        if (current != null && !current.windowClosed) {
+            current.lastTransportSequence = lastTransportSequence;
+            current.windowClosed = true;
+        }
+    }
+
+    void finishCampaign() {
+        if (!enabled) return;
         collecting = false;
     }
 
