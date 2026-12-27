@@ -385,7 +385,7 @@ public final class UmlService extends Service {
                         long generation = snapshot == null
                                 ? presenterLifecycle.publishedGeneration() : snapshot.generation;
                         if (presenter == null) {
-                            p4Metrics.bridgeReleasedWithoutSurface();
+                            p4Metrics.bridgeReleasedWithoutSurface(frame.frameSequence);
                             appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                     + frame.layout.slotId + " seq=" + frame.frameSequence
                                     + " size=" + frame.layout.size
