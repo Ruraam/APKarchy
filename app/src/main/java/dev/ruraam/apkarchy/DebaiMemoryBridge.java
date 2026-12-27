@@ -67,7 +67,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                 releaseFailure = e;
             } finally {
                 lease.close();
-                metrics.guestSlotReleased(releasedSuccessfully);
+                metrics.guestSlotReleased(frameSequence, releasedSuccessfully);
             }
             if (releaseFailure != null) {
                 throw new IllegalStateException("DebAI slot release failed; slot remains unavailable", releaseFailure);
@@ -116,7 +116,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                                  long hash, long flags, long frameSequence) {
         metrics.bridgeSlotReceived(frameSequence);
         if (closed.get()) {
-            metrics.bridgeInvalid();
+            metrics.bridgeInvalid(frameSequence);
             releaseQuietly(id, frameSequence);
             return;
         }
@@ -126,7 +126,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
             reject(id, frameSequence, "slot is outside a unique registered guest-RAM region", false);
             return;
         }
-        metrics.guestSlotAcquired();
+        metrics.guestSlotAcquired(frameSequence);
         try {
             slots.execute(() -> processSlot(id, gpa, size, contiguous, hash, flags, frameSequence, lease));
         } catch (RejectedExecutionException e) {
@@ -156,13 +156,13 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                         + Long.toHexString(actualHash));
             }
             frame = new Frame(layout, frameSequence, lease, releaser, metrics);
-            metrics.bridgeValidated();
+            metrics.bridgeValidated(frameSequence);
             if (closed.get()) {
-                metrics.bridgeReleasedWithoutSurface();
+                metrics.bridgeReleasedWithoutSurface(frameSequence);
                 frame.close();
                 return;
             }
-            metrics.bridgePresenterReceived();
+            metrics.bridgePresenterReceived(frameSequence);
             listener.onFrame(frame);
             frame = null; // ownership transferred to the presenter
         } catch (Exception e) {
@@ -190,7 +190,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
         catch (RuntimeException e) {
             listener.onFailure("Cannot return rejected DebAI slot " + id
                     + " sequence " + frameSequence + ": " + e.getMessage());
-        } finally { metrics.guestSlotReleased(success); }
+        } finally { metrics.guestSlotReleased(frameSequence, success); }
     }
 
     private void releaseQuietly(long id, long frameSequence) {
