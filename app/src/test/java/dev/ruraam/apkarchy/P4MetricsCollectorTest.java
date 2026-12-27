@@ -53,6 +53,23 @@ public final class P4MetricsCollectorTest {
         assertTrue(report.contains("generation_histograms=3{"));
     }
 
+    @Test public void saturatedThreeBufferPoolIsBoundedAndDropsHaveReasons() {
+        P4MetricsCollector metrics = new P4MetricsCollector(true);
+        metrics.beginCampaign("p4-saturation", 2L);
+        for (long sequence = 1; sequence <= 4; sequence++) metrics.bridgeSlotReceived(sequence);
+        metrics.stagingAllocated();
+        metrics.stagingAllocated();
+        metrics.stagingAllocated();
+        metrics.stagingReused();
+        metrics.dropped(4L, "staging-pool-exhausted");
+        metrics.endCampaign(4L);
+        String report = metrics.snapshot("campaign-end");
+        assertTrue(report.contains("staging_allocations=3"));
+        assertTrue(report.contains("staging_peak=3"));
+        assertTrue(report.contains("dropped_by_reason=staging-pool-exhausted:1"));
+        assertTrue(report.contains("terminal_missing=3"));
+    }
+
     @Test public void generationHistogramsRemainBounded() {
         P4MetricsCollector metrics = new P4MetricsCollector(true);
         metrics.beginCampaign("p4-test-bounded", 1L);
