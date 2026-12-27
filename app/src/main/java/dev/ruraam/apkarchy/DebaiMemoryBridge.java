@@ -122,7 +122,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
         }
         DebaiMemoryMap.Lease lease = memory.acquire(gpa, size);
         if (lease == null) {
-            metrics.bridgeInvalid();
+            metrics.bridgeInvalid(frameSequence);
             reject(id, frameSequence, "slot is outside a unique registered guest-RAM region", false);
             return;
         }
