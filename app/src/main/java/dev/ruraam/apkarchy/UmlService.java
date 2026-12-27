@@ -58,6 +58,7 @@ public final class UmlService extends Service {
     private volatile Process process;
     private volatile boolean guestStartPending;
     private volatile boolean agentMaintenancePending;
+    private volatile boolean maintenanceProcessProtected;
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
@@ -1067,6 +1068,43 @@ public final class UmlService extends Service {
             if (!exited) {
                 appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_TIMEOUT=240s process_retained=true");
                 setState("p4-probe-support-maintenance-unknown");
+                maintenanceProcessProtected = true;
+                final Process timedOutProcess = maintenance;
+                final File timedOutGuest = guest;
+                final File timedOutResult = new File(command.hostfsDir, "apkarchy-p4-probe-maintenance.result");
+                final String wantedResult = rollback ? "result=rolled-back" : "result=installed";
+                Thread monitor = new Thread(() -> {
+                    try {
+                        int exitCode = timedOutProcess.waitFor();
+                        if (reader != null) reader.join(3000L);
+                        String finalResult = timedOutResult.isFile()
+                                ? new String(Files.readAllBytes(timedOutResult.toPath()), StandardCharsets.UTF_8) : "";
+                        if (exitCode == 0 && finalResult.contains(wantedResult)
+                                && timedOutGuest.length() == rootfsBytesBefore) {
+                            requireBtrfs(timedOutGuest);
+                            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_RESULT=" + wantedResult
+                                    + " observed_after_timeout=true");
+                            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_SIZE_UNCHANGED=" + rootfsBytesBefore);
+                            setState(rollback ? "p4-probe-support-rolled-back" : "p4-probe-support-installed");
+                        } else {
+                            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_UNCONFIRMED exit="
+                                    + exitCode + " result=" + finalResult.trim()
+                                    + " rootfs_bytes=" + timedOutGuest.length());
+                            setState("p4-probe-support-maintenance-unconfirmed");
+                        }
+                    } catch (Exception monitorError) {
+                        appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_MONITOR_FAILED=" + monitorError);
+                        setState("p4-probe-support-maintenance-unconfirmed");
+                    } finally {
+                        process = null;
+                        maintenanceProcessProtected = false;
+                        agentMaintenancePending = false;
+                        stopForeground(STOP_FOREGROUND_REMOVE);
+                        stopSelfResult(startId);
+                    }
+                }, "apkarchy-p4-probe-maintenance-monitor");
+                monitor.setDaemon(true);
+                monitor.start();
                 return; // Never terminate a guest that may still be modifying the Btrfs image.
             }
             if (reader != null) reader.join(3000L);
@@ -1953,7 +1991,7 @@ public final class UmlService extends Service {
         closeGuestConsole("service-destroyed");
         closeDebaiTransport();
         Process current = process;
-        if (current != null && current.isAlive()) {
+        if (current != null && current.isAlive() && !maintenanceProcessProtected) {
             appendLogLine(logFile(), "APKARCHY_SERVICE_DESTROY pid=" + safePid(current));
             current.destroy();
         }
