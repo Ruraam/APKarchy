@@ -106,6 +106,9 @@ public final class UmlService extends Service {
 
     public void endP4Campaign() {
         if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 campaigns are debug-only");
+        if (p4Metrics.guestSlotsInFlight() != 0L) {
+            throw new IllegalStateException("Wait for all campaign guest slots to be released before ending P4");
+        }
         p4Metrics.endCampaign(p4Metrics.lastTransportSequence());
         logPresentation(p4Metrics.snapshot("campaign-end"));
     }
