@@ -20,13 +20,13 @@ concurrency:
 
 jobs:
   build-guest:
-    if: github.ref != 'refs/heads/fix/apk-rootfs-patch-button'
+    if: github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation'
     permissions:
       contents: write
     uses: ./.github/workflows/build-arch-guest.yml
 
   build-uml-apk:
-    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button')
+    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation')
     needs: build-guest
     permissions:
       contents: read
@@ -44,7 +44,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
