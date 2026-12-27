@@ -54,10 +54,14 @@ final class P4MetricsCollector {
     private final AtomicLong guestSlotsPeak = new AtomicLong();
     private final long[] copyHistogram = new long[HISTOGRAM_BUCKETS];
     private final long[] presentHistogram = new long[HISTOGRAM_BUCKETS];
+    private long copySamples, copyMinNanos = Long.MAX_VALUE, copyMaxNanos;
+    private long presentSamples, presentMinNanos = Long.MAX_VALUE, presentMaxNanos;
     private static final int MAX_GENERATION_BUCKETS = 32;
     private static final class GenerationHistogram {
         final long[] copy = new long[HISTOGRAM_BUCKETS];
         final long[] present = new long[HISTOGRAM_BUCKETS];
+        long copySamples, copyMinNanos = Long.MAX_VALUE, copyMaxNanos;
+        long presentSamples, presentMinNanos = Long.MAX_VALUE, presentMaxNanos;
     }
     private final LinkedHashMap<Long, GenerationHistogram> generationHistograms = new LinkedHashMap<>();
 
@@ -173,29 +177,25 @@ final class P4MetricsCollector {
     void copied(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         presenterCopied.increment();
-        record(copyHistogram, nanos);
-        synchronized (this) { generationHistogram(generation).copy[bucket(nanos)]++; }
+        recordCopy(generation, nanos);
     }
     void copyFailed(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         copyFailed.increment();
         recordTerminal(sequence, "copy-failed");
-        record(copyHistogram, nanos);
-        synchronized (this) { generationHistogram(generation).copy[bucket(nanos)]++; }
+        recordCopy(generation, nanos);
     }
     void presentedClean(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         presentedClean.increment();
         recordTerminal(sequence, "presented-clean");
-        record(presentHistogram, nanos);
-        synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
+        recordPresent(generation, nanos);
     }
     void presentedFallback(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
         presentedFallback.increment();
         recordTerminal(sequence, "presented-fallback");
-        record(presentHistogram, nanos);
-        synchronized (this) { generationHistogram(generation).present[bucket(nanos)]++; }
+        recordPresent(generation, nanos);
     }
     void postFailed(long sequence, long generation, long nanos) {
         if (!tracksSequence(sequence)) return;
@@ -233,9 +233,32 @@ final class P4MetricsCollector {
         while (!peak.compareAndSet(old, value));
     }
 
-    private synchronized void record(long[] histogram, long nanos) {
+    private synchronized void recordCopy(long generation, long nanos) {
         if (nanos < 0) return;
-        histogram[bucket(nanos)]++;
+        int index = bucket(nanos);
+        copyHistogram[index]++;
+        copySamples++;
+        copyMinNanos = Math.min(copyMinNanos, nanos);
+        copyMaxNanos = Math.max(copyMaxNanos, nanos);
+        GenerationHistogram g = generationHistogram(generation);
+        g.copy[index]++;
+        g.copySamples++;
+        g.copyMinNanos = Math.min(g.copyMinNanos, nanos);
+        g.copyMaxNanos = Math.max(g.copyMaxNanos, nanos);
+    }
+
+    private synchronized void recordPresent(long generation, long nanos) {
+        if (nanos < 0) return;
+        int index = bucket(nanos);
+        presentHistogram[index]++;
+        presentSamples++;
+        presentMinNanos = Math.min(presentMinNanos, nanos);
+        presentMaxNanos = Math.max(presentMaxNanos, nanos);
+        GenerationHistogram g = generationHistogram(generation);
+        g.present[index]++;
+        g.presentSamples++;
+        g.presentMinNanos = Math.min(g.presentMinNanos, nanos);
+        g.presentMaxNanos = Math.max(g.presentMaxNanos, nanos);
     }
 
     private static int bucket(long nanos) {
@@ -270,6 +293,8 @@ final class P4MetricsCollector {
         synchronized (this) {
             java.util.Arrays.fill(copyHistogram, 0L);
             java.util.Arrays.fill(presentHistogram, 0L);
+            copySamples = 0; copyMinNanos = Long.MAX_VALUE; copyMaxNanos = 0;
+            presentSamples = 0; presentMinNanos = Long.MAX_VALUE; presentMaxNanos = 0;
             generationHistograms.clear();
         }
     }
@@ -278,15 +303,21 @@ final class P4MetricsCollector {
         if (!enabled) return "APKARCHY_P4_METRICS disabled=true";
         Campaign c = campaign;
         long[] copy, present;
-        String byGeneration;
+        String byGeneration, copyDistribution, presentDistribution;
         synchronized (this) {
             copy = copyHistogram.clone(); present = presentHistogram.clone();
+            copyDistribution = distribution(copy, copySamples, copyMinNanos, copyMaxNanos);
+            presentDistribution = distribution(present, presentSamples, presentMinNanos, presentMaxNanos);
             StringBuilder generations = new StringBuilder();
             for (Map.Entry<Long, GenerationHistogram> entry : generationHistograms.entrySet()) {
                 if (generations.length() != 0) generations.append(';');
                 generations.append(entry.getKey()).append("{copy=")
-                        .append(encode(entry.getValue().copy)).append(";present=")
-                        .append(encode(entry.getValue().present)).append('}');
+                        .append(distribution(entry.getValue().copy, entry.getValue().copySamples,
+                                entry.getValue().copyMinNanos, entry.getValue().copyMaxNanos))
+                        .append(";present=")
+                        .append(distribution(entry.getValue().present, entry.getValue().presentSamples,
+                                entry.getValue().presentMinNanos, entry.getValue().presentMaxNanos))
+                        .append('}');
             }
             byGeneration = generations.length() == 0 ? "empty" : generations.toString();
         }
@@ -328,6 +359,8 @@ final class P4MetricsCollector {
                 + " fd_count=" + fd + " java_heap_used_bytes=" + javaBytes
                 + " process_rss_bytes=" + memory[0] + " process_data_bytes=" + memory[1]
                 + " process_vmsize_bytes=" + memory[2]
+                + " copy_distribution=" + copyDistribution
+                + " present_distribution=" + presentDistribution
                 + " copy_hist=" + encode(copy) + " present_hist=" + encode(present)
                 + " generation_histograms=" + byGeneration;
     }
@@ -375,6 +408,31 @@ final class P4MetricsCollector {
             out.append(entry.getKey()).append(':').append(entry.getValue().sum());
         }
         return out.toString();
+    }
+
+    private static String distribution(long[] histogram, long count, long min, long max) {
+        if (count == 0) return "n=0";
+        return "n=" + count + ";min_ns=" + min
+                + ";median_bucket=" + bucketRange(percentileBucket(histogram, count, 50))
+                + ";p95_bucket=" + bucketRange(percentileBucket(histogram, count, 95))
+                + ";max_ns=" + max;
+    }
+
+    private static int percentileBucket(long[] histogram, long count, int percentile) {
+        long target = Math.max(1L, (count * percentile + 99L) / 100L);
+        long cumulative = 0L;
+        for (int i = 0; i < histogram.length; i++) {
+            cumulative += histogram[i];
+            if (cumulative >= target) return i;
+        }
+        return histogram.length - 1;
+    }
+
+    private static String bucketRange(int bucket) {
+        if (bucket == 0) return "0..0";
+        long lower = 1L << (bucket - 1);
+        long upper = bucket >= 63 ? Long.MAX_VALUE : (1L << bucket) - 1L;
+        return lower + ".." + upper;
     }
 
     private static String encode(long[] values) {
