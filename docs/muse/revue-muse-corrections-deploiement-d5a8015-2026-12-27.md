@@ -38,3 +38,11 @@ Aucune autre modification. La CI, quand Rom l'autorisera, exécutera compilation
 
 Corrections des trois réserves conformes, mais intégration CI bloquée par le fragment
 dupliqué. Correction minimale sur la branche isolée, puis relecture, puis décision CI de Rom.
+
+## Correction du fragment dupliqué (2026-12-27)
+
+ChatGPT a supprimé le fragment orphelin : nouveau HEAD
+`72bcfde972a46bb0e56b3924c1e0e8f9a8c7c6aa`, un commit, un fichier,
+0 ajout / 28 suppressions. Vérifié par Muse : fichier de 155 lignes,
+terminé sur la fermeture de la classe. Réserve bloquante levée ;
+compilation et tests restent à prouver par la CI, sur GO de Rom.
