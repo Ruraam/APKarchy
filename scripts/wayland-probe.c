@@ -230,8 +230,9 @@ int main(int argc, char **argv) {
             || sync_roundtrip(fd, 91, timeout_ms) < 0) {
         perror("create_pool/sync"); munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
     }
-    uint32_t buffer_ids[PROBE_BUFFERS], callback_ids[PROBE_BUFFERS];
+    uint32_t buffer_ids[PROBE_BUFFERS], callback_ids[PROBE_BUFFERS] = {0};
     int released[PROBE_BUFFERS] = {0}, callbacks_done[PROBE_BUFFERS] = {0};
+    int in_flight[PROBE_BUFFERS] = {0};
     for (unsigned i = 0; i < PROBE_BUFFERS; i++) {
         uint8_t buffer[24];
         buffer_ids[i] = 7u + i;
@@ -255,6 +256,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "APKARCHY_WL_PROBE_FAIL reuse_wait seq=%u slot=%u\n", frame, slot);
                 munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
             }
+            in_flight[slot] = 0;
         }
         void *pixels = (uint8_t *)mapping + slot * FRAME_BYTES;
         fill_pattern(pixels, frame);
@@ -275,7 +277,7 @@ int main(int argc, char **argv) {
                 frame, buffer_ids[slot]);
     }
     for (unsigned slot = 0; slot < PROBE_BUFFERS; slot++) {
-        if (!released[slot] || !callbacks_done[slot]) {
+        if (in_flight[slot] && (!released[slot] || !callbacks_done[slot])) {
             if (wait_frame_events(fd, buffer_ids, callback_ids, released,
                                   callbacks_done, slot, timeout_ms) < 0) {
                 fprintf(stderr, "APKARCHY_WL_PROBE_FAIL drain slot=%u release=%d callback=%d\n",
