@@ -90,4 +90,35 @@ public final class DebaiPresenterLifecycleContractTest {
         assertTrue(activity.contains("requestId != presentationRequestId"));
         assertTrue(activity.contains("umlService != service"));
     }
+
+    @Test public void p4MetricsObserveBridgeLeaseOwnershipAndRemainOptional() throws Exception {
+        String bridge = source("src/main/java/dev/ruraam/apkarchy/DebaiMemoryBridge.java");
+        String metrics = source("src/main/java/dev/ruraam/apkarchy/P4MetricsCollector.java");
+        assertTrue(bridge.contains("metrics.guestSlotAcquired(frameSequence)"));
+        assertTrue(bridge.contains("metrics.guestSlotReleased(frameSequence, releasedSuccessfully)"));
+        assertTrue(bridge.contains("metrics.bridgeSlotReceived(frameSequence)"));
+        assertTrue(metrics.contains("static P4MetricsCollector disabled()"));
+        assertTrue(metrics.contains("terminal_missing="));
+        assertTrue(metrics.contains("terminal_duplicates="));
+        assertTrue(metrics.contains("MAX_TERMINAL_FRAMES = 4096"));
+    }
+
+    @Test public void p4PresenterSeparatesCopyFailureAndPostedFallback() throws Exception {
+        String presenter = source("src/main/java/dev/ruraam/apkarchy/DebaiSurfacePresenter.java");
+        assertTrue(presenter.contains("APKARCHY_PRESENT_COPY_FAILED"));
+        assertTrue(presenter.contains("APKARCHY_PRESENT_FALLBACK_POSTED"));
+        assertTrue(presenter.contains("reason=staging-pool-exhausted"));
+        assertTrue(presenter.contains("metrics.presentedFallback(frame.sequence, frame.generation, presentDurationNanos)"));
+        assertFalse(presenter.contains("metrics.postFailed(frame.sequence);"));
+    }
+
+    @Test public void p4ProbeUsesThreeRotatingBuffersAndSequencePatterns() throws Exception {
+        String probe = source("../../../../scripts/wayland-probe.c");
+        assertTrue(probe.contains("#define PROBE_BUFFERS 3u"));
+        assertTrue(probe.contains("fill_pattern(pixels, frame)"));
+        assertTrue(probe.contains("APKARCHY_P4_PROBE_FRAME seq="));
+        assertTrue(probe.contains("buffer_ids[slot]"));
+        assertTrue(probe.contains("wait_frame_events(fd, buffer_ids, callback_ids"));
+    }
+
 }
