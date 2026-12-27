@@ -86,6 +86,17 @@ static int read_event(int fd, struct event *ev, int timeout_ms) {
     return read_exact(fd, ev->payload, ev->size - 8u, timeout_ms);
 }
 
+static void log_completed_frames(const uint32_t *buffer_ids, const unsigned *sequences,
+                                  int *released, int *callbacks_done, int *in_flight) {
+    for (unsigned i = 0; i < PROBE_BUFFERS; i++) {
+        if (in_flight[i] && released[i] && callbacks_done[i]) {
+            fprintf(stderr, "APKARCHY_WL_PROBE_FRAME_DONE seq=%u buffer=%u callback=done buffer_release=1\\n",
+                    sequences[i], buffer_ids[i]);
+            in_flight[i] = 0;
+        }
+    }
+}
+
 static int parse_global(const struct event *ev, uint32_t *name,
                         char *interface_name, size_t interface_size, uint32_t *version) {
     if (ev->object != 2u || ev->opcode != 0u || ev->size < 24u) return 0;
@@ -233,6 +244,7 @@ int main(int argc, char **argv) {
     uint32_t buffer_ids[PROBE_BUFFERS], callback_ids[PROBE_BUFFERS] = {0};
     int released[PROBE_BUFFERS] = {0}, callbacks_done[PROBE_BUFFERS] = {0};
     int in_flight[PROBE_BUFFERS] = {0};
+    unsigned slot_sequences[PROBE_BUFFERS] = {0};
     for (unsigned i = 0; i < PROBE_BUFFERS; i++) {
         uint8_t buffer[24];
         buffer_ids[i] = 7u + i;
@@ -286,6 +298,7 @@ int main(int argc, char **argv) {
                 munmap(mapping, PROBE_BYTES); close(shm_fd); close(fd); return 1;
             }
         }
+        log_completed_frames(buffer_ids, slot_sequences, released, callbacks_done, in_flight);
     }
 
     /* Destroy all rotating buffers and their pool/surface. */
