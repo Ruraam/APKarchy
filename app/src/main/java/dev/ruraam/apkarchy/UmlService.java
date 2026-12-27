@@ -53,6 +53,7 @@ public final class UmlService extends Service {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
     private volatile boolean guestStartPending;
+    private volatile boolean agentMaintenancePending;
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
     private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
@@ -302,15 +303,20 @@ public final class UmlService extends Service {
         }
         if (ACTION_DEPLOY_AGENT.equals(action) || ACTION_ROLLBACK_AGENT.equals(action)) {
             Process current = process;
-            if (guestStartPending || (current != null && current.isAlive())) {
-                appendLogLine(logFile(), "APKARCHY_AGENT_MAINTENANCE_REFUSED=guest-active-or-starting");
+            if (agentMaintenancePending || guestStartPending || (current != null && current.isAlive())) {
+                appendLogLine(logFile(), "APKARCHY_AGENT_MAINTENANCE_REFUSED=guest-or-maintenance-active");
                 return START_NOT_STICKY;
             }
+            agentMaintenancePending = true;
             startForegroundCompat();
             worker.execute(() -> maintainAgent(startId, ACTION_ROLLBACK_AGENT.equals(action)));
             return START_NOT_STICKY;
         }
         if (ACTION_PATCH_ROOTFS.equals(action)) {
+            if (agentMaintenancePending) {
+                appendLogLine(logFile(), "APKARCHY_ROOTFS_PATCH_REFUSED=agent-maintenance-active");
+                return START_NOT_STICKY;
+            }
             Process current = process;
             if (current != null && current.isAlive()) {
                 stopRequested = true;
@@ -328,6 +334,11 @@ public final class UmlService extends Service {
             }
             startForegroundCompat();
             worker.execute(() -> patchGuestRootfs(startId));
+            return START_NOT_STICKY;
+        }
+        Process current = process;
+        if (agentMaintenancePending || guestStartPending || (current != null && current.isAlive())) {
+            appendLogLine(logFile(), "APKARCHY_START_REFUSED=guest-or-maintenance-active");
             return START_NOT_STICKY;
         }
         stopRequested = false;
@@ -904,7 +915,7 @@ public final class UmlService extends Service {
                 String timeoutResult = timeoutResultFile.isFile()
                         ? new String(Files.readAllBytes(timeoutResultFile.toPath()), StandardCharsets.UTF_8) : "";
                 boolean resultPresent = hasAgentMaintenanceResult(timeoutResult);
-                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_TIMEOUT=240s outcome="
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_TIMEOUT=" + AGENT_MAINTENANCE_TIMEOUT_SECONDS + "s outcome="
                         + (resultPresent ? "result-present-poweroff-pending" : "unknown-no-result"));
                 setState(resultPresent ? "agent-maintenance-timeout-result-present" : "agent-maintenance-timeout-unknown");
                 final Process timedOutProcess = maintenance;
@@ -949,6 +960,7 @@ public final class UmlService extends Service {
             if (active != null && active.isAlive()) {
                 appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_STILL_RUNNING=1");
             } else {
+                agentMaintenancePending = false;
                 process = null;
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelfResult(startId);
@@ -998,6 +1010,7 @@ public final class UmlService extends Service {
             appendAgentMaintenanceLog(logFile(), "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_MONITOR_FAILED=" + e);
             setState("agent-maintenance-timeout-unconfirmed");
         } finally {
+            agentMaintenancePending = false;
             if (process == timedOut) process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
