@@ -1,6 +1,0 @@
-format=apkarchy-debai-agent-v1
-asset=debai-wl-agent
-source_commit=68a85ad531e7ad532271f0af1e11e4a4b80878a1
-sha256=ce85f5552dd9a5e8d38a0687d489427e202798a68bd2a70004a717f9fc9b0b40
-arch=aarch64
-linkage=static

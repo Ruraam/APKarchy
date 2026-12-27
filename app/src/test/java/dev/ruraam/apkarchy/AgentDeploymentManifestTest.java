@@ -66,5 +66,11 @@ public final class AgentDeploymentManifestTest {
         assertTrue(deploy.contains("old-checksum-invalid"));
         assertTrue(deploy.contains("old-agent-sha-mismatch"));
         assertTrue(deploy.contains("backup-copy-sha-mismatch"));
+        assertFalse(deploy.contains("readelf"));
+        assertTrue(deploy.contains("od -An -tu1"));
+        assertTrue(deploy.contains("ELF"));
+        assertTrue(deploy.contains("elf-interp-present"));
+        assertTrue(deploy.contains("elf-phdr-table-truncated"));
+        assertTrue(deploy.contains("elf-static-verified"));
     }
 }

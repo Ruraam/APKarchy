@@ -230,6 +230,16 @@ jobs:
           aarch64-linux-gnu-gcc -O2 -Wall -Wextra -static -I reference/debai/guest/debai-wl -o app/src/main/assets/debai-wl/debai-wl-agent reference/debai/guest/debai-wl/agent.c
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-probe scripts/wayland-probe.c
           install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
+          # Generate provenance from the exact pinned source and the binary just built.
+          PINNED_AGENT_COMMIT=68a85ad531e7ad532271f0af1e11e4a4b80878a1
+          ACTUAL_AGENT_COMMIT="$(git -C reference/debai rev-parse HEAD)"
+          test "$ACTUAL_AGENT_COMMIT" = "$PINNED_AGENT_COMMIT" || { echo "DebAI agent checkout does not match pinned commit"; exit 1; }
+          AGENT=app/src/main/assets/debai-wl/debai-wl-agent
+          test -s "$AGENT" || { echo "Freshly built DebAI agent is missing"; exit 1; }
+          AGENT_SHA256="$(sha256sum "$AGENT" | awk '{print $1}')"
+          printf 'format=apkarchy-debai-agent-v1\nasset=debai-wl-agent\nsource_commit=%s\nsha256=%s\narch=aarch64\nlinkage=static\n' \
+            "$ACTUAL_AGENT_COMMIT" "$AGENT_SHA256" > app/src/main/assets/debai-wl/agent.manifest
+          test -s app/src/main/assets/debai-wl/agent.manifest
           # Exercise the probe against the pinned real agent in capture-only mode on the runner.
           gcc -O2 -Wall -Wextra -I reference/debai/guest/debai-wl -o "$RUNNER_TEMP/debai-wl-agent-host" reference/debai/guest/debai-wl/agent.c
           gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/wayland-probe-host" scripts/wayland-probe.c
@@ -240,7 +250,7 @@ jobs:
           readelf -d app/src/main/assets/debai-wl/debai-wl-agent 2>&1 | grep -q 'There is no dynamic section'
           readelf -h app/src/main/assets/debai-wl/wayland-probe | grep -q 'Machine:.*AArch64'
           readelf -d app/src/main/assets/debai-wl/wayland-probe 2>&1 | grep -q 'There is no dynamic section'
-          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
+          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
       - name: Write Android build provenance
         env:
           GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
@@ -338,6 +348,20 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaivhost.so'
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaipresenter.so'
           unzip -l "$APK" | grep -q 'assets/debai-wl/debai-wl-agent'
+          unzip -l "$APK" | grep -q 'assets/debai-wl/agent.manifest'
+          VERIFY_DIR="$(mktemp -d)"
+          trap 'rm -rf "$VERIFY_DIR"' EXIT
+          unzip -p "$APK" assets/debai-wl/debai-wl-agent > "$VERIFY_DIR/agent"
+          unzip -p "$APK" assets/debai-wl/agent.manifest > "$VERIFY_DIR/agent.manifest"
+          cmp "$VERIFY_DIR/agent" app/src/main/assets/debai-wl/debai-wl-agent
+          cmp "$VERIFY_DIR/agent.manifest" app/src/main/assets/debai-wl/agent.manifest
+          APK_AGENT_SHA256="$(sha256sum "$VERIFY_DIR/agent" | awk '{print $1}')"
+          MANIFEST_AGENT_SHA256="$(awk -F= '$1 == "sha256" {print $2}' "$VERIFY_DIR/agent.manifest")"
+          MANIFEST_AGENT_COMMIT="$(awk -F= '$1 == "source_commit" {print $2}' "$VERIFY_DIR/agent.manifest")"
+          test "$APK_AGENT_SHA256" = "$MANIFEST_AGENT_SHA256" || { echo "APK agent differs from generated manifest"; exit 1; }
+          test "$MANIFEST_AGENT_COMMIT" = '68a85ad531e7ad532271f0af1e11e4a4b80878a1' || { echo "APK agent manifest source commit mismatch"; exit 1; }
+          test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
+          test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
           unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
           if unzip -l "$APK" | grep -q 'assets/uml/rootfs'; then

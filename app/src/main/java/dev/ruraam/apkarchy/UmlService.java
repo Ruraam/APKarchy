@@ -47,6 +47,7 @@ public final class UmlService extends Service {
     public static final String ACTION_ROLLBACK_AGENT = "dev.ruraam.apkarchy.action.ROLLBACK_AGENT";
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
+    static final long AGENT_MAINTENANCE_TIMEOUT_SECONDS = 240L;
     private static final String CHANNEL = "apkarchy-uml";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -831,9 +832,9 @@ public final class UmlService extends Service {
             File guest = new File(guestDir, "rootfs.btrfs");
             File digestFile = new File(guestDir, "rootfs.release.sha256");
             String expectedRootfs = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
-            final long expectedRootfsBytes = 19793969152L;
-            if (!guest.isFile() || guest.length() != expectedRootfsBytes || !digestFile.isFile())
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile())
                 throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed.");
+            final long rootfsBytesBefore = guest.length();
             String installedRootfs = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
             if (!expectedRootfs.equals(installedRootfs))
                 throw new IllegalStateException("Rootfs release marker mismatch; refusing maintenance.");
@@ -897,14 +898,34 @@ public final class UmlService extends Service {
             }, "apkarchy-agent-maintenance-log");
             reader.setDaemon(true); reader.start();
 
-            int exit = maintenance.waitFor(); // Wait for systemd poweroff; never kill a live maintenance guest.
+            boolean exited = maintenance.waitFor(AGENT_MAINTENANCE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                File timeoutResultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
+                String timeoutResult = timeoutResultFile.isFile()
+                        ? new String(Files.readAllBytes(timeoutResultFile.toPath()), StandardCharsets.UTF_8) : "";
+                boolean resultPresent = hasAgentMaintenanceResult(timeoutResult);
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_TIMEOUT=240s outcome="
+                        + (resultPresent ? "result-present-poweroff-pending" : "unknown-no-result"));
+                setState(resultPresent ? "agent-maintenance-timeout-result-present" : "agent-maintenance-timeout-unknown");
+                final Process timedOutProcess = maintenance;
+                final Thread outputReader = reader;
+                final File timedOutResultFile = timeoutResultFile;
+                Thread completion = new Thread(() -> monitorTimedOutAgentMaintenance(
+                        timedOutProcess, outputReader, timedOutResultFile, guest, digestFile,
+                        expectedRootfs, rootfsBytesBefore, rollback, backupId, startId),
+                        "apkarchy-agent-maintenance-timeout-monitor");
+                completion.setDaemon(true);
+                completion.start();
+                return;
+            }
+            int exit = maintenance.exitValue();
             if (reader != null) reader.join(3000L);
             File resultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
             String result = resultFile.isFile() ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
             appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
             if (!rollback && (result.contains("rollback=restored") || result.contains("rollback=failed"))) setPref("agent_backup_id", backupId);
             if (!rollback && result.contains("result=deployed")) setPref("agent_backup_id", backupId);
-            if (guest.length() != expectedRootfsBytes) throw new IllegalStateException("Rootfs image size changed during agent maintenance.");
+            if (guest.length() != rootfsBytesBefore) throw new IllegalStateException("Rootfs image size changed during agent maintenance.");
             String markerAfter = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
             if (!expectedRootfs.equals(markerAfter)) throw new IllegalStateException("Rootfs release marker changed during agent maintenance.");
             if (exit != 0) throw new IllegalStateException("Maintenance guest exited " + exit + ".");
@@ -932,6 +953,54 @@ public final class UmlService extends Service {
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelfResult(startId);
             }
+        }
+    }
+
+
+    private static boolean hasAgentMaintenanceResult(String result) {
+        for (String line : result.split("\\r?\\n")) {
+            if ("result=deployed".equals(line) || "result=already-current".equals(line)
+                    || "result=rolled-back".equals(line) || "result=error".equals(line)) return true;
+        }
+        return false;
+    }
+
+    private void monitorTimedOutAgentMaintenance(Process timedOut, Thread reader, File resultFile,
+            File guest, File digestFile, String expectedRootfs, long rootfsBytesBefore,
+            boolean rollback, String backupId, int startId) {
+        try {
+            int exit = timedOut.waitFor();
+            if (reader != null) reader.join(3000L);
+            String result = resultFile.isFile()
+                    ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            String marker = digestFile.isFile()
+                    ? new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US) : "";
+            boolean rootfsStable = guest.isFile() && guest.length() == rootfsBytesBefore
+                    && expectedRootfs.equals(marker);
+            appendAgentMaintenanceLog(logFile(), "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_COMPLETED exit="
+                    + exit + " result=" + result.trim().replace('\n', ';') + " rootfs_stable=" + rootfsStable);
+            if (exit == 0 && rootfsStable && hasAgentMaintenanceResult(result)) {
+                if (!rollback && result.contains("result=deployed")) {
+                    setPref("agent_backup_id", backupId);
+                    setState("agent-deployed-awaiting-device-qualification");
+                } else if (!rollback && result.contains("result=already-current")) {
+                    setState("agent-already-current");
+                } else if (rollback && result.contains("result=rolled-back")) {
+                    setPref("agent_backup_id", "");
+                    setState("agent-rolled-back");
+                } else {
+                    setState("agent-maintenance-failed");
+                }
+            } else {
+                setState("agent-maintenance-timeout-unconfirmed");
+            }
+        } catch (Exception e) {
+            appendAgentMaintenanceLog(logFile(), "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_MONITOR_FAILED=" + e);
+            setState("agent-maintenance-timeout-unconfirmed");
+        } finally {
+            if (process == timedOut) process = null;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelfResult(startId);
         }
     }
 
