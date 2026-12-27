@@ -128,3 +128,14 @@ Correctif UAPI ChatGPT, relances CI sur GO Rom groupé : UAPI v3 créé dans le
 patch K5, identité octet pour octet, chemin cmp corrigé, CI #284 rouge sur
 assertion READ_ONCE(d->removed) absente du patch driver. Mandat correctif
 CI284 préparé, vérification complète des assertions exigée en une passe.
+
+## CI #285 verte, lot 2 intégré (2026-12-28 après minuit)
+
+Correctif assertion ChatGPT : READ_ONCE/WRITE_ONCE removed et failed,
+62/62 assertions, DebAI `a5b0c0a`, APKarchy branche CI `defb3a4`,
+CI #285 run 52184202623 SUCCESS : patch K5 appliqué, noyau K5 compilé,
+backend, agent, tests UML, APK produit. APK SHA-256
+955c091a031caff3b15c9c55387450d79abd7c9bf90b3f86938081becdca7768,
+archive 370909c93a61b3b8ba538f7c83e3da7e1501f1c14e253d040894f3da5fde651f.
+Réserve : durée de vie struct debwl au retrait, non qualifiée matériellement.
+Prochaine porte : déploiement en place et qualification S24+ sur GO distinct.
