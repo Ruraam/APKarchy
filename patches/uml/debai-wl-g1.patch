@@ -613,6 +613,7 @@ index 000000000..000000000
 +	.open = debwl_open,
 +	.release = debwl_release,
 +	.unlocked_ioctl = debwl_ioctl,
++	.poll = debwl_poll,
 +	.mmap = debwl_mmap,
 +	.llseek = noop_llseek,
 +};
