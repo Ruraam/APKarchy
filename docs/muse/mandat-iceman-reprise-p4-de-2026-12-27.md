@@ -77,3 +77,14 @@ Aucune campagne créée, rootfs inchangé, session UML active laissée en l'éta
 Le compte guest a vraisemblablement été défini lors de l'installation Omarchy :
 Rom se connecte lui-même une fois dans le terminal invité et laisse le shell ouvert,
 puis Iceman reprend D/E dans cette session. Ne pas transmettre de mot de passe en chat.
+
+## Deuxième reprise D non concluante (rapport Iceman 2026-12-27 17:07 CET)
+
+Campagne `p4-2-170739586-1` ouverte sans campaign-end, probe 10000 jamais connecté,
+E non lancé. Causes relevées par Muse : la commande tapée par Iceman omettait
+`--socket /run/apkarchy/wayland-0` (présent dans toutes les commandes qui ont marché),
+et l'ANR cité date de 16:02, donc l'incident déjà connu, pas un nouvel ANR.
+`P4 FIN` sans campaign-end se répète : fiabilité des taps UI ADB insuffisante.
+Décision proposée à Rom : arrêter les reprises manuelles D/E et ouvrir un petit lot
+ChatGPT d'instrumentation de test — bouton debug lançant le probe côté guest via
+déclencheur HostFS, P4 FIN fiable — puis Iceman exécute D/E proprement.
