@@ -1,0 +1,30 @@
+# Rapport Iceman lot 2 transport événementiel et lecture Muse (2026-12-27)
+
+Exécutant : Iceman dans OpenCode, Debian PRoot de Rom, Rust 1.101 installé
+sur intervention de Rom. Arrêt avant appareil respecté, tout poussé sur GitHub.
+
+## Têtes vérifiées par Muse sur GitHub
+
+- DebAI-Launcher `impl/lot2-event-driven-release` : `abedd07249f14245e383b01d1031af686d6caa4f`
+- APKarchy `impl/lot2-event-driven-release` : `80faff54ecc02e2761435edac35c494e53318f24`
+- Diff net DebAI contre base conception `853de7c` : `agent.c` +65/−37,
+  `debai_wl.h` +10, `host/vhost/src/main.rs` +122/−10, patch driver +122/−74.
+
+## Implémenté selon le rapport
+
+UAPI v3 avec négociation de capacités sans repli silencieux, agent en `poll()`
+unique sans `WAIT_RELEASE` bloquant, backend eventfd avec file bornée sans abandon
+silencieux et publication virtqueue conservée sans descripteur, driver avec file
+de releases bornée 64, `poll()` et drainage non bloquant.
+
+## Preuves réelles rapportées
+
+Agent compilé natif aarch64, backend compilé release Rust 1.101,
+4 tests backend verts dont le nouveau test de capacités v3.
+
+## Limites honnêtes
+
+Driver non compilé contre l'arbre K5, aucune reproduction harnais avant/après,
+négociation v3 non exercée sur VirtIO réel, saturation file driver théorique
+à valider sous charge. La compilation K5 et l'intégration se prouveront en CI,
+la qualification sur le S24+ après déploiement en place sur GO de Rom.
