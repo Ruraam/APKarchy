@@ -30,6 +30,7 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
     private final Object poolLock = new Object();
     private final Object queueLock = new Object();
     private volatile boolean closed;
+    private volatile boolean guestFramesEnabled = true;
     private volatile String closeDropReason = "presenter-closed";
     private int allocatedBuffers;
     private final Thread presentationThread;
@@ -84,6 +85,11 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
             if (closed || generation != presenterGeneration) {
                 throw new IllegalStateException("Surface presenter generation is invalid");
             }
+            if (!guestFramesEnabled) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
+                        + " generation=" + generation + " reason=uml-guest-stopped");
+                return;
+            }
             DebaiSurfaceLayout.validate(layout.width, layout.height, layout.stride, layout.size);
             staging = acquire((int) layout.size);
             if (staging == null) {
@@ -120,11 +126,12 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
         StagedFrame next = new StagedFrame(staging, layout.width, layout.height,
                 layout.stride, frame.frameSequence, generation);
         synchronized (queueLock) {
-            if (closed || generation != presenterGeneration) {
+            if (closed || !guestFramesEnabled || generation != presenterGeneration) {
                 recycle(staging);
+                String reason = closed ? closeDropReason
+                        : (!guestFramesEnabled ? "uml-guest-stopped" : "presenter-invalidated");
                 log("APKARCHY_PRESENT_DROPPED seq=" + frame.frameSequence
-                        + " generation=" + generation + " reason="
-                        + (closed ? closeDropReason : "presenter-invalidated"));
+                        + " generation=" + generation + " reason=" + reason);
                 return;
             }
             if (!pending.offer(next)) {
@@ -209,10 +216,12 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 try {
                     int status;
                     synchronized (presentationLock) {
-                        if (closed || frame.generation != presenterGeneration) {
+                        if (closed || !guestFramesEnabled || frame.generation != presenterGeneration) {
+                            String reason = closed ? closeDropReason
+                                    : (!guestFramesEnabled ? "uml-guest-stopped"
+                                    : "presenter-invalidated-before-post");
                             log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
-                                    + " generation=" + frame.generation + " reason="
-                                    + (closed ? closeDropReason : "presenter-invalidated-before-post"));
+                                    + " generation=" + frame.generation + " reason=" + reason);
                             continue;
                         }
                         status = nativePresent(nativeHandle, frame.pixels,
@@ -273,6 +282,35 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                 }
             }
         }
+    }
+
+    /**
+     * Stops guest-frame presentation without retiring the Surface Presenter.
+     * Acquiring presentationLock waits for any already-entered native post to
+     * finish; queued and polled-but-not-posted frames are then rejected.
+     */
+    void pauseGuestFrames() {
+        synchronized (presentationLock) {
+            guestFramesEnabled = false;
+        }
+        synchronized (queueLock) {
+            StagedFrame frame;
+            while ((frame = pending.poll()) != null) {
+                log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
+                        + " generation=" + frame.generation + " reason=uml-guest-stopped");
+                recycle(frame.pixels);
+            }
+        }
+        log("APKARCHY_PRESENTER_GUEST_PAUSED generation=" + presenterGeneration);
+    }
+
+    /** Re-enables the same Presenter for a subsequent UML guest session. */
+    void resumeGuestFrames() {
+        synchronized (presentationLock) {
+            if (!closed) guestFramesEnabled = true;
+        }
+        log("APKARCHY_PRESENTER_GUEST_RESUMED generation=" + presenterGeneration
+                + " enabled=" + (!closed && guestFramesEnabled));
     }
 
     private void log(String line) {
