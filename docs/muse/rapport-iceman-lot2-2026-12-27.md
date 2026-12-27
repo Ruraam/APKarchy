@@ -38,3 +38,14 @@ APKarchy `40768de`, têtes vérifiées par Muse. Agent compilé, backend release
 compilé, 5 tests verts dont nouveau test B3 saturation sans perte.
 Limites : pas de harnais C pour B1/B2, driver K5 non compilé ici.
 Retour à l'audit ChatGPT avant intégration CI, sur le GO déjà donné par Rom.
+
+## Correctif bis et harnais déterministe (2026-12-27 au soir)
+
+Ré-audit ChatGPT NO-GO : file ACK 7 contre 64 releases driver, destruction de
+slot occupé si retraités pleins, erreurs canal contrôle ignorées, pin SHA faux.
+Correctif bis Iceman : DebAI `c45c51e`, APKarchy `88da69d`, pin exact vérifié.
+File ACK 64 avec backpressure avant dequeue, retraités 64 avec resize refusé
+proprement si nécessaire, erreurs contrôle propagées, harnais C déterministe
+B1/B2 exécuté ALL OK au-delà des anciennes limites, agent et backend compilés,
+5 tests verts. Limites : driver K5 non compilé ici, pas de VirtIO réel.
+Ré-audit ChatGPT avant intégration CI.
