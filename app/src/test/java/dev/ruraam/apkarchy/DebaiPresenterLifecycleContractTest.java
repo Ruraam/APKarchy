@@ -103,6 +103,21 @@ public final class DebaiPresenterLifecycleContractTest {
         assertTrue(metrics.contains("MAX_TERMINAL_FRAMES = 4096"));
     }
 
+    @Test public void p4BridgeDispositionIsCountedAtExclusivePresenterOrNoSurfaceBranch() throws Exception {
+        String bridge = source("src/main/java/dev/ruraam/apkarchy/DebaiMemoryBridge.java");
+        String service = source("src/main/java/dev/ruraam/apkarchy/UmlService.java");
+        String metrics = source("src/main/java/dev/ruraam/apkarchy/P4MetricsCollector.java");
+        assertFalse("bridge listener delivery is not proof of Presenter receipt",
+                bridge.contains("metrics.bridgePresenterReceived(frameSequence)"));
+        int presenterCount = service.indexOf("p4Metrics.bridgePresenterReceived(frame.frameSequence)");
+        int presenterCall = service.indexOf("presenter.present(frame, generation)");
+        int noSurface = service.indexOf("p4Metrics.bridgeReleasedWithoutSurface(frame.frameSequence)");
+        assertTrue(presenterCount >= 0 && presenterCall > presenterCount);
+        assertTrue(noSurface >= 0 && noSurface < presenterCount);
+        assertTrue(metrics.contains("bridgeValidated.sum() - bridgePresenterReceived.sum() - bridgeReleasedWithoutSurface.sum()"));
+        assertFalse(metrics.contains("Math.max(0L, bridgeValidated.sum()"));
+    }
+
     @Test public void p4PresenterSeparatesCopyFailureAndPostedFallback() throws Exception {
         String presenter = source("src/main/java/dev/ruraam/apkarchy/DebaiSurfacePresenter.java");
         assertTrue(presenter.contains("APKARCHY_PRESENT_COPY_FAILED"));
