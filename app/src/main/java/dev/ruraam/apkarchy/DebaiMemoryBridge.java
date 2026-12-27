@@ -114,7 +114,7 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
 
     @Override public void onSlot(long id, long gpa, long size, boolean contiguous,
                                  long hash, long flags, long frameSequence) {
-        metrics.bridgeSlotReceived();
+        metrics.bridgeSlotReceived(frameSequence);
         if (closed.get()) {
             metrics.bridgeInvalid();
             releaseQuietly(id, frameSequence);
