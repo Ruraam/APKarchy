@@ -244,36 +244,45 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                             String reason = closed ? closeDropReason
                                     : (!guestFramesEnabled ? "uml-guest-stopped"
                                     : "presenter-invalidated-before-post");
+                            metrics.dropped(reason);
                             log("APKARCHY_PRESENT_DROPPED seq=" + frame.sequence
                                     + " generation=" + frame.generation + " reason=" + reason);
                             continue;
                         }
+                        long presentStartedNanos = System.nanoTime();
                         status = nativePresent(nativeHandle, frame.pixels,
                                 frame.width, frame.height, frame.stride);
+                        long presentDurationNanos = System.nanoTime() - presentStartedNanos;
                     }
                     if (status == 0) {
+                        metrics.presentedClean(presentDurationNanos);
                         log("APKARCHY_PRESENT_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " evidence=ANativeWindow_unlockAndPost");
                     } else if (status == -10001) {
-                        log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
+                        metrics.presentedFallback(presentDurationNanos);
+                        log("APKARCHY_PRESENT_FALLBACK_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-posted");
                     } else if (status == -10002) {
+                        metrics.postFailed();
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=opaque-black-unlock-failed");
                     } else if (status == -10003) {
+                        metrics.postFailed();
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=unwritable-buffer-posted"
                                 + " contents=previous-or-undefined");
                     } else if (status == -10004) {
+                        metrics.postFailed();
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " status=invalid-buffer fallback=unwritable-buffer-unlock-failed"
                                 + " contents=previous-or-undefined");
                     } else {
+                        metrics.postFailed();
                         log("APKARCHY_PRESENT_POST_FAILED seq=" + frame.sequence
                                 + " generation=" + frame.generation + " status=" + status
                                 + " fallback=post-not-confirmed");
