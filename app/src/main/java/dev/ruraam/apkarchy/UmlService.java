@@ -109,15 +109,16 @@ public final class UmlService extends Service {
 
     public void endP4Campaign() {
         if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 campaigns are debug-only");
+        p4Metrics.closeCampaignWindow(p4Metrics.lastTransportSequence());
         if (p4Metrics.guestSlotsInFlight() != 0L) {
-            throw new IllegalStateException("Wait for all campaign guest slots to be released before ending P4");
+            throw new IllegalStateException("Campaign input closed; wait for all guest slots to be released, then end P4 again");
         }
         PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
                 presenterLifecycle.snapshot();
         if (snapshot != null && !snapshot.presenter.isDrained()) {
-            throw new IllegalStateException("Wait for the Presenter queue and native post to drain before ending P4");
+            throw new IllegalStateException("Campaign input closed; wait for the Presenter queue and native post to drain, then end P4 again");
         }
-        p4Metrics.endCampaign(p4Metrics.lastTransportSequence());
+        p4Metrics.finishCampaign();
         logPresentation(p4Metrics.snapshot("campaign-end"));
     }
 
