@@ -39,6 +39,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
@@ -59,6 +60,13 @@ public final class UmlService extends Service {
     private volatile DebaiMemoryBridge debaiBridge;
     private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
     private final P4CampaignCloseController p4CampaignClose = new P4CampaignCloseController();
+    private final ScheduledExecutorService p4ProbeExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "apkarchy-p4-probe-monitor");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final AtomicBoolean p4ProbeRunning = new AtomicBoolean(false);
+    private final AtomicLong p4ProbeSequence = new AtomicLong();
     private final ScheduledExecutorService p4CloseExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "apkarchy-p4-campaign-close");
         thread.setDaemon(true);
@@ -172,6 +180,115 @@ public final class UmlService extends Service {
             logPresentation("APKARCHY_P4_CAMPAIGN_END_ERROR campaign=" + campaign
                     + " state=failed reason=exception detail=" + e);
         }
+    }
+
+    public String requestP4Probe(int frames) {
+        if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 probe is debug-only");
+        Process active = process;
+        if (active == null || !active.isAlive() || debaiBackend == null || debaiBridge == null) {
+            throw new IllegalStateException("K5 UML guest is not ready");
+        }
+        File hostfs = new File(new File(getFilesDir(), "uml-runtime"), "hostfs");
+        File ready = new File(hostfs, "apkarchy-p4-probe-service-ready");
+        if (!ready.isFile()) {
+            throw new IllegalStateException("P4 guest watcher is not installed; no probe request was queued");
+        }
+        if (!p4ProbeRunning.compareAndSet(false, true)) {
+            throw new IllegalStateException("A P4 probe is already running or has an unconfirmed timeout");
+        }
+        String id = "p4-probe-" + activeGuestSessionEpoch + "-" + p4ProbeSequence.incrementAndGet();
+        P4ProbeRequest request = P4ProbeRequest.create(id, frames, P4ProbeRequest.DEFAULT_TIMEOUT_MS);
+        File requestFile = new File(hostfs, "apkarchy-p4-probe.request");
+        File runningFile = new File(hostfs, "apkarchy-p4-probe.running");
+        File resultFile = new File(hostfs, "apkarchy-p4-probe.result");
+        if (requestFile.exists() || runningFile.exists()) {
+            p4ProbeRunning.set(false);
+            throw new IllegalStateException("Guest watcher already has a queued or running probe");
+        }
+        try {
+            if (resultFile.exists() && !resultFile.delete()) {
+                throw new IOException("Cannot clear previous P4 probe result");
+            }
+            File temporary = new File(hostfs, requestFile.getName() + ".tmp");
+            try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+                output.write(request.serialize().getBytes(StandardCharsets.UTF_8));
+                output.getFD().sync();
+            }
+            if (!temporary.renameTo(requestFile)) throw new IOException("Cannot publish P4 probe request atomically");
+        } catch (IOException e) {
+            p4ProbeRunning.set(false);
+            throw new IllegalStateException("Cannot queue P4 probe: " + e.getMessage(), e);
+        }
+        appendLogLine(logFile(), "APKARCHY_P4_PROBE_REQUESTED id=" + id
+                + " frames=" + frames + " socket=/run/apkarchy/wayland-0 timeout_ms="
+                + P4ProbeRequest.DEFAULT_TIMEOUT_MS);
+        p4ProbeExecutor.execute(() -> pollP4Probe(id, frames, hostfs, SystemClock.elapsedRealtime()));
+        return id;
+    }
+
+    private void pollP4Probe(String id, int frames, File hostfs, long startedAt) {
+        File resultFile = new File(hostfs, "apkarchy-p4-probe.result");
+        if (!processAliveForProbe()) {
+            appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT id=" + id
+                    + " outcome=FAIL reason=guest-stopped exit_code=unknown");
+            p4ProbeRunning.set(false);
+            return;
+        }
+        if (resultFile.isFile()) {
+            try {
+                String result = new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8);
+                String resultId = valueAfterLine(result, "id=");
+                if (id.equals(resultId)) {
+                    String outcome = valueAfterLine(result, "outcome=");
+                    String exitCode = valueAfterLine(result, "exit_code=");
+                    String reportedFrames = valueAfterLine(result, "frames=");
+                    appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT id=" + id
+                            + " outcome=" + outcome + " exit_code=" + exitCode
+                            + " frames=" + reportedFrames);
+                    File output = new File(hostfs, "apkarchy-p4-probe.output");
+                    if (output.isFile()) {
+                        long length = output.length();
+                        try (RandomAccessFile input = new RandomAccessFile(output, "r")) {
+                            long offset = Math.max(0L, length - 262144L);
+                            byte[] bytes = new byte[(int) (length - offset)];
+                            input.seek(offset);
+                            input.readFully(bytes);
+                            appendLogBlock(logFile(), "APKARCHY_P4_PROBE_OUTPUT_BEGIN id=" + id
+                                    + " omitted_bytes=" + offset + "\n"
+                                    + new String(bytes, StandardCharsets.UTF_8)
+                                    + "\nAPKARCHY_P4_PROBE_OUTPUT_END id=" + id);
+                        }
+                    }
+                    p4ProbeRunning.set(false);
+                    return;
+                }
+            } catch (Exception e) {
+                appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT_READ_FAILED id=" + id + " error=" + e);
+                p4ProbeRunning.set(false);
+                return;
+            }
+        }
+        long elapsed = SystemClock.elapsedRealtime() - startedAt;
+        if (elapsed >= 600000L) {
+            appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT id=" + id
+                    + " outcome=UNKNOWN reason=watcher-timeout elapsed_ms=" + elapsed
+                    + " probe_guard=retained-until-guest-restart");
+            return; // Do not release the single-run guard while the guest may still be executing.
+        }
+        p4ProbeExecutor.schedule(() -> pollP4Probe(id, frames, hostfs, startedAt),
+                250L, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private boolean processAliveForProbe() {
+        Process active = process;
+        return active != null && active.isAlive();
+    }
+
+    private static String valueAfterLine(String text, String prefix) {
+        for (String line : text.split("\\r?\\n")) {
+            if (line.startsWith(prefix)) return line.substring(prefix.length()).trim();
+        }
+        return "";
     }
 
     public interface PresentationListener {
@@ -529,6 +646,7 @@ public final class UmlService extends Service {
             // optional K5 tools only after that contract has been checked, but before UML starts.
             if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
                 stageWaylandProbe(command.hostfsDir, log);
+                if (BuildConfig.DEBUG) stageP4ProbeSupport(command.hostfsDir, log);
             }
 
             StringBuilder prelude = new StringBuilder();
@@ -1318,6 +1436,27 @@ public final class UmlService extends Service {
                 + probe.length());
     }
 
+    private void stageP4ProbeSupport(File hostfsDir, File log) throws IOException {
+        stageAsset("debai-wl/p4-probe-watch.sh", new File(hostfsDir, "apkarchy-p4-probe-watch.sh"), true);
+        stageAsset("debai-wl/apkarchy-p4-probe-watch.service",
+                new File(hostfsDir, "apkarchy-p4-probe-watch.service"), false);
+        appendLogLine(log, "APKARCHY_P4_PROBE_SUPPORT_STAGED=1 debug_only=true"
+                + " deployment=maintenance-required watcher=apkarchy-p4-probe-watch.service");
+    }
+
+    private void stageAsset(String asset, File destination, boolean executable) throws IOException {
+        try (InputStream input = getAssets().open(asset);
+             FileOutputStream output = new FileOutputStream(destination, false)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.getFD().sync();
+        }
+        if (executable && !destination.setExecutable(true, false)) {
+            throw new IOException("Cannot mark staged asset executable: " + destination);
+        }
+    }
+
     private static void resetHostfs(File runtimeDir) throws IOException {
         File hostfs = new File(runtimeDir, "hostfs");
         makeDirectory(runtimeDir);
@@ -1685,6 +1824,7 @@ public final class UmlService extends Service {
             current.destroy();
         }
         p4CloseExecutor.shutdownNow();
+        p4ProbeExecutor.shutdownNow();
         worker.shutdownNow();
         super.onDestroy();
     }
