@@ -113,7 +113,7 @@ public final class DebaiPresenterLifecycleContractTest {
     }
 
     @Test public void p4ProbeUsesThreeRotatingBuffersAndSequencePatterns() throws Exception {
-        String probe = source("../../../../scripts/wayland-probe.c");
+        String probe = source("../scripts/wayland-probe.c");
         assertTrue(probe.contains("#define PROBE_BUFFERS 3u"));
         assertTrue(probe.contains("fill_pattern(pixels, frame)"));
         assertTrue(probe.contains("APKARCHY_P4_PROBE_FRAME seq="));
