@@ -120,7 +120,7 @@ final class AgentDeploymentManifest {
              .append("set -- $(od -An -tu1 -j 56 -N 2 \"$ELF\"); [ \"$#\" -eq 2 ] && [ \"$2\" -eq 0 ] && [ \"$1\" -gt 0 ] && [ \"$1\" -le 128 ] || { STAGE=elf-phnum; exit 54; }; PHNUM=$1\n")
              .append("[ $((PHOFF + PHNUM * 56)) -le \"$ELF_SIZE\" ] || { STAGE=elf-phdr-table-truncated; exit 55; }\n")
              .append("PHIDX=0; while [ \"$PHIDX\" -lt \"$PHNUM\" ]; do PHENTRY=$((PHOFF + PHIDX * 56)); set -- $(od -An -tu1 -j \"$PHENTRY\" -N 4 \"$ELF\"); [ \"$#\" -eq 4 ] || { STAGE=elf-phdr-read; exit 56; }; if [ \"$1\" -eq 3 ] && [ \"$2\" -eq 0 ] && [ \"$3\" -eq 0 ] && [ \"$4\" -eq 0 ]; then STAGE=elf-interp-present; exit 57; fi; PHIDX=$((PHIDX + 1)); done\n")
-             .append("STAGE=elf-static-verified\\n")
+             .append("STAGE=elf-static-verified\n")
              .append("STAGE=idempotence\nif [ -f \"$AGENT\" ] && [ \"$(sha256sum \"$AGENT\" | awk '{print $1}')\" = '").append(expected)
              .append("' ]; then printf 'result=already-current\\nsha256=%s\\n' '").append(expected)
              .append("' > \"$RESULT\"; sync; trap - EXIT; exit 0; fi\n")
