@@ -387,8 +387,8 @@ jobs:
           echo "APKARCHY_SIGNING_CERT_SHA256=$ACTUAL"
       - name: Run UML command contract tests
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/feat/p2-memfd-ci') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/feat/p2-memfd-ci') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Upload unit test reports
         if: always()
@@ -402,8 +402,8 @@ jobs:
           retention-days: 14
       - name: Build APKarchy debug APK
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/feat/p2-memfd-ci') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/feat/p2-memfd-ci') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and payload
         run: |
