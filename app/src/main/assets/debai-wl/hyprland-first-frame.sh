@@ -33,6 +33,17 @@ export HYPRLAND_NO_SD_NOTIFY=1
 export HYPRLAND_NO_SD_VARS=1
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=Hyprland
+export OMARCHY_PATH=/usr/share/omarchy
+
+# Load Omarchy's own compositor look-and-feel and software-rendering defaults,
+# but deliberately skip its autostart/provisioning hook in this first-frame
+# gate. No user profile or installed rootfs files are created or changed.
+cat > "$LOG_DIR/hyprland.lua" <<'LUA'
+package.path = (os.getenv("OMARCHY_PATH") or "/usr/share/omarchy") .. "/?.lua;" .. package.path
+require("default.hypr.helpers")
+require("default.hypr.looknfeel")
+require("default.hypr.software-rendering")
+LUA
 
 readonly SOCKET_BASELINE="$LOG_DIR/wayland-sockets-before.txt"
 find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print 2>/dev/null \
@@ -54,7 +65,7 @@ log_dir=$3
 runtime=$4
 baseline=$5
 
-Hyprland >"$log_dir/hyprland.log" 2>&1 &
+Hyprland --config "$log_dir/hyprland.lua" >"$log_dir/hyprland.log" 2>&1 &
 hypr_pid=$!
 cleanup() {
   if kill -0 "$hypr_pid" 2>/dev/null; then
