@@ -31,7 +31,7 @@ jobs:
     if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
     runs-on: ubuntu-24.04-arm
     container:
-      image: archlinux:base-devel
+      image: lfdevs/archlinuxarm:base-devel
     timeout-minutes: 180
     steps:
       - name: Checkout APKarchy
