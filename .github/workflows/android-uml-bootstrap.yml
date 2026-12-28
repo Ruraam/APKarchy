@@ -37,6 +37,7 @@ jobs:
       - name: Checkout APKarchy
         uses: actions/checkout@v4
       - name: Build pinned Aquamarine and Hyprland for the ARM64 guest
+        shell: bash
         run: |
           set -Eeuo pipefail
           chmod +x scripts/build-shm-hyprland-arm64.sh
