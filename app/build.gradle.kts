@@ -18,8 +18,8 @@ android {
         applicationId = "dev.ruraam.apkarchy"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.2"
+        versionCode = 6
+        versionName = "0.1.3"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "GUEST_RELEASE_TAG", "\"$guestReleaseTag\"")
         buildConfigField("String", "GUEST_IMAGE_SHA256", "\"$guestImageSha256\"")

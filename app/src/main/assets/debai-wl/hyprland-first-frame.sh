@@ -24,6 +24,9 @@ done
 [[ -s "$SHM_ARCHIVE" && -s "$SHM_MANIFEST" ]] || fail "patched-shm-runtime-not-staged"
 grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' "$SHM_MANIFEST" || fail "aquamarine-runtime-provenance-mismatch"
 grep -Fq 'hyprland_commit=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f' "$SHM_MANIFEST" || fail "hyprland-runtime-provenance-mismatch"
+grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-c94ca9b5-r2' "$SHM_MANIFEST" || fail "runtime-release-tag-mismatch"
+grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' "$SHM_MANIFEST" || fail "hyprland-dependency-policy-mismatch"
+grep -Fxq 'hyprland_required_library=libhyprgraphics.so.7' "$SHM_MANIFEST" || fail "hyprland-required-library-mismatch"
 grep -Fq 'memfd_create=absent' "$SHM_MANIFEST" || fail "runtime-memfd-policy-mismatch"
 EXPECTED_ARCHIVE_SHA="$(awk -F= '$1 == "archive_sha256" {print $2}' "$SHM_MANIFEST")"
 ACTUAL_ARCHIVE_SHA="$(sha256sum "$SHM_ARCHIVE" | awk '{print $1}')"
@@ -34,6 +37,7 @@ mkdir -p "$UNPACK_DIR"
 tar -xzf "$SHM_ARCHIVE" -C "$UNPACK_DIR" || fail "patched-shm-runtime-extract-failed"
 [[ -x "$UNPACK_DIR/apkarchy-shm-runtime/bin/Hyprland" ]] || fail "patched-hyprland-binary-missing"
 [[ -f "$UNPACK_DIR/apkarchy-shm-runtime/lib/libaquamarine.so.15" ]] || compgen -G "$UNPACK_DIR/apkarchy-shm-runtime/lib/libaquamarine.so*" >/dev/null || fail "patched-aquamarine-library-missing"
+[[ -f "$UNPACK_DIR/apkarchy-shm-runtime/lib/libhyprgraphics.so.7" ]] || fail "hyprgraphics-runtime-library-missing"
 rm -rf "$SHM_PREFIX"
 mv "$UNPACK_DIR/apkarchy-shm-runtime" "$SHM_PREFIX"
 rmdir "$UNPACK_DIR"
@@ -51,6 +55,9 @@ chmod 0700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_H
 export TMPDIR="$LOG_DIR"
 
 export LD_LIBRARY_PATH="$SHM_PREFIX/lib:$SHM_PREFIX/lib64:${LD_LIBRARY_PATH:-}"
+[[ -f "$SHM_PREFIX/lib/libhyprgraphics.so.7" ]] || fail "hyprgraphics-runtime-library-not-staged"
+printf 'APKARCHY_HYPRLAND_LD_LIBRARY_PATH=%s\n' "$LD_LIBRARY_PATH"
+printf 'APKARCHY_HYPRLAND_REQUIRED_LIBRARY=%s\n' "$SHM_PREFIX/lib/libhyprgraphics.so.7"
 export PATH="$SHM_PREFIX/bin:$PATH"
 export LIBGL_ALWAYS_SOFTWARE=1
 export AQ_NO_KMS_REQUIREMENT=1
