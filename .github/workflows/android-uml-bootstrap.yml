@@ -504,15 +504,20 @@ jobs:
           ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' apksigner-certificate.txt | tr -d ':')"
           EXPECTED_CERT="$(printf '%s' "${{ vars.APKARCHY_CERT_SHA256 }}" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test -n "$ACTUAL_CERT" && test "$ACTUAL_CERT" = "$EXPECTED_CERT" || { echo "APK signer does not match the permanent certificate"; exit 1; }
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libuml-k5.so'
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libumlstub-k5.so'
-          ! unzip -l "$APK" | grep -Eq 'lib/arm64-v8a/libuml(stub)?\.so'
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaivhost.so'
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaipresenter.so'
-          unzip -l "$APK" | grep -q 'assets/debai-wl/debai-wl-agent'
-          unzip -l "$APK" | grep -q 'assets/debai-wl/agent.manifest'
+          APK_ENTRIES_FILE="$(mktemp)"
+          unzip -Z1 "$APK" > "$APK_ENTRIES_FILE"
+          require_apk_entry() {
+            grep -Fqx -- "$1" "$APK_ENTRIES_FILE" || { echo "Missing APK entry: $1"; exit 1; }
+          }
+          grep -Fq -- 'lib/arm64-v8a/libuml-k5.so' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'lib/arm64-v8a/libumlstub-k5.so' "$APK_ENTRIES_FILE"
+          ! grep -Eq 'lib/arm64-v8a/libuml(stub)?\.so' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'lib/arm64-v8a/libdebaivhost.so' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'lib/arm64-v8a/libdebaipresenter.so' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'assets/debai-wl/debai-wl-agent' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'assets/debai-wl/agent.manifest' "$APK_ENTRIES_FILE"
           VERIFY_DIR="$(mktemp -d)"
-          trap 'rm -rf "$VERIFY_DIR"' EXIT
+          trap 'rm -rf "$VERIFY_DIR"; rm -f "$APK_ENTRIES_FILE"' EXIT
           unzip -p "$APK" assets/debai-wl/debai-wl-agent > "$VERIFY_DIR/agent"
           unzip -p "$APK" assets/debai-wl/agent.manifest > "$VERIFY_DIR/agent.manifest"
           cmp "$VERIFY_DIR/agent" app/src/main/assets/debai-wl/debai-wl-agent
@@ -524,12 +529,12 @@ jobs:
           test "$MANIFEST_AGENT_COMMIT" = '3f5d8fad1448e49d49bb0159df7f7d47f630fcf7' || { echo "APK agent manifest source commit mismatch"; exit 1; }
           test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
           test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
-          unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
-          unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-image-forwarder'
-          unzip -l "$APK" | grep -q 'assets/debai-wl/hyprland-first-frame.sh'
+          grep -Fq -- 'assets/debai-wl/wayland-probe' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'assets/debai-wl/wayland-image-forwarder' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'assets/debai-wl/hyprland-first-frame.sh' "$APK_ENTRIES_FILE"
           if [[ 'refs/heads/work/shm-first-frame-integration-2026-12-28' == "$GITHUB_REF" ]]; then
-            unzip -l "$APK" | grep -q 'assets/debai-wl/apkarchy-shm-runtime.tar.gz'
-            unzip -l "$APK" | grep -q 'assets/debai-wl/shm-runtime.manifest'
+            grep -Fq -- 'assets/debai-wl/apkarchy-shm-runtime.tar.gz' "$APK_ENTRIES_FILE"
+            grep -Fq -- 'assets/debai-wl/shm-runtime.manifest' "$APK_ENTRIES_FILE"
             VERIFY_SHM="$(mktemp -d)"
             unzip -p "$APK" assets/debai-wl/apkarchy-shm-runtime.tar.gz > "$VERIFY_SHM/runtime.tar.gz"
             unzip -p "$APK" assets/debai-wl/shm-runtime.manifest > "$VERIFY_SHM/manifest"
@@ -542,10 +547,10 @@ jobs:
             tar -tzf "$VERIFY_SHM/runtime.tar.gz" | grep -Eq '^apkarchy-shm-runtime/lib/libaquamarine\.so'
             rm -rf "$VERIFY_SHM"
           fi
-          unzip -l "$APK" | grep -q 'assets/debai-wl/p4-probe-watch.sh'
-          unzip -l "$APK" | grep -q 'assets/debai-wl/apkarchy-p4-probe-watch.service'
-          unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
-          if unzip -l "$APK" | grep -q 'assets/uml/rootfs'; then
+          grep -Fq -- 'assets/debai-wl/p4-probe-watch.sh' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'assets/debai-wl/apkarchy-p4-probe-watch.service' "$APK_ENTRIES_FILE"
+          grep -Fq -- 'assets/debai-wl/g2-keymap.xkb' "$APK_ENTRIES_FILE"
+          if grep -Fq -- 'assets/uml/rootfs' "$APK_ENTRIES_FILE"; then
             echo "Guest rootfs must be downloaded from the pinned GitHub Release, not bundled in the APK"
             exit 1
           fi
