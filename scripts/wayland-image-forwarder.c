@@ -281,15 +281,18 @@ int main(int argc, char **argv) {
     uint8_t attach[12]; put32(attach, 7); put32(attach + 4, 0); put32(attach + 8, 0);
     uint8_t damage[16]; put32(damage, 0); put32(damage + 4, 0);
     put32(damage + 8, width); put32(damage + 12, height);
+    uint8_t frame_callback[4]; put32(frame_callback, 8);
     if (send_request(fd, 5, 1, attach, sizeof(attach), -1) < 0
             || send_request(fd, 5, 2, damage, sizeof(damage), -1) < 0
+            || send_request(fd, 5, 3, frame_callback, sizeof(frame_callback), -1) < 0
             || send_request(fd, 5, 6, NULL, 0, -1) < 0) goto fail;
 
-    int released = 0;
-    while (!released) {
+    int released = 0, callback_done = 0;
+    while (!released || !callback_done) {
         struct event ev;
         if (read_event(fd, &ev, timeout_ms) < 0) goto fail;
         if (ev.object == 7u && ev.opcode == 0u) released = 1;
+        if (ev.object == 8u && ev.opcode == 0u) callback_done = 1;
         if (ev.object == 1u && ev.opcode == 0u) goto fail;
     }
 
