@@ -52,7 +52,7 @@ jobs:
           retention-days: 14
 
   build-uml-apk:
-    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' || (github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-shm-runtime.result == 'success'))
+    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || (github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-shm-runtime.result == 'success'))
     needs: [build-guest, build-shm-runtime]
     permissions:
       contents: read
@@ -382,7 +382,7 @@ jobs:
             cat uml-binaries-K5.sha256
             cat apkarchy-k5-payload.sha256
             sha256sum K5.config
-            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28')) && 'experimental-packaged-not-started' || 'not-included' }}"
+            echo "g2_transport_payload=${{ github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && 'existing-qualified-transport-unchanged' || ((github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && 'experimental-packaged-not-started' || 'not-included') }}"
             if [ -f g2-transport.sha256 ]; then
               echo "g2_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7"
               cat g2-transport.sha256
