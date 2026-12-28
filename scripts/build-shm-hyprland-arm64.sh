@@ -24,7 +24,7 @@ trap cleanup EXIT
 pacman-key --init
 pacman -Sy --noconfirm archlinuxarm-keyring
 pacman-key --populate archlinuxarm
-pacman -Syu --noconfirm --needed base-devel cmake ninja pkgconf git hyprland hyprwayland-scanner mesa
+pacman -Syu --noconfirm --needed base-devel cmake ninja pkgconf git hyprland hyprwayland-scanner hyprland-protocols mesa
 
 command -v cmake >/dev/null
 command -v ninja >/dev/null
@@ -41,6 +41,8 @@ git clone --filter=blob:none "$HYPRLAND_REPO" Hyprland
 git -C Hyprland fetch --depth=1 origin "$HYPRLAND_COMMIT"
 git -C Hyprland checkout --detach "$HYPRLAND_COMMIT"
 test "$(git -C Hyprland rev-parse HEAD)" = "$HYPRLAND_COMMIT"
+git -C Hyprland submodule update --init --depth=1 -- subprojects/udis86
+test -s Hyprland/subprojects/udis86/CMakeLists.txt
 
 # Existing hyprtester client fixtures use memfd for unrelated protocol tests;
 # the shipped compositor/renderer implementation must not introduce it.
