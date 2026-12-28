@@ -289,6 +289,7 @@ jobs:
           install -m 755 reference/debai/host/vhost/target/aarch64-linux-android/release/debai-vhost app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
           aarch64-linux-gnu-gcc -O2 -Wall -Wextra -static -I reference/debai/guest/debai-wl -o app/src/main/assets/debai-wl/debai-wl-agent reference/debai/guest/debai-wl/agent.c
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-probe scripts/wayland-probe.c
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-image-forwarder scripts/wayland-image-forwarder.c
           install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
           install -m 755 scripts/p4-probe-watch.sh app/src/debug/assets/debai-wl/p4-probe-watch.sh
           install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/debug/assets/debai-wl/apkarchy-p4-probe-watch.service
@@ -305,15 +306,18 @@ jobs:
           # Exercise the probe against the pinned real agent in capture-only mode on the runner.
           gcc -O2 -Wall -Wextra -I reference/debai/guest/debai-wl -o "$RUNNER_TEMP/debai-wl-agent-host" reference/debai/guest/debai-wl/agent.c
           gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/wayland-probe-host" scripts/wayland-probe.c
-          scripts/test-wayland-probe.sh "$RUNNER_TEMP/debai-wl-agent-host" "$RUNNER_TEMP/wayland-probe-host" reference/debai/guest/debai-wl/g2-keymap.xkb
-          file app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe
+          gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/wayland-image-forwarder-host" scripts/wayland-image-forwarder.c
+          scripts/test-wayland-probe.sh "$RUNNER_TEMP/debai-wl-agent-host" "$RUNNER_TEMP/wayland-probe-host" reference/debai/guest/debai-wl/g2-keymap.xkb "$RUNNER_TEMP/wayland-image-forwarder-host"
+          file app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder
           readelf -h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | grep -q 'Machine:.*AArch64'
           readelf -h app/src/main/assets/debai-wl/debai-wl-agent | grep -q 'Machine:.*AArch64'
           readelf -d app/src/main/assets/debai-wl/debai-wl-agent 2>&1 | grep -q 'There is no dynamic section'
           readelf -h app/src/main/assets/debai-wl/wayland-probe | grep -q 'Machine:.*AArch64'
           readelf -d app/src/main/assets/debai-wl/wayland-probe 2>&1 | grep -q 'There is no dynamic section'
+          readelf -h app/src/main/assets/debai-wl/wayland-image-forwarder | grep -q 'Machine:.*AArch64'
+          readelf -d app/src/main/assets/debai-wl/wayland-image-forwarder 2>&1 | grep -q 'There is no dynamic section'
           sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
-          sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service >> g2-transport.sha256
+          sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service scripts/wayland-image-forwarder.c app/src/main/assets/debai-wl/hyprland-first-frame.sh >> g2-transport.sha256
       - name: Write Android build provenance
         env:
           GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
@@ -426,6 +430,8 @@ jobs:
           test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
           test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
+          unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-image-forwarder'
+          unzip -l "$APK" | grep -q 'assets/debai-wl/hyprland-first-frame.sh'
           unzip -l "$APK" | grep -q 'assets/debai-wl/p4-probe-watch.sh'
           unzip -l "$APK" | grep -q 'assets/debai-wl/apkarchy-p4-probe-watch.service'
           unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
