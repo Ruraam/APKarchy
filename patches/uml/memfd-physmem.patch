@@ -1,0 +1,99 @@
+From: Ruraam Technologies
+Subject: [PATCH] UML: back guest physmem with memfd when available
+
+Upstream base: zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750
+Reference: Podroid 1.3.0 memfd-physmem.patch (idea and mechanism), GPL-2.0.
+Ruraam adaptations: empty UML_PHYSMEM_FILE is treated as unset; non-empty value
+forces the historical tempfile path; memfd_create and ftruncate failures both
+close/fallback with errno diagnostics; selected backing path is logged; memfd
+is size-sealed (SHRINK/GROW) after sizing; check_tmpexec remains on the
+historical executable-tempfile path. No F_SEAL_WRITE is applied.
+
+diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
+index 72f302f..eb9b692 100644
+--- a/arch/um/os-Linux/mem.c
++++ b/arch/um/os-Linux/mem.c
+@@ -14,6 +14,7 @@
+ #include <sys/mman.h>
+ #include <sys/vfs.h>
+ #include <linux/magic.h>
++#include <asm/unistd.h>
+ #include <init.h>
+ #include <kern_util.h>
+ #include <os.h>
+@@ -180,11 +181,46 @@ out:
+ 
+ #define TEMPNAME_TEMPLATE "/vm_file-XXXXXX"
+ 
+-static int __init create_tmp_file(unsigned long long len)
++static int __init create_tmp_file(unsigned long long len, int try_memfd)
+ {
+ 	int fd, err;
+ 	char zero;
+ 
++	if (try_memfd) {
++		const char *file_override = getenv("UML_PHYSMEM_FILE");
++
++		/* An empty override is equivalent to an unset variable. */
++		if (file_override == NULL || *file_override == '\0') {
++			fd = syscall(__NR_memfd_create, "uml-physmem",
++				     MFD_CLOEXEC | MFD_ALLOW_SEALING);
++			if (fd < 0) {
++				err = errno;
++				os_warn("memfd_create(uml-physmem) failed: errno=%d (%s); "
++					"falling back to temporary file\n",
++					err, strerror(err));
++			} else if (ftruncate(fd, (off_t)len) < 0) {
++				err = errno;
++				if (close(fd) < 0)
++					os_warn("close after memfd ftruncate failure: "
++						"errno=%d (%s)\n", errno,
++						strerror(errno));
++				os_warn("ftruncate(uml-physmem, %llu) failed: "
++					"errno=%d (%s); falling back to temporary file\n",
++					len, err, strerror(err));
++			} else {
++				if (fcntl(fd, F_ADD_SEALS,
++					  F_SEAL_SHRINK | F_SEAL_GROW) < 0)
++					os_warn("Could not seal physmem size: "
++						"errno=%d (%s); continuing unsealed\n",
++						errno, strerror(errno));
++				os_info("UML memory backing: memfd size=%llu\n", len);
++				return fd;
++			}
++		} else {
++			os_info("UML_PHYSMEM_FILE is non-empty; using temporary-file backing\n");
++		}
++	}
++
+ 	fd = make_tempfile(TEMPNAME_TEMPLATE);
+ 	if (fd < 0)
+ 		exit(1);
+@@ -206,6 +242,9 @@ static int __init create_tmp_file(unsigned long long len)
+ 		exit(1);
+ 	}
+ 
++	if (try_memfd)
++		os_info("UML memory backing: temporary file size=%llu (tempdir=%s)\n",
++			len, tempdir);
+ 	return fd;
+ }
+ 
+@@ -213,7 +252,7 @@ int __init create_mem_file(unsigned long long len)
+ {
+ 	int err, fd;
+ 
+-	fd = create_tmp_file(len);
++	fd = create_tmp_file(len, 1);
+ 
+ 	err = os_set_exec_close(fd);
+ 	if (err < 0) {
+@@ -226,7 +265,7 @@ void __init check_tmpexec(void)
+ void __init check_tmpexec(void)
+ {
+ 	void *addr;
+-	int err, fd = create_tmp_file(UM_KERN_PAGE_SIZE);
++	int err, fd = create_tmp_file(UM_KERN_PAGE_SIZE, 0);
+ 
+ 	addr = mmap(NULL, UM_KERN_PAGE_SIZE,
+ 		    PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, fd, 0);
