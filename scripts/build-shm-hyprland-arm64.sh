@@ -69,7 +69,7 @@ grep -Fxq 'apkarchy-shm-runtime/bin/Hyprland' "$OUT/archive-list.txt"
 grep -Eq '^apkarchy-shm-runtime/lib/libaquamarine\.so' "$OUT/archive-list.txt"
 
 HYPRLAND_SHA256="$(sha256sum "$STAGED_PREFIX/bin/Hyprland" | awk '{print $1}')"
-AQUAMARINE_LIB="$(find "$STAGED_PREFIX/lib" -maxdepth 1 -type f -name 'libaquamarine.so*' | sort | head -n 1)"
+AQUAMARINE_LIB="$(find "$STAGED_PREFIX/lib" -maxdepth 1 -type f -name 'libaquamarine.so*' -print -quit)"
 AQUAMARINE_SHA256="$(sha256sum "$AQUAMARINE_LIB" | awk '{print $1}')"
 ARCHIVE_SHA256="$(sha256sum "$OUT/apkarchy-shm-runtime.tar.gz" | awk '{print $1}')"
 cat > "$OUT/shm-runtime.manifest" <<MANIFEST
