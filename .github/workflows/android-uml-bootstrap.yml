@@ -172,7 +172,7 @@ jobs:
           grep -Fq 'fn post_done(&self, event: &VringRwLock, done: &Done) -> io::Result<bool>' reference/debai/host/vhost/src/main.rs
       # Reuse the verified K5 binary for APK-only builds. Bump k5-r2 in the
       # cache key when the K5 build recipe changes.
-      # SHM uses the immutable K5 payload recovered from the last green pre-SHM CI (#293).
+      # SHM uses immutable K5 from CI #293, artifact 18022879169 (archive SHA-256 04b1512a4649390eb597534b57d223349d3722046564ea818a927d65006fde97).
       # Never rebuild K5 on this branch; verify every byte against the recorded #293 hashes.
       - name: Download pre-memfd K5 payload from CI #293
         if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
