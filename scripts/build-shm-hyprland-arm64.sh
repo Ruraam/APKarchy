@@ -26,7 +26,9 @@ ln -s "$STAGE$PREFIX" "$PREFIX"
 cleanup() { rm -f "$PREFIX"; }
 trap cleanup EXIT
 
-pacman -Syu --noconfirm --needed base-devel cmake ninja pkgconf git hyprland hyprwayland-scanner mesa
+pacman-key --init
+pacman-key --populate archlinuxarm
+pacman -Syu --noconfirm --needed archlinuxarm-keyring base-devel cmake ninja pkgconf git hyprland hyprwayland-scanner mesa
 
 git clone --filter=blob:none "$AQUAMARINE_REPO" aquamarine
 git -C aquamarine fetch --depth=1 origin "$AQUAMARINE_COMMIT"
