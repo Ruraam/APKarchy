@@ -57,6 +57,14 @@ for _ in $(seq 1 100); do
 done
 [[ -S "$socket" ]] || fail "agent did not create Wayland socket"
 "$client" --socket "$socket" --frames 3 --timeout-ms 5000 >"$work/client.log" 2>&1 || fail "probe client exited non-zero"
+# The pinned agent restarts its per-surface capture serial at zero for each
+# Wayland client. Preserve the three probe captures before the forwarder creates
+# its own surface, otherwise frame-00000000.ppm is overwritten.
+probe_ppm_count=$(find "$work" -type f -name 'frame-*.ppm' | wc -l)
+[[ "$probe_ppm_count" -eq 3 ]] || fail "expected 3 probe frame PPM files, got $probe_ppm_count"
+probe_captures="$work/probe-captures"
+mkdir -p "$probe_captures"
+mv "$work"/frame-*.ppm "$probe_captures"/
 {
   printf 'P6\n2 2\n255\n'
   printf '\377\000\000\000\377\000\000\000\377\377\377\377'
