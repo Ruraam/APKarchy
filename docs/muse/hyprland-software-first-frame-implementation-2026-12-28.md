@@ -78,7 +78,8 @@ Vérifications effectuées dans cette session :
 - rapport Iceman T1–T4 lu sur GitHub ;
 - branche créée depuis le commit de base exact ;
 - fichiers et modifications poussés sur GitHub ;
-- revue statique des chemins de démarrage, des globals Wayland agent, du presenter et du workflow.
+- revue statique des chemins de démarrage, des globals Wayland agent, du presenter et du workflow ;
+- contrôle de syntaxe Bash (`bash -n`) du lanceur : PASS.
 
 Vérifications non exécutées :
 - aucune compilation C host/aarch64 ;
