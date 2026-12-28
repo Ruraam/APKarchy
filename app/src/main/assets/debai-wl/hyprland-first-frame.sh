@@ -21,8 +21,12 @@ done
 # Use a private volatile runtime directory. This avoids persistent rootfs
 # changes and does not depend on logind/PAM creating /run/user/<uid>.
 export XDG_RUNTIME_DIR="/run/apkarchy/user-$UID_NOW"
-mkdir -p "$XDG_RUNTIME_DIR" "$LOG_DIR"
-chmod 0700 "$XDG_RUNTIME_DIR"
+export XDG_CONFIG_HOME="/run/apkarchy/config-$UID_NOW"
+export XDG_CACHE_HOME="/run/apkarchy/cache-$UID_NOW"
+export XDG_STATE_HOME="/run/apkarchy/state-$UID_NOW"
+export XDG_DATA_HOME="/run/apkarchy/data-$UID_NOW"
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$LOG_DIR"
+chmod 0700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME"
 [[ "$(stat -c '%u' "$XDG_RUNTIME_DIR")" == "$UID_NOW" ]] || fail "runtime-dir-owner-mismatch"
 export TMPDIR="$LOG_DIR"
 
@@ -34,6 +38,7 @@ export HYPRLAND_NO_SD_VARS=1
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=Hyprland
 export OMARCHY_PATH=/usr/share/omarchy
+export HYPRLAND_CONFIG="$LOG_DIR/hyprland.lua"
 
 # Load Omarchy's own compositor look-and-feel and software-rendering defaults,
 # but deliberately skip its autostart/provisioning hook in this first-frame
@@ -65,7 +70,7 @@ log_dir=$3
 runtime=$4
 baseline=$5
 
-Hyprland --config "$log_dir/hyprland.lua" >"$log_dir/hyprland.log" 2>&1 &
+Hyprland >"$log_dir/hyprland.log" 2>&1 &
 hypr_pid=$!
 cleanup() {
   if kill -0 "$hypr_pid" 2>/dev/null; then
