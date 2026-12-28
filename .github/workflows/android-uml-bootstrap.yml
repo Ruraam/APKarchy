@@ -59,7 +59,7 @@ jobs:
           retention-days: 14
 
   build-uml-apk:
-    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' && always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame')
+    if: always() && github.event_name != 'pull_request' && ((github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-guest.result == 'skipped' && needs.build-shm-runtime.result == 'success') || (github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame')))
     needs: [build-guest, build-shm-runtime]
     permissions:
       contents: read
@@ -162,7 +162,7 @@ jobs:
           "$HARNESS_BUILD/driver_release_model_test"
           echo "driver_release_model_test: ALL OK"
       - name: Apply bounded RELEASE_WAIT host diagnostics
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
         run: |
           set -Eeuo pipefail
           python3 scripts/patch-debai-release-wait-diagnostics.py reference/debai/host/vhost/src/main.rs
@@ -185,8 +185,15 @@ jobs:
             uml-binaries-K5.sha256
             apkarchy-k5-payload.sha256
           key: apkarchy-k5-r5-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-3f5d8fad1448e49d49bb0159df7f7d47f630fcf7-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
+      - name: Require verified K5 cache hit for SHM APK-only build
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        env:
+          K5_CACHE_HIT: ${{ steps.k5-cache.outputs.cache-hit }}
+        run: |
+          set -Eeuo pipefail
+          test "$K5_CACHE_HIT" = 'true' || { echo "SHM APK-only build requires the exact verified K5 cache; refusing any K5 rebuild."; exit 1; }
       - name: Checkout pinned K5 kernel source
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: zalexdev/linux-um-arm64
@@ -194,7 +201,7 @@ jobs:
           path: kernel
           persist-credentials: false
       - name: Build K5 kernel with DebAI VirtIO driver
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         working-directory: kernel
         run: |
           set -Eeuo pipefail
@@ -292,7 +299,7 @@ jobs:
           (cd .. && sha256sum libuml-k5.so libumlstub-k5.so K5.config > uml-binaries-K5.sha256)
           (cd .. && sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > apkarchy-k5-payload.sha256)
       - name: Save K5 kernel build cache
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
