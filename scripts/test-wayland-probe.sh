@@ -89,7 +89,7 @@ assert_count 'APKARCHY_WL_PROBE_FRAME frame=' 3 "$work/client.log"
 assert_count 'APKARCHY_WL_PROBE_FRAME_DONE seq=' 3 "$work/client.log"
 assert_count 'APKARCHY_P4_PROBE_FRAME' 3 "$work/client.log"
 assert_contains 'rotating=3' "$work/client.log"
-ppm_count=$(find "$work" -maxdepth 1 -name 'frame-*.ppm' -type f | wc -l)
+ppm_count=$(find "$work" -type f -name 'frame-*.ppm' | wc -l)
 [[ "$ppm_count" -eq 4 ]] || fail "expected 4 captured frame PPM files (3 probe + 1 image), got $ppm_count"
 assert_count 'frame surface=' 4 "$work/agent.log"
 assert_contains 'buffer_release=1' "$work/client.log"
