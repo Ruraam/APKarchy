@@ -187,8 +187,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           APK293=pre-memfd-k5/app/build/outputs/apk/debug/app-debug.apk
-          K5DIR=pre-memfd-k5/app/src/main/jniLibs/arm64-v8a
+          K5DIR=pre-memfd-k5/extracted-k5
           test -s "$APK293"
+          mkdir -p "$K5DIR"
+          unzip -p "$APK293" lib/arm64-v8a/libuml-k5.so > "$K5DIR/libuml-k5.so"
+          unzip -p "$APK293" lib/arm64-v8a/libumlstub-k5.so > "$K5DIR/libumlstub-k5.so"
           test -s "$K5DIR/libuml-k5.so"
           test -s "$K5DIR/libumlstub-k5.so"
           test -s pre-memfd-k5/K5.config
