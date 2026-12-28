@@ -4,6 +4,9 @@ set -Eeuo pipefail
 readonly HOSTFS=/mnt/apkarchy-hostfs
 readonly AGENT_SOCKET=/run/apkarchy/wayland-0
 readonly LOG_DIR=/run/apkarchy/hyprland-first-frame
+readonly SHM_PREFIX="$HOSTFS/apkarchy-shm-runtime"
+readonly SHM_ARCHIVE="$HOSTFS/apkarchy-shm-runtime.tar.gz"
+readonly SHM_MANIFEST="$HOSTFS/apkarchy-shm-runtime.manifest"
 readonly UID_NOW="$(id -u)"
 
 fail() {
@@ -12,11 +15,27 @@ fail() {
 }
 
 [[ "$UID_NOW" != 0 ]] || fail "run-as-existing-unprivileged-user-not-root"
-for command in Hyprland hyprctl grim dbus-run-session timeout; do
+for command in tar sha256sum hyprctl grim dbus-run-session timeout; do
   command -v "$command" >/dev/null 2>&1 || fail "missing-command-$command"
 done
 [[ -S "$AGENT_SOCKET" ]] || fail "debai-wayland-agent-not-listening"
 [[ -x "$HOSTFS/apkarchy-wayland-image-forwarder" ]] || fail "image-forwarder-not-staged"
+[[ -s "$SHM_ARCHIVE" && -s "$SHM_MANIFEST" ]] || fail "patched-shm-runtime-not-staged"
+grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' "$SHM_MANIFEST" || fail "aquamarine-runtime-provenance-mismatch"
+grep -Fq 'hyprland_commit=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f' "$SHM_MANIFEST" || fail "hyprland-runtime-provenance-mismatch"
+grep -Fq 'memfd_create=absent' "$SHM_MANIFEST" || fail "runtime-memfd-policy-mismatch"
+EXPECTED_ARCHIVE_SHA="$(awk -F= '$1 == "archive_sha256" {print $2}' "$SHM_MANIFEST")"
+ACTUAL_ARCHIVE_SHA="$(sha256sum "$SHM_ARCHIVE" | awk '{print $1}')"
+[[ -n "$EXPECTED_ARCHIVE_SHA" && "$ACTUAL_ARCHIVE_SHA" == "$EXPECTED_ARCHIVE_SHA" ]] || fail "patched-shm-runtime-checksum-mismatch"
+UNPACK_DIR="$HOSTFS/.apkarchy-shm-runtime.unpack"
+rm -rf "$UNPACK_DIR"
+mkdir -p "$UNPACK_DIR"
+tar -xzf "$SHM_ARCHIVE" -C "$UNPACK_DIR" || fail "patched-shm-runtime-extract-failed"
+[[ -x "$UNPACK_DIR/apkarchy-shm-runtime/bin/Hyprland" ]] || fail "patched-hyprland-binary-missing"
+[[ -f "$UNPACK_DIR/apkarchy-shm-runtime/lib/libaquamarine.so.15" ]] || compgen -G "$UNPACK_DIR/apkarchy-shm-runtime/lib/libaquamarine.so*" >/dev/null || fail "patched-aquamarine-library-missing"
+rm -rf "$SHM_PREFIX"
+mv "$UNPACK_DIR/apkarchy-shm-runtime" "$SHM_PREFIX"
+rmdir "$UNPACK_DIR"
 
 # Use a private volatile runtime directory. This avoids persistent rootfs
 # changes and does not depend on logind/PAM creating /run/user/<uid>.
@@ -30,6 +49,8 @@ chmod 0700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_H
 [[ "$(stat -c '%u' "$XDG_RUNTIME_DIR")" == "$UID_NOW" ]] || fail "runtime-dir-owner-mismatch"
 export TMPDIR="$LOG_DIR"
 
+export LD_LIBRARY_PATH="$SHM_PREFIX/lib:$SHM_PREFIX/lib64:${LD_LIBRARY_PATH:-}"
+export PATH="$SHM_PREFIX/bin:$PATH"
 export LIBGL_ALWAYS_SOFTWARE=1
 export AQ_NO_KMS_REQUIREMENT=1
 export HYPRLAND_NO_RT=1
@@ -70,7 +91,7 @@ log_dir=$3
 runtime=$4
 baseline=$5
 
-Hyprland >"$log_dir/hyprland.log" 2>&1 &
+"$SHM_PREFIX/bin/Hyprland" >"$log_dir/hyprland.log" 2>&1 &
 hypr_pid=$!
 cleanup() {
   if kill -0 "$hypr_pid" 2>/dev/null; then
