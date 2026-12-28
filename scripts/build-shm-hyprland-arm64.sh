@@ -5,7 +5,7 @@ readonly AQUAMARINE_REPO=https://github.com/Ruraam/aquamarine.git
 readonly AQUAMARINE_COMMIT=886f6322db9b3f02f15e4e790ddc7616221dc5cc
 readonly HYPRLAND_REPO=https://github.com/Ruraam/Hyprland.git
 readonly HYPRLAND_COMMIT=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f
-readonly RELEASE_TAG="shm-runtime-aq-${AQUAMARINE_COMMIT:0:8}-hy-${HYPRLAND_COMMIT:0:8}-r2"
+readonly RELEASE_TAG="shm-runtime-aq-${AQUAMARINE_COMMIT:0:8}-hy-${HYPRLAND_COMMIT:0:8}-r3"
 readonly PREFIX=/mnt/apkarchy-hostfs/apkarchy-shm-runtime
 readonly STAGE="${RUNNER_TEMP:-/tmp}/apkarchy-shm-stage"
 readonly OUT="${APKARCHY_SHM_OUTPUT_DIR:-shm-runtime-output}"
@@ -56,12 +56,12 @@ verify_runtime_dependency_closure() {
     echo "Hyprland dependency is not bundled: $name => $resolved" >&2
     return 1
   done < <(awk '/=>/ && $3 ~ /^\// {print $1, $3}' "$report")
-  test -f "$prefix/lib/libhyprgraphics.so.7" || {
-    echo "Required Hyprland dependency missing from runtime: libhyprgraphics.so.7" >&2
+  test -f "$prefix/lib/libhyprgraphics.so.8" || {
+    echo "Required Hyprland dependency missing from runtime: libhyprgraphics.so.8" >&2
     return 1
   }
-  grep -Fq "$prefix/lib/libhyprgraphics.so.7" "$report" || {
-    echo "libhyprgraphics.so.7 did not resolve from the SHM runtime prefix" >&2
+  grep -Fq "$prefix/lib/libhyprgraphics.so.8" "$report" || {
+    echo "libhyprgraphics.so.8 did not resolve from the SHM runtime prefix" >&2
     return 1
   }
   grep -Fq "$prefix/lib/libaquamarine.so.15" "$report" || {
@@ -148,12 +148,12 @@ if [[ "$HTTP_CODE" == "200" ]]; then
   grep -Fxq 'rootfs_mutation=none' "$OUT/shm-runtime.manifest"
   grep -Fxq "runtime_release_tag=$RELEASE_TAG" "$OUT/shm-runtime.manifest"
   grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' "$OUT/shm-runtime.manifest"
-  grep -Fxq 'hyprland_required_library=libhyprgraphics.so.7' "$OUT/shm-runtime.manifest"
+  grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' "$OUT/shm-runtime.manifest"
   ! grep -Fq 'not found' "$OUT/hyprland-ldd.txt"
   tar -tzf "$OUT/apkarchy-shm-runtime.tar.gz" > "$STAGE/archive-list.txt"
   grep -Fxq 'apkarchy-shm-runtime/bin/Hyprland' "$STAGE/archive-list.txt"
   grep -Eq '^apkarchy-shm-runtime/lib/libaquamarine\.so' "$STAGE/archive-list.txt"
-  grep -Fxq 'apkarchy-shm-runtime/lib/libhyprgraphics.so.7' "$STAGE/archive-list.txt"
+  grep -Fxq 'apkarchy-shm-runtime/lib/libhyprgraphics.so.8' "$STAGE/archive-list.txt"
   mkdir -p "$STAGE/mnt/apkarchy-hostfs"
   tar -xzf "$OUT/apkarchy-shm-runtime.tar.gz" -C "$STAGE/mnt/apkarchy-hostfs"
   STAGED_PREFIX="$STAGE/mnt/apkarchy-hostfs/apkarchy-shm-runtime"
@@ -233,7 +233,7 @@ tar -C "$STAGE/mnt/apkarchy-hostfs" -czf "$OUT/apkarchy-shm-runtime.tar.gz" apka
 tar -tzf "$OUT/apkarchy-shm-runtime.tar.gz" > "$STAGE/archive-list.txt"
 grep -Fxq 'apkarchy-shm-runtime/bin/Hyprland' "$STAGE/archive-list.txt"
 grep -Eq '^apkarchy-shm-runtime/lib/libaquamarine\.so' "$STAGE/archive-list.txt"
-grep -Fxq 'apkarchy-shm-runtime/lib/libhyprgraphics.so.7' "$STAGE/archive-list.txt"
+grep -Fxq 'apkarchy-shm-runtime/lib/libhyprgraphics.so.8' "$STAGE/archive-list.txt"
 
 # Re-extract the exact archive and verify its dependency closure, not the build host.
 mkdir -p "$STAGE/archive-verify"
@@ -261,7 +261,7 @@ runtime_prefix=$PREFIX
 runtime_release_tag=$RELEASE_TAG
 hyprland_dependency_policy=non-glibc-closure-bundled
 hyprland_dependency_count=$BUNDLED_DEPENDENCY_COUNT
-hyprland_required_library=libhyprgraphics.so.7
+hyprland_required_library=libhyprgraphics.so.8
 archive=apkarchy-shm-runtime.tar.gz
 archive_sha256=$ARCHIVE_SHA256
 memfd_create=absent
