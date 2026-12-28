@@ -21,14 +21,39 @@ concurrency:
 
 jobs:
   build-guest:
-    if: github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/fix/backend-vhost-event-id' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation' && github.ref != 'refs/heads/feat/hyprland-software-first-frame'
+    if: github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/fix/backend-vhost-event-id' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation' && github.ref != 'refs/heads/feat/hyprland-software-first-frame' && github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28'
     permissions:
       contents: write
     uses: ./.github/workflows/build-arch-guest.yml
 
+  build-shm-runtime:
+    if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: archlinux:base-devel
+    timeout-minutes: 180
+    steps:
+      - name: Checkout APKarchy
+        uses: actions/checkout@v4
+      - name: Build pinned Aquamarine and Hyprland for the ARM64 guest
+        run: |
+          set -Eeuo pipefail
+          chmod +x scripts/build-shm-hyprland-arm64.sh
+          scripts/build-shm-hyprland-arm64.sh
+      - name: Upload patched SHM runtime and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-shm-runtime
+          path: |
+            shm-runtime-output/apkarchy-shm-runtime.tar.gz
+            shm-runtime-output/shm-runtime.manifest
+            shm-runtime-output/hyprland-ldd.txt
+          if-no-files-found: error
+          retention-days: 14
+
   build-uml-apk:
-    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame')
-    needs: build-guest
+    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || (github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-shm-runtime.result == 'success'))
+    needs: [build-guest, build-shm-runtime]
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -36,6 +61,23 @@ jobs:
     steps:
       - name: Checkout APKarchy
         uses: actions/checkout@v4
+      - name: Download patched SHM runtime
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-shm-runtime
+          path: shm-runtime-output
+      - name: Stage patched SHM runtime in APK assets
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        run: |
+          set -Eeuo pipefail
+          mkdir -p app/src/main/assets/debai-wl
+          install -m 0644 shm-runtime-output/apkarchy-shm-runtime.tar.gz app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz
+          install -m 0644 shm-runtime-output/shm-runtime.manifest app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fq 'hyprland_commit=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fq 'memfd_create=absent' app/src/main/assets/debai-wl/shm-runtime.manifest
+          sha256sum -c <(awk -F= '$1 == "archive_sha256" {print $2 "  app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz"}' app/src/main/assets/debai-wl/shm-runtime.manifest)
       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -45,7 +87,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
@@ -53,7 +95,7 @@ jobs:
           path: reference/debai
           persist-credentials: false
       - name: Verify pinned DebAI lot2 v3 transport source
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         run: |
           set -Eeuo pipefail
           # v3 event-driven negotiation (v2 legacy kept for compat)
@@ -97,7 +139,7 @@ jobs:
           grep -Fq 'git apply "$here/../patches/uml/debai-wl-g1.patch"' "$VARIANT_SCRIPT"
           ! grep -Fq 'patch -p1 < "$here/../patches/uml/debai-wl-g1.patch"' "$VARIANT_SCRIPT"
       - name: Run pinned DebAI C release harnesses
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         run: |
           set -Eeuo pipefail
           # Compile and run the harnesses directly from the pinned DebAI checkout; no copy.
@@ -113,7 +155,7 @@ jobs:
           "$HARNESS_BUILD/driver_release_model_test"
           echo "driver_release_model_test: ALL OK"
       - name: Apply bounded RELEASE_WAIT host diagnostics
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         run: |
           set -Eeuo pipefail
           python3 scripts/patch-debai-release-wait-diagnostics.py reference/debai/host/vhost/src/main.rs
@@ -124,7 +166,7 @@ jobs:
       # cache key when the K5 build recipe changes.
       - name: Restore verified K5 kernel build
         id: k5-cache
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -137,7 +179,7 @@ jobs:
             apkarchy-k5-payload.sha256
           key: apkarchy-k5-r5-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-3f5d8fad1448e49d49bb0159df7f7d47f630fcf7-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
       - name: Checkout pinned K5 kernel source
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: zalexdev/linux-um-arm64
@@ -145,7 +187,7 @@ jobs:
           path: kernel
           persist-credentials: false
       - name: Build K5 kernel with DebAI VirtIO driver
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         working-directory: kernel
         run: |
           set -Eeuo pipefail
@@ -243,7 +285,7 @@ jobs:
           (cd .. && sha256sum libuml-k5.so libumlstub-k5.so K5.config > uml-binaries-K5.sha256)
           (cd .. && sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > apkarchy-k5-payload.sha256)
       - name: Save K5 kernel build cache
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -256,7 +298,7 @@ jobs:
             apkarchy-k5-payload.sha256
           key: ${{ steps.k5-cache.outputs.cache-primary-key }}
       - name: Verify cached or newly built K5 kernel
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         run: |
           set -Eeuo pipefail
           test -s app/src/main/jniLibs/arm64-v8a/libuml-k5.so
@@ -267,12 +309,12 @@ jobs:
           sha256sum -c uml-binaries-K5.sha256
           sha256sum -c apkarchy-k5-payload.sha256
       - name: Set up Rust for Android ARM64
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
       - name: Build experimental G2 vhost backend and guest agent
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         run: |
           set -Eeuo pipefail
           sudo apt-get update
@@ -320,6 +362,9 @@ jobs:
           readelf -d app/src/main/assets/debai-wl/wayland-image-forwarder 2>&1 | grep -q 'There is no dynamic section'
           sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
           sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service scripts/wayland-image-forwarder.c app/src/main/assets/debai-wl/hyprland-first-frame.sh >> g2-transport.sha256
+          if [[ -f app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz ]]; then
+            sha256sum app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz app/src/main/assets/debai-wl/shm-runtime.manifest >> g2-transport.sha256
+          fi
       - name: Write Android build provenance
         env:
           GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
@@ -346,6 +391,12 @@ jobs:
             echo "guest_release_tag=$GUEST_RELEASE_TAG"
             echo "guest_image_sha256=$GUEST_IMAGE_SHA256"
             echo "guest_payload_not_bundled=true"
+            if [[ -f app/src/main/assets/debai-wl/shm-runtime.manifest ]]; then
+              echo "shm_runtime_manifest=app/src/main/assets/debai-wl/shm-runtime.manifest"
+              cat app/src/main/assets/debai-wl/shm-runtime.manifest
+            else
+              echo "shm_runtime=not-included"
+            fi
             cat uml-binaries-K5.sha256
             cat apkarchy-k5-payload.sha256
           } > apkarchy-provenance.txt
@@ -434,6 +485,21 @@ jobs:
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-image-forwarder'
           unzip -l "$APK" | grep -q 'assets/debai-wl/hyprland-first-frame.sh'
+          if [[ 'refs/heads/work/shm-first-frame-integration-2026-12-28' == "$GITHUB_REF" ]]; then
+            unzip -l "$APK" | grep -q 'assets/debai-wl/apkarchy-shm-runtime.tar.gz'
+            unzip -l "$APK" | grep -q 'assets/debai-wl/shm-runtime.manifest'
+            VERIFY_SHM="$(mktemp -d)"
+            unzip -p "$APK" assets/debai-wl/apkarchy-shm-runtime.tar.gz > "$VERIFY_SHM/runtime.tar.gz"
+            unzip -p "$APK" assets/debai-wl/shm-runtime.manifest > "$VERIFY_SHM/manifest"
+            cmp "$VERIFY_SHM/runtime.tar.gz" app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz
+            cmp "$VERIFY_SHM/manifest" app/src/main/assets/debai-wl/shm-runtime.manifest
+            test "$(sha256sum "$VERIFY_SHM/runtime.tar.gz" | awk '{print $1}')" = "$(awk -F= '$1 == "archive_sha256" {print $2}' "$VERIFY_SHM/manifest")"
+            grep -Fq 'memfd_create=absent' "$VERIFY_SHM/manifest"
+            grep -Fq 'rootfs_mutation=none' "$VERIFY_SHM/manifest"
+            tar -tzf "$VERIFY_SHM/runtime.tar.gz" | grep -Fxq 'apkarchy-shm-runtime/bin/Hyprland'
+            tar -tzf "$VERIFY_SHM/runtime.tar.gz" | grep -Eq '^apkarchy-shm-runtime/lib/libaquamarine\.so'
+            rm -rf "$VERIFY_SHM"
+          fi
           unzip -l "$APK" | grep -q 'assets/debai-wl/p4-probe-watch.sh'
           unzip -l "$APK" | grep -q 'assets/debai-wl/apkarchy-p4-probe-watch.service'
           unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
