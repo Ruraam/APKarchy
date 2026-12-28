@@ -225,7 +225,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    char shm_path[] = "/run/apkarchy/wayland-frame-XXXXXX";
+    const char *tmpdir = getenv("TMPDIR");
+    if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
+    char shm_path[512];
+    int path_length = snprintf(shm_path, sizeof(shm_path), "%s/apkarchy-wayland-frame-XXXXXX", tmpdir);
+    if (path_length < 0 || (size_t)path_length >= sizeof(shm_path)) {
+        fprintf(stderr, "temporary shm path is too long\n");
+        free(pixels);
+        return 1;
+    }
     int shm_fd = mkstemp(shm_path);
     if (shm_fd < 0 || unlink(shm_path) < 0 || ftruncate(shm_fd, (off_t)bytes) < 0) {
         perror("temporary shm file");
