@@ -10,11 +10,6 @@ readonly STAGE="${RUNNER_TEMP:-/tmp}/apkarchy-shm-stage"
 readonly OUT="${APKARCHY_SHM_OUTPUT_DIR:-shm-runtime-output}"
 
 command -v pacman >/dev/null
-command -v cmake >/dev/null
-command -v ninja >/dev/null
-command -v git >/dev/null
-command -v pkg-config >/dev/null
-command -v readelf >/dev/null
 
 rm -rf "$STAGE" "$OUT"
 mkdir -p "$STAGE$PREFIX" "$OUT" "$(dirname "$PREFIX")"
@@ -27,8 +22,15 @@ cleanup() { rm -f "$PREFIX"; }
 trap cleanup EXIT
 
 pacman-key --init
+pacman -Sy --noconfirm archlinuxarm-keyring
 pacman-key --populate archlinuxarm
-pacman -Syu --noconfirm --needed archlinuxarm-keyring base-devel cmake ninja pkgconf git hyprland hyprwayland-scanner mesa
+pacman -Syu --noconfirm --needed base-devel cmake ninja pkgconf git hyprland hyprwayland-scanner mesa
+
+command -v cmake >/dev/null
+command -v ninja >/dev/null
+command -v git >/dev/null
+command -v pkg-config >/dev/null
+command -v readelf >/dev/null
 
 git clone --filter=blob:none "$AQUAMARINE_REPO" aquamarine
 git -C aquamarine fetch --depth=1 origin "$AQUAMARINE_COMMIT"
