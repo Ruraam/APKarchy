@@ -312,7 +312,7 @@ jobs:
           readelf -d app/src/main/assets/debai-wl/debai-wl-agent 2>&1 | grep -q 'There is no dynamic section'
           readelf -h app/src/main/assets/debai-wl/wayland-probe | grep -q 'Machine:.*AArch64'
           readelf -d app/src/main/assets/debai-wl/wayland-probe 2>&1 | grep -q 'There is no dynamic section'
-          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
+          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
           sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service >> g2-transport.sha256
       - name: Write Android build provenance
         env:
