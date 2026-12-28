@@ -684,6 +684,7 @@ public final class UmlService extends Service {
             // optional K5 tools only after that contract has been checked, but before UML starts.
             if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
                 stageWaylandProbe(command.hostfsDir, log);
+                stageHyprlandFirstFrame(command.hostfsDir, log);
                 if (BuildConfig.DEBUG) stageP4ProbeSupport(command.hostfsDir, log);
             }
 
@@ -1649,6 +1650,16 @@ public final class UmlService extends Service {
         }
         appendLogLine(log, "APKARCHY_WL_PROBE_STAGED=1 path=/mnt/apkarchy-hostfs/apkarchy-wayland-probe bytes="
                 + probe.length());
+    }
+
+    private void stageHyprlandFirstFrame(File hostfsDir, File log) throws IOException {
+        stageAsset("debai-wl/wayland-image-forwarder",
+                new File(hostfsDir, "apkarchy-wayland-image-forwarder"), true);
+        stageAsset("debai-wl/hyprland-first-frame.sh",
+                new File(hostfsDir, "apkarchy-hyprland-first-frame.sh"), true);
+        appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
+                + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
+                + " manual=true rootfs_mutation=false device_test_pending=true");
     }
 
     private void stageP4ProbeSupport(File hostfsDir, File log) throws IOException {
