@@ -42,7 +42,9 @@ git -C Hyprland fetch --depth=1 origin "$HYPRLAND_COMMIT"
 git -C Hyprland checkout --detach "$HYPRLAND_COMMIT"
 test "$(git -C Hyprland rev-parse HEAD)" = "$HYPRLAND_COMMIT"
 
-if grep -R -n --exclude-dir=.git 'memfd_create' aquamarine Hyprland; then
+# Existing hyprtester client fixtures use memfd for unrelated protocol tests;
+# the shipped compositor/renderer implementation must not introduce it.
+if grep -R -n --exclude-dir=.git 'memfd_create' aquamarine/src aquamarine/include Hyprland/src Hyprland/include; then
   echo "Unexpected memfd_create reference in SHM source" >&2
   exit 1
 fi
