@@ -57,7 +57,7 @@ Le transfert utilise un fichier temporaire créé sous `TMPDIR` (placé dans `/r
 Le lanceur :
 - refuse de tourner en root ;
 - exige `Hyprland`, `hyprctl`, `grim`, `dbus-run-session` et le socket agent prêt ;
-- crée un runtime utilisateur privé sous `/run/apkarchy/user-<uid>` ;
+- crée un runtime utilisateur privé sous `/run/apkarchy/user-<uid>` et redirige XDG config/cache/state/data vers des répertoires volatils sous `/run` ;
 - active le rendu logiciel avec `LIBGL_ALWAYS_SOFTWARE=1` et `AQ_NO_KMS_REQUIREMENT=1` ;
 - charge les modules Omarchy de look-and-feel et de rendu logiciel depuis `/usr/share/omarchy` ;
 - n'exécute volontairement pas l'autostart Omarchy ni le provisioning first-run, afin d'éviter les écritures de profil et les effets de bord avant la première validation graphique ;
