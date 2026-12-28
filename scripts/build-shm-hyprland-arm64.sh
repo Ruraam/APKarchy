@@ -46,6 +46,9 @@ verify_runtime_dependency_closure() {
   fi
   while read -r name resolved; do
     [[ -n "$name" && -n "$resolved" ]] || continue
+    # ldd reports the ELF interpreter as an absolute path, unlike SONAME entries.
+    # Normalize both forms so the guest-provided glibc loader is excluded.
+    name="${name##*/}"
     [[ "$resolved" == "$prefix/"* ]] && continue
     if is_glibc_runtime_library "$name"; then
       continue
