@@ -18,7 +18,6 @@ import java.util.List;
 final class UmlKernelCommand {
     static final int DEFAULT_MEMORY_MIB = 256;
     static final int DEFAULT_CPUS = 4;
-    static final String KERNEL_K3 = "K3";
     static final String KERNEL_K5 = "K5";
     static final String DEBAI_WL_VIRTIO_ID = "3736735745";
 
@@ -33,10 +32,27 @@ final class UmlKernelCommand {
         final File logFile;
         final String kernelVariant;
         final String vhostUserSocket;
+        final List<String> initArgs;
+        final List<String> extraKernelArgs;
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket) {
+            this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
+                    logFile, kernelVariant, vhostUserSocket, Collections.emptyList(),
+                    Collections.emptyList());
+        }
+
+        Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
+               boolean seccomp, String init, File logFile, String kernelVariant,
+               String vhostUserSocket, List<String> initArgs) {
+            this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
+                    logFile, kernelVariant, vhostUserSocket, initArgs, Collections.emptyList());
+        }
+
+        Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
+               boolean seccomp, String init, File logFile, String kernelVariant,
+               String vhostUserSocket, List<String> initArgs, List<String> extraKernelArgs) {
             this.nativeDir = nativeDir;
             this.runtimeDir = runtimeDir;
             this.rootfs = rootfs;
@@ -45,8 +61,21 @@ final class UmlKernelCommand {
             this.seccomp = seccomp;
             this.init = init;
             this.logFile = logFile;
-            this.kernelVariant = kernelVariant == null ? KERNEL_K3 : kernelVariant;
+            this.kernelVariant = kernelVariant == null ? KERNEL_K5 : kernelVariant;
             this.vhostUserSocket = vhostUserSocket;
+            this.initArgs = immutableArgs(initArgs, "guest init");
+            this.extraKernelArgs = immutableArgs(extraKernelArgs, "kernel");
+        }
+
+        private static List<String> immutableArgs(List<String> args, String kind) {
+            if (args == null || args.isEmpty()) return Collections.emptyList();
+            List<String> copy = new ArrayList<>(args);
+            for (String arg : copy) {
+                if (arg == null || arg.indexOf(0) >= 0 || arg.indexOf('\n') >= 0 || arg.indexOf('\r') >= 0) {
+                    throw new IllegalArgumentException("Invalid " + kind + " argument");
+                }
+            }
+            return Collections.unmodifiableList(copy);
         }
     }
 
@@ -80,21 +109,17 @@ final class UmlKernelCommand {
             throw new IllegalArgumentException("Guest init must be an absolute path");
         }
 
-        if (!KERNEL_K3.equals(config.kernelVariant) && !KERNEL_K5.equals(config.kernelVariant)) {
+        if (!KERNEL_K5.equals(config.kernelVariant)) {
             throw new IllegalArgumentException("Unsupported UML kernel variant: " + config.kernelVariant);
         }
-        if (KERNEL_K5.equals(config.kernelVariant) && (config.vhostUserSocket == null
-                || !new File(config.vhostUserSocket).isAbsolute()
+        if (KERNEL_K5.equals(config.kernelVariant) && config.vhostUserSocket != null
+                && (!new File(config.vhostUserSocket).isAbsolute()
                 || config.vhostUserSocket.indexOf('\n') >= 0
                 || config.vhostUserSocket.indexOf(' ') >= 0)) {
-            throw new IllegalArgumentException("K5 requires an absolute vhost-user socket path without whitespace");
+            throw new IllegalArgumentException("K5 vhost-user socket path must be absolute and contain no whitespace");
         }
-        if (KERNEL_K3.equals(config.kernelVariant) && config.vhostUserSocket != null) {
-            throw new IllegalArgumentException("The DebAI VirtIO device is only supported by K5");
-        }
-
-        String kernelName = KERNEL_K5.equals(config.kernelVariant) ? "libuml-k5.so" : "libuml.so";
-        String stubName = KERNEL_K5.equals(config.kernelVariant) ? "libumlstub-k5.so" : "libumlstub.so";
+        String kernelName = "libuml-k5.so";
+        String stubName = "libumlstub-k5.so";
         File kernel = new File(config.nativeDir, kernelName);
         File stub = new File(config.nativeDir, stubName);
         requireExecutable(kernel, "UML kernel missing or not executable");
@@ -128,18 +153,27 @@ final class UmlKernelCommand {
         command.add("con1=fd:0,fd:1");
         // Console 1 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
-        if (KERNEL_K5.equals(config.kernelVariant)) {
+        if (KERNEL_K5.equals(config.kernelVariant) && config.vhostUserSocket != null) {
             // The DebAI agent control path is a dedicated VirtIO protocol, not a UML console.
+            // A null socket intentionally boots K5 without the optional device (offline maintenance).
             command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);
         }
         if (config.cpus > 1) {
             command.add("ncpus=" + config.cpus);
         }
-        // DebAI-Launcher reference (same K3/zalexdev kernel family) enables
+        // DebAI-Launcher reference for the pinned UML ARM64 kernel enables
         // seccomp userspace with the kernel cmdline "seccomp=on". We request it
         // explicitly and never silently fall back to ptrace.
         if (config.seccomp) {
             command.add("seccomp=on");
+        }
+        // Kernel parameters consumed by systemd generators must precede "--".
+        command.addAll(config.extraKernelArgs);
+        // Linux passes arguments after "--" to init. Kernel options above this
+        // separator are parsed by the kernel/systemd, not by /init.
+        if (!config.initArgs.isEmpty()) {
+            command.add("--");
+            command.addAll(config.initArgs);
         }
 
         ProcessBuilder builder = new ProcessBuilder(command);

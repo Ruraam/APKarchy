@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+readonly HOSTFS=/mnt/apkarchy-hostfs
+readonly AGENT_SOCKET=/run/apkarchy/wayland-0
+readonly LOG_DIR=/run/apkarchy/hyprland-first-frame
+readonly UID_NOW="$(id -u)"
+
+fail() {
+  printf 'APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=%s\n' "$*" >&2
+  exit 1
+}
+
+[[ "$UID_NOW" != 0 ]] || fail "run-as-existing-unprivileged-user-not-root"
+for command in Hyprland hyprctl grim dbus-run-session timeout; do
+  command -v "$command" >/dev/null 2>&1 || fail "missing-command-$command"
+done
+[[ -S "$AGENT_SOCKET" ]] || fail "debai-wayland-agent-not-listening"
+[[ -x "$HOSTFS/apkarchy-wayland-image-forwarder" ]] || fail "image-forwarder-not-staged"
+
+# Use a private volatile runtime directory. This avoids persistent rootfs
+# changes and does not depend on logind/PAM creating /run/user/<uid>.
+export XDG_RUNTIME_DIR="/run/apkarchy/user-$UID_NOW"
+export XDG_CONFIG_HOME="/run/apkarchy/config-$UID_NOW"
+export XDG_CACHE_HOME="/run/apkarchy/cache-$UID_NOW"
+export XDG_STATE_HOME="/run/apkarchy/state-$UID_NOW"
+export XDG_DATA_HOME="/run/apkarchy/data-$UID_NOW"
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$LOG_DIR"
+chmod 0700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME"
+[[ "$(stat -c '%u' "$XDG_RUNTIME_DIR")" == "$UID_NOW" ]] || fail "runtime-dir-owner-mismatch"
+export TMPDIR="$LOG_DIR"
+
+export LIBGL_ALWAYS_SOFTWARE=1
+export AQ_NO_KMS_REQUIREMENT=1
+export HYPRLAND_NO_RT=1
+export HYPRLAND_NO_SD_NOTIFY=1
+export HYPRLAND_NO_SD_VARS=1
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=Hyprland
+export OMARCHY_PATH=/usr/share/omarchy
+export HYPRLAND_CONFIG="$LOG_DIR/hyprland.lua"
+
+# Load Omarchy's own compositor look-and-feel and software-rendering defaults,
+# but deliberately skip its autostart/provisioning hook in this first-frame
+# gate. No user profile or installed rootfs files are created or changed.
+cat > "$LOG_DIR/hyprland.lua" <<'LUA'
+package.path = (os.getenv("OMARCHY_PATH") or "/usr/share/omarchy") .. "/?.lua;" .. package.path
+require("default.hypr.helpers")
+require("default.hypr.looknfeel")
+require("default.hypr.software-rendering")
+LUA
+
+readonly SOCKET_BASELINE="$LOG_DIR/wayland-sockets-before.txt"
+find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print 2>/dev/null \
+  | sort > "$SOCKET_BASELINE"
+
+printf 'APKARCHY_HYPRLAND_SOFTWARE_START requested_uid=%s runtime=%s renderer=software\n' \
+  "$UID_NOW" "$XDG_RUNTIME_DIR"
+printf 'APKARCHY_HYPRLAND_FRAME_PATH agent=%s capture=grim-ppm bridge=wayland-shm\n' "$AGENT_SOCKET"
+printf 'APKARCHY_HYPRLAND_ROOTFS_MUTATION=none\n'
+
+# Run the compositor in its own D-Bus session. The only output is headless;
+# grim captures that output as PPM and the bridge submits one wl_shm frame to
+# the already-qualified DebAI Wayland endpoint. No memfd or rootfs install.
+dbus-run-session -- bash -c '
+set -Eeuo pipefail
+hostfs=$1
+agent_socket=$2
+log_dir=$3
+runtime=$4
+baseline=$5
+
+Hyprland >"$log_dir/hyprland.log" 2>&1 &
+hypr_pid=$!
+cleanup() {
+  if kill -0 "$hypr_pid" 2>/dev/null; then
+    kill -TERM "$hypr_pid" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+      kill -0 "$hypr_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$hypr_pid" 2>/dev/null || true
+  fi
+  wait "$hypr_pid" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+socket=
+output=
+for _ in $(seq 1 200); do
+  if ! kill -0 "$hypr_pid" 2>/dev/null; then
+    echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-exited-before-ready" >&2
+    tail -n 100 "$log_dir/hyprland.log" >&2 || true
+    exit 1
+  fi
+  for candidate in "$runtime"/wayland-*; do
+    [[ -S "$candidate" ]] || continue
+    if ! grep -Fxq "$candidate" "$baseline"; then
+      socket=$candidate
+      break
+    fi
+  done
+  if [[ -n "$socket" ]] && timeout 1 hyprctl -j monitors >"$log_dir/monitors.json" 2>/dev/null; then
+    break
+  fi
+  sleep 0.25
+done
+[[ -n "$socket" ]] || {
+  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-wayland-socket-timeout" >&2
+  tail -n 100 "$log_dir/hyprland.log" >&2 || true
+  exit 1
+}
+export WAYLAND_DISPLAY="$socket"
+
+output=$(sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+  "$log_dir/monitors.json" | head -n 1 || true)
+if [[ -z "$output" ]]; then
+  hyprctl output create headless APKARCHY-HEADLESS >/dev/null 2>&1 || true
+  for _ in $(seq 1 40); do
+    timeout 1 hyprctl -j monitors >"$log_dir/monitors.json" 2>/dev/null || true
+    output=$(sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+      "$log_dir/monitors.json" | head -n 1 || true)
+    [[ -n "$output" ]] && break
+    sleep 0.25
+  done
+fi
+[[ "$output" == HEADLESS* || "$output" == APKARCHY-HEADLESS* ]] || {
+  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=no-headless-output output=$output" >&2
+  cat "$log_dir/monitors.json" >&2 || true
+  exit 1
+}
+
+grim -t ppm -o "$output" "$log_dir/first-frame.ppm"
+[[ -s "$log_dir/first-frame.ppm" ]] || {
+  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=grim-produced-empty-image" >&2
+  exit 1
+}
+"$hostfs/apkarchy-wayland-image-forwarder" --socket "$agent_socket" \
+  --image-file "$log_dir/first-frame.ppm" --timeout-ms 15000
+echo "APKARCHY_HYPRLAND_FIRST_FRAME_PASS output=$output socket=$socket image=$log_dir/first-frame.ppm"
+echo "Hyprland reste actif. Ctrl+C dans cette console arrête la session."
+wait "$hypr_pid"
+' apkarchy-hyprland "$HOSTFS" "$AGENT_SOCKET" "$LOG_DIR" "$XDG_RUNTIME_DIR" "$SOCKET_BASELINE"

@@ -11,6 +11,8 @@ import android.os.Build;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.SystemClock;
+import android.view.Surface;
+import android.graphics.PixelFormat;
 import android.system.Os;
 import android.util.Log;
 
@@ -34,21 +36,289 @@ import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
-    public static final String ACTION_START_K5 = "dev.ruraam.apkarchy.action.START_K5";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
+    public static final String ACTION_PATCH_ROOTFS = "dev.ruraam.apkarchy.action.PATCH_ROOTFS";
+    public static final String ACTION_DEPLOY_AGENT = "dev.ruraam.apkarchy.action.DEPLOY_AGENT";
+    public static final String ACTION_ROLLBACK_AGENT = "dev.ruraam.apkarchy.action.ROLLBACK_AGENT";
+    public static final String ACTION_INSTALL_P4_PROBE_SUPPORT = "dev.ruraam.apkarchy.action.INSTALL_P4_PROBE_SUPPORT";
+    public static final String ACTION_ROLLBACK_P4_PROBE_SUPPORT = "dev.ruraam.apkarchy.action.ROLLBACK_P4_PROBE_SUPPORT";
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
+    static final long AGENT_MAINTENANCE_TIMEOUT_SECONDS = 240L;
     private static final String CHANNEL = "apkarchy-uml";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile Process process;
+    private volatile boolean guestStartPending;
+    private volatile boolean agentMaintenancePending;
+    private volatile boolean maintenanceProcessProtected;
     private volatile DebaiVhostBackend debaiBackend;
     private volatile DebaiMemoryBridge debaiBridge;
+    private final P4MetricsCollector p4Metrics = new P4MetricsCollector(BuildConfig.DEBUG);
+    private final P4CampaignCloseController p4CampaignClose = new P4CampaignCloseController();
+    private final ScheduledExecutorService p4ProbeExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "apkarchy-p4-probe-monitor");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final AtomicBoolean p4ProbeRunning = new AtomicBoolean(false);
+    private final AtomicLong p4ProbeSequence = new AtomicLong();
+    private final ScheduledExecutorService p4CloseExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "apkarchy-p4-campaign-close");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final AtomicLong guestSessionEpochSequence = new AtomicLong();
+    private final AtomicLong p4CampaignSequence = new AtomicLong();
+    private volatile long activeGuestSessionEpoch;
     private volatile boolean stopRequested;
+    private final ExecutorService presentationLifecycle =
+            Executors.newSingleThreadExecutor(r -> new Thread(r, "apkarchy-presenter-lifecycle"));
+    private final ExecutorService presentationLogWriter =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread thread = new Thread(r, "apkarchy-presenter-log");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final PresenterLifecycleCoordinator<Surface, DebaiSurfacePresenter> presenterLifecycle =
+            new PresenterLifecycleCoordinator<>(presentationLifecycle, presentationLifecycle,
+                    (surface, width, height, generation, presenterId) -> {
+                        if (surface == null || !surface.isValid()) {
+                            throw new IllegalStateException("Requested Surface is no longer valid");
+                        }
+                        return new DebaiSurfacePresenter(surface, width, height, generation,
+                                line -> logPresentation("presenter_id=" + presenterId + " " + line), p4Metrics);
+                    }, Surface::isValid, this::logPresentation, presentationLogWriter::shutdown);
+
+    private void logPresentation(String line) {
+        try {
+            presentationLogWriter.execute(() -> appendLogLine(logFile(), line));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            Log.w(TAG, "Presenter log writer already stopped: " + line);
+        }
+    }
+
+    public String beginP4Campaign() {
+        if (!BuildConfig.DEBUG || debaiBridge == null) {
+            throw new IllegalStateException("P4 campaign requires a running debug K5 guest");
+        }
+        long epoch = activeGuestSessionEpoch;
+        DebaiMemoryBridge bridge = debaiBridge;
+        if (bridge == null || bridge.inFlightSlots() != 0) {
+            throw new IllegalStateException("Start P4 only at a bridge slot boundary with no guest lease in flight");
+        }
+        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                presenterLifecycle.snapshot();
+        if (snapshot != null && !snapshot.presenter.isDrained()) {
+            throw new IllegalStateException("Start P4 only after the Presenter queue and native post have drained");
+        }
+        String id = "p4-" + epoch + "-" + SystemClock.elapsedRealtime()
+                + "-" + p4CampaignSequence.incrementAndGet();
+        if (snapshot != null) snapshot.presenter.beginP4Campaign(id, epoch);
+        else p4Metrics.beginCampaign(id, epoch);
+        p4CampaignClose.begin(id);
+        logPresentation("APKARCHY_P4_CAMPAIGN_STATE campaign=" + id + " state=open");
+        logPresentation(p4Metrics.snapshot("campaign-begin"));
+        return id;
+    }
+
+    /** Records a marker only; the user performs the Android transition separately. */
+    public void markP4Transition(String marker) {
+        if (!BuildConfig.DEBUG || !p4Metrics.collecting() || marker == null || !marker.matches("[a-z0-9-]{1,48}")) {
+            throw new IllegalArgumentException("Invalid P4 transition marker");
+        }
+        logPresentation("APKARCHY_P4_TRANSITION_MARKER campaign=" + p4Metrics.campaignId()
+                + " guest_epoch=" + activeGuestSessionEpoch
+                + " transport_seq=" + p4Metrics.lastTransportSequence()
+                + " marker=" + marker);
+    }
+
+    public void endP4Campaign() {
+        if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 campaigns are debug-only");
+        if (!p4Metrics.collecting()) throw new IllegalStateException("No active P4 campaign");
+        if (!p4CampaignClose.requestClose()) {
+            throw new IllegalStateException("P4 campaign close is already pending");
+        }
+        p4Metrics.closeCampaignWindow(p4Metrics.lastTransportSequence());
+        final String campaign = p4CampaignClose.campaignId();
+        final long requestedAt = SystemClock.elapsedRealtime();
+        logPresentation("APKARCHY_P4_CAMPAIGN_CLOSE_REQUESTED campaign=" + campaign
+                + " transport_last=" + p4Metrics.lastTransportSequence());
+        p4CloseExecutor.execute(() -> pollP4CampaignClose(campaign, requestedAt));
+    }
+
+    private synchronized void pollP4CampaignClose(String campaign, long requestedAt) {
+        try {
+            if (!p4Metrics.collecting() || !campaign.equals(p4CampaignClose.campaignId())) return;
+            PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                    presenterLifecycle.snapshot();
+            boolean presenterDrained = snapshot == null || snapshot.presenter.isDrained();
+            long inFlight = p4Metrics.guestSlotsInFlight();
+            if (inFlight == 0L && presenterDrained) {
+                p4Metrics.finishCampaign();
+                p4CampaignClose.finished();
+                logPresentation("APKARCHY_P4_CAMPAIGN_END campaign=" + campaign + " state=finished");
+                logPresentation(p4Metrics.snapshot("campaign-end"));
+                return;
+            }
+            long elapsed = SystemClock.elapsedRealtime() - requestedAt;
+            if (elapsed >= 30000L) {
+                p4CampaignClose.failed();
+                logPresentation("APKARCHY_P4_CAMPAIGN_END_ERROR campaign=" + campaign
+                        + " state=failed reason=drain-timeout elapsed_ms=" + elapsed
+                        + " guest_slots_in_flight=" + inFlight
+                        + " presenter_drained=" + presenterDrained);
+                return;
+            }
+            p4CloseExecutor.schedule(() -> pollP4CampaignClose(campaign, requestedAt),
+                    100L, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            try { p4CampaignClose.failed(); } catch (RuntimeException ignored) {}
+            logPresentation("APKARCHY_P4_CAMPAIGN_END_ERROR campaign=" + campaign
+                    + " state=failed reason=exception detail=" + e);
+        }
+    }
+
+    private synchronized void failOpenP4Campaign(String reason) {
+        if (!p4Metrics.collecting()) return;
+        String campaign = p4CampaignClose.campaignId();
+        p4Metrics.closeCampaignWindow(p4Metrics.lastTransportSequence());
+        try {
+            if (p4CampaignClose.state() == P4CampaignCloseController.State.OPEN) {
+                p4CampaignClose.requestClose();
+            }
+            if (p4CampaignClose.state() == P4CampaignCloseController.State.CLOSING) {
+                p4CampaignClose.failed();
+            }
+        } catch (RuntimeException ignored) { }
+        logPresentation("APKARCHY_P4_CAMPAIGN_END_ERROR campaign=" + campaign
+                + " state=failed reason=" + reason
+                + " guest_slots_in_flight=" + p4Metrics.guestSlotsInFlight());
+        p4Metrics.finishCampaign();
+        logPresentation(p4Metrics.snapshot("campaign-end-error"));
+    }
+
+    public String requestP4Probe(int frames) {
+        if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 probe is debug-only");
+        Process active = process;
+        if (active == null || !active.isAlive() || debaiBackend == null || debaiBridge == null) {
+            throw new IllegalStateException("K5 UML guest is not ready");
+        }
+        File hostfs = new File(new File(getFilesDir(), "uml-runtime"), "hostfs");
+        File ready = new File(hostfs, "apkarchy-p4-probe-service-ready");
+        if (!ready.isFile()) {
+            throw new IllegalStateException("P4 guest watcher is not installed; no probe request was queued");
+        }
+        String id = "p4-probe-" + activeGuestSessionEpoch + "-" + (p4ProbeSequence.get() + 1L);
+        P4ProbeRequest request = P4ProbeRequest.create(id, frames, P4ProbeRequest.DEFAULT_TIMEOUT_MS);
+        if (!p4ProbeRunning.compareAndSet(false, true)) {
+            throw new IllegalStateException("A P4 probe is already running or has an unconfirmed timeout");
+        }
+        p4ProbeSequence.incrementAndGet();
+        File requestFile = new File(hostfs, "apkarchy-p4-probe.request");
+        File runningFile = new File(hostfs, "apkarchy-p4-probe.running");
+        File resultFile = new File(hostfs, "apkarchy-p4-probe.result");
+        if (requestFile.exists() || runningFile.exists()) {
+            p4ProbeRunning.set(false);
+            throw new IllegalStateException("Guest watcher already has a queued or running probe");
+        }
+        try {
+            if (resultFile.exists() && !resultFile.delete()) {
+                throw new IOException("Cannot clear previous P4 probe result");
+            }
+            File temporary = new File(hostfs, requestFile.getName() + ".tmp");
+            try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+                output.write(request.serialize().getBytes(StandardCharsets.UTF_8));
+                output.getFD().sync();
+            }
+            if (!temporary.renameTo(requestFile)) throw new IOException("Cannot publish P4 probe request atomically");
+        } catch (IOException e) {
+            p4ProbeRunning.set(false);
+            throw new IllegalStateException("Cannot queue P4 probe: " + e.getMessage(), e);
+        }
+        appendLogLine(logFile(), "APKARCHY_P4_PROBE_REQUESTED id=" + id
+                + " frames=" + frames + " socket=/run/apkarchy/wayland-0 timeout_ms="
+                + P4ProbeRequest.DEFAULT_TIMEOUT_MS);
+        p4ProbeExecutor.execute(() -> pollP4Probe(id, frames, hostfs, SystemClock.elapsedRealtime()));
+        return id;
+    }
+
+    private void pollP4Probe(String id, int frames, File hostfs, long startedAt) {
+        File resultFile = new File(hostfs, "apkarchy-p4-probe.result");
+        if (!processAliveForProbe()) {
+            appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT id=" + id
+                    + " outcome=FAIL reason=guest-stopped exit_code=unknown");
+            p4ProbeRunning.set(false);
+            return;
+        }
+        if (resultFile.isFile()) {
+            try {
+                String result = new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8);
+                String resultId = valueAfterLine(result, "id=");
+                if (id.equals(resultId)) {
+                    String outcome = valueAfterLine(result, "outcome=");
+                    String exitCode = valueAfterLine(result, "exit_code=");
+                    String reportedFrames = valueAfterLine(result, "frames=");
+                    appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT id=" + id
+                            + " outcome=" + outcome + " exit_code=" + exitCode
+                            + " frames=" + reportedFrames);
+                    File output = new File(hostfs, "apkarchy-p4-probe.output");
+                    if (output.isFile()) {
+                        long length = output.length();
+                        try (RandomAccessFile input = new RandomAccessFile(output, "r")) {
+                            long offset = Math.max(0L, length - 262144L);
+                            byte[] bytes = new byte[(int) (length - offset)];
+                            input.seek(offset);
+                            input.readFully(bytes);
+                            appendLogBlock(logFile(), "APKARCHY_P4_PROBE_OUTPUT_BEGIN id=" + id
+                                    + " omitted_bytes=" + offset + "\n"
+                                    + new String(bytes, StandardCharsets.UTF_8)
+                                    + "\nAPKARCHY_P4_PROBE_OUTPUT_END id=" + id);
+                        }
+                    }
+                    p4ProbeRunning.set(false);
+                    return;
+                }
+            } catch (Exception e) {
+                appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT_READ_FAILED id=" + id + " error=" + e);
+                p4ProbeRunning.set(false);
+                return;
+            }
+        }
+        long elapsed = SystemClock.elapsedRealtime() - startedAt;
+        if (elapsed >= 600000L) {
+            appendLogLine(logFile(), "APKARCHY_P4_PROBE_RESULT id=" + id
+                    + " outcome=UNKNOWN reason=watcher-timeout elapsed_ms=" + elapsed
+                    + " probe_guard=retained-until-guest-restart");
+            return; // Do not release the single-run guard while the guest may still be executing.
+        }
+        p4ProbeExecutor.schedule(() -> pollP4Probe(id, frames, hostfs, startedAt),
+                250L, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private boolean processAliveForProbe() {
+        Process active = process;
+        return active != null && active.isAlive();
+    }
+
+    private static String valueAfterLine(String text, String prefix) {
+        for (String line : text.split("\\r?\\n")) {
+            if (line.startsWith(prefix)) return line.substring(prefix.length()).trim();
+        }
+        return "";
+    }
+
+    public interface PresentationListener {
+        void onPresentationReady(Surface surface, int width, int height, long generation);
+        void onPresentationFailed(Surface surface, String reason);
+    }
 
     private volatile long stopRequestedAtMs;
     private final IBinder binder = new LocalBinder();
@@ -69,6 +339,33 @@ public final class UmlService extends Service {
     }
 
     @Override public IBinder onBind(Intent intent) { return binder; }
+
+    /** A generation is returned only after the Presenter has been created and published. */
+    public void requestPresentationSurface(Surface surface, int width, int height,
+                                           int format, PresentationListener listener) {
+        if (surface != null && (!surface.isValid() || width <= 0 || height <= 0)) {
+            throw new IllegalArgumentException("A valid Surface and positive dimensions are required");
+        }
+        if (surface != null && format != PixelFormat.RGBA_8888) {
+            throw new IllegalArgumentException("APKarchy presenter requires RGBA_8888 Surface buffers");
+        }
+        presenterLifecycle.request(surface, width, height, listener == null ? null
+                : new PresenterLifecycleCoordinator.Listener<Surface>() {
+                    @Override public void onReady(Surface ready, int w, int h, long generation) {
+                        listener.onPresentationReady(ready, w, h, generation);
+                    }
+                    @Override public void onFailed(Surface failed, String reason) {
+                        listener.onPresentationFailed(failed, reason);
+                    }
+                });
+    }
+
+    public void detachPresentationSurface(long generation) {
+        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                presenterLifecycle.snapshot();
+        if (snapshot == null || snapshot.generation != generation) return;
+        presenterLifecycle.request(null, 0, 0, null);
+    }
 
     public void addTerminalListener(TerminalListener listener) {
         if (listener == null) return;
@@ -183,11 +480,65 @@ public final class UmlService extends Service {
             requestStop(startId);
             return START_NOT_STICKY;
         }
+        if (ACTION_DEPLOY_AGENT.equals(action) || ACTION_ROLLBACK_AGENT.equals(action)) {
+            Process current = process;
+            if (agentMaintenancePending || guestStartPending || (current != null && current.isAlive())) {
+                appendLogLine(logFile(), "APKARCHY_AGENT_MAINTENANCE_REFUSED=guest-or-maintenance-active");
+                return START_NOT_STICKY;
+            }
+            agentMaintenancePending = true;
+            startForegroundCompat();
+            worker.execute(() -> maintainAgent(startId, ACTION_ROLLBACK_AGENT.equals(action)));
+            return START_NOT_STICKY;
+        }
+        if (ACTION_INSTALL_P4_PROBE_SUPPORT.equals(action)
+                || ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)) {
+            Process current = process;
+            if (!BuildConfig.DEBUG || agentMaintenancePending || guestStartPending
+                    || (current != null && current.isAlive())) {
+                appendLogLine(logFile(), "APKARCHY_P4_PROBE_MAINTENANCE_REFUSED=guest-or-maintenance-active");
+                return START_NOT_STICKY;
+            }
+            agentMaintenancePending = true;
+            startForegroundCompat();
+            worker.execute(() -> maintainP4ProbeSupport(startId,
+                    ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)));
+            return START_NOT_STICKY;
+        }
+        if (ACTION_PATCH_ROOTFS.equals(action)) {
+            if (agentMaintenancePending) {
+                appendLogLine(logFile(), "APKARCHY_ROOTFS_PATCH_REFUSED=agent-maintenance-active");
+                return START_NOT_STICKY;
+            }
+            Process current = process;
+            if (current != null && current.isAlive()) {
+                stopRequested = true;
+                stopRequestedAtMs = SystemClock.elapsedRealtime();
+                File request = new File(new File(new File(getFilesDir(), "uml-runtime"), "hostfs"),
+                        "apkarchy-shutdown.request");
+                try (FileOutputStream out = new FileOutputStream(request, false)) {
+                    out.write("poweroff\n".getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                    appendLogLine(logFile(), "APKARCHY_PATCH_WAITING_FOR_GUEST_SHUTDOWN=1");
+                } catch (IOException e) {
+                    appendLogLine(logFile(), "APKARCHY_PATCH_SHUTDOWN_REQUEST_FAILED=" + e);
+                    current.destroy();
+                }
+            }
+            startForegroundCompat();
+            worker.execute(() -> patchGuestRootfs(startId));
+            return START_NOT_STICKY;
+        }
+        Process current = process;
+        if (agentMaintenancePending || guestStartPending || (current != null && current.isAlive())) {
+            appendLogLine(logFile(), "APKARCHY_START_REFUSED=guest-or-maintenance-active");
+            return START_NOT_STICKY;
+        }
         stopRequested = false;
-        final String kernelVariant = ACTION_START_K5.equals(action)
-                ? UmlKernelCommand.KERNEL_K5 : UmlKernelCommand.KERNEL_K3;
+        final String kernelVariant = UmlKernelCommand.KERNEL_K5;
         startForegroundCompat();
         setState("starting");
+        guestStartPending = true;
         worker.execute(() -> startGuest(startId, kernelVariant));
         return START_NOT_STICKY;
     }
@@ -261,28 +612,42 @@ public final class UmlService extends Service {
             String vhostSocket = null;
             if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
                 final DebaiVhostBackend[] backendHolder = new DebaiVhostBackend[1];
+                p4Metrics.resetTransportSequenceForNewGuest();
+                activeGuestSessionEpoch = guestSessionEpochSequence.incrementAndGet();
                 DebaiMemoryBridge bridge = new DebaiMemoryBridge((slotId, frameSequence) -> {
                     DebaiVhostBackend active = backendHolder[0];
                     if (active == null) throw new IllegalStateException("DebAI backend is not initialized");
                     active.releaseSlot(slotId, frameSequence);
                 }, new DebaiMemoryBridge.FrameListener() {
                     @Override public void onFrame(DebaiMemoryBridge.Frame frame) {
-                        try {
+                        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                                presenterLifecycle.snapshot();
+                        DebaiSurfacePresenter presenter = snapshot == null ? null : snapshot.presenter;
+                        long generation = snapshot == null
+                                ? presenterLifecycle.publishedGeneration() : snapshot.generation;
+                        if (presenter == null) {
+                            p4Metrics.bridgeReleasedWithoutSurface(frame.frameSequence);
                             appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
                                     + frame.layout.slotId + " seq=" + frame.frameSequence
                                     + " size=" + frame.layout.size
                                     + " action=release-without-surface");
-                        } finally {
-                            // G2 transport qualification is deliberately headless. Do not
-                            // claim graphical presentation until a Surface lifecycle is wired.
                             try {
                                 frame.close();
+                                appendLogLine(log, "APKARCHY_BUFFER_RELEASED seq=" + frame.frameSequence
+                                        + " generation=" + generation
+                                        + " action=slot-return reason=no-surface");
                             } catch (RuntimeException e) {
                                 appendLogLine(log, "APKARCHY_DEBAI_RELEASE_FAILED slot="
                                         + frame.layout.slotId + " seq=" + frame.frameSequence
                                         + " error=" + e.getMessage());
                             }
+                            return;
                         }
+                        appendLogLine(log, "APKARCHY_DEBAI_FRAME_VALIDATED slot="
+                                + frame.layout.slotId + " seq=" + frame.frameSequence
+                                + " size=" + frame.layout.size + " action=surface-copy");
+                        p4Metrics.bridgePresenterReceived(frame.frameSequence);
+                        presenter.present(frame, generation);
                     }
 
                     @Override public void onRejected(long slotId, long frameSequence, String reason) {
@@ -293,11 +658,16 @@ public final class UmlService extends Service {
                     @Override public void onFailure(String reason) {
                         appendLogLine(log, "APKARCHY_DEBAI_BRIDGE_FAILED=" + reason);
                     }
-                });
+                }, p4Metrics);
                 DebaiVhostBackend backend = new DebaiVhostBackend(nativeDir, runtime, log, bridge);
                 backendHolder[0] = backend;
                 debaiBridge = bridge;
                 debaiBackend = backend;
+                PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> presenterSnapshot =
+                        presenterLifecycle.snapshot();
+                if (presenterSnapshot != null) {
+                    presenterSnapshot.presenter.resumeGuestFrames();
+                }
                 backend.start();
                 vhostSocket = DebaiVhostBackend.socketPaths(runtime)[0].getAbsolutePath();
                 appendLogLine(log, "APKARCHY_DEBAI_BACKEND_READY=1 socket=" + vhostSocket);
@@ -309,6 +679,14 @@ public final class UmlService extends Service {
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log,
                     kernelVariant, vhostSocket));
+
+            // UmlKernelCommand.create() deliberately requires an empty hostfs. Stage
+            // optional K5 tools only after that contract has been checked, but before UML starts.
+            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+                stageWaylandProbe(command.hostfsDir, log);
+                stageHyprlandFirstFrame(command.hostfsDir, log);
+                if (BuildConfig.DEBUG) stageP4ProbeSupport(command.hostfsDir, log);
+            }
 
             StringBuilder prelude = new StringBuilder();
             prelude.append("APKARCHY_SESSION_START utc=").append(utcNow()).append('\n');
@@ -488,20 +866,557 @@ public final class UmlService extends Service {
         } finally {
             closeGuestConsole("service-stopped");
             closeDebaiTransport();
+            failOpenP4Campaign("guest-session-ended");
             Process current = process;
             if (current != null && current.isAlive()) {
                 current.destroy();
             }
+            process = null;
+            guestStartPending = false;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelfResult(startId);
+        }
+    }
+
+    /**
+     * Applies the G2 guest-unit fix to the already-installed Btrfs image.
+     * This path is intentionally offline: it never calls ensureGuestImage(),
+     * never downloads/replaces the image, and never starts the DebAI host backend.
+     */
+    /**
+     * Applies the guest-unit fix through the normal K5 /init -> systemd boot.
+     * The existing Btrfs image is mounted in place and is never downloaded or replaced.
+     */
+    private void patchGuestRootfs(int startId) {
+        File log = logFile();
+        Process maintenance = null;
+        Thread reader = null;
+        try {
+            startForegroundCompat();
+            appendSessionHeader(log);
+            File guestDir = new File(getFilesDir(), "guest");
+            File guest = new File(guestDir, "rootfs.btrfs");
+            File digestFile = new File(guestDir, "rootfs.release.sha256");
+            String expected = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile()) {
+                throw new IllegalStateException("Rootfs existant ou marqueur SHA-256 absent; aucun téléchargement ne sera lancé.");
+            }
+            String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
+                    .trim().toLowerCase(Locale.US);
+            if (!expected.equals(installed)) {
+                throw new IllegalStateException("SHA-256 installé différent du rootfs attendu; image conservée sans modification.");
+            }
+            requireBtrfs(guest);
+            Process previous = process;
+            if (previous != null && previous.isAlive()) {
+                throw new IllegalStateException("Ancienne instance UML encore active; rootfs laissé intact pour éviter un montage concurrent.");
+            }
+
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_TARGET=" + guest.getAbsolutePath()
+                    + " bytes=" + guest.length() + " sha256_marker=" + installed);
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+
+            // systemd.run is ordered after basic.target, not multi-user.target.
+            // Mount HostFS here because apkarchy-ready.service is only wanted by multi-user.target.
+            String script = "#!/bin/sh\n"
+                    + "set -eu\n"
+                    + "HOST=/mnt/apkarchy-hostfs\n"
+                    + "RESULT=$HOST/apkarchy-maintenance.result\n"
+                    + "trap 'rc=$?; if [ \"$rc\" -ne 0 ]; then printf \"result=error code=%s\\n\" \"$rc\" > \"$RESULT\"; sync; fi' EXIT\n"
+                    + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\n"
+                    + "[ -f \"$UNIT\" ] || exit 20\n"
+                    + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \"$UNIT\" || exit 21\n"
+                    + "if grep -q '^ConditionKernelCommandLine=' \"$UNIT\"; then cp -an \"$UNIT\" \"$UNIT.apkarchy-backup\"; sed -i '/^ConditionKernelCommandLine=/d' \"$UNIT\"; fi\n"
+                    + "! grep -q '^ConditionKernelCommandLine=' \"$UNIT\" || exit 22\n"
+                    + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || exit 23\n"
+                    + "sync\n"
+                    + "printf 'result=ok\\n' > \"$RESULT\"\n"
+                    + "sync\n"
+                    + "echo APKARCHY_ROOTFS_PATCH_OK > /dev/console 2>/dev/null || true\n"
+                    ;
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
+                            "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-maintenance.sh'\"",
+                            "systemd.run_success_action=poweroff",
+                            "systemd.run_failure_action=poweroff"
+                    )));
+            File hostfsScript = new File(command.hostfsDir, "apkarchy-maintenance.sh");
+            try (FileOutputStream out = new FileOutputStream(hostfsScript, false)) {
+                out.write(script.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_MODE=normal-systemd-boot");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_CMD=" + join(command.command));
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState("rootfs-patching");
+
+            final Process active = maintenance;
+            reader = new Thread(() -> {
+                try (InputStream input = active.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
+                } catch (IOException e) {
+                    if (active.isAlive()) appendLogLine(log, "APKARCHY_ROOTFS_PATCH_LOG_READ_FAILED=" + e);
+                }
+            }, "apkarchy-rootfs-patch-log");
+            reader.setDaemon(true);
+            reader.start();
+
+            boolean exited = maintenance.waitFor(240, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                appendLogLine(log, "APKARCHY_MAINTENANCE_GRACEFUL_SHUTDOWN_TIMEOUT=1");
+                maintenance.destroy();
+                if (!maintenance.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    appendLogLine(log, "APKARCHY_MAINTENANCE_FORCED_TERMINATION=1");
+                    maintenance.destroyForcibly();
+                    maintenance.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                throw new IllegalStateException("Normal systemd maintenance boot did not power off cleanly.");
+            }
+            if (reader != null) reader.join(3000L);
+            File resultFile = new File(command.hostfsDir, "apkarchy-maintenance.result");
+            String result = resultFile.isFile()
+                    ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            if (!result.contains("result=ok")) {
+                throw new IllegalStateException("Guest systemd maintenance did not confirm the patch. Exit="
+                        + maintenance.exitValue() + " result=" + result.trim());
+            }
+            if (maintenance.exitValue() != 0) {
+                throw new IllegalStateException("Maintenance UML exited with non-zero status " + maintenance.exitValue());
+            }
+            appendLogLine(log, "APKARCHY_MAINTENANCE_POWERED_OFF=1");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_VERIFIED=1");
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_SHA256_MARKER_UNCHANGED=" + installed);
+            setState("rootfs-patched");
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_ROOTFS_PATCH_FAILED=" + e);
+            setState("rootfs-patch-failed");
+            Log.e(TAG, "Rootfs maintenance patch failed", e);
+        } finally {
+            Process active = maintenance;
+            if (active != null && active.isAlive()) {
+                active.destroy();
+                try {
+                    if (!active.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        active.destroyForcibly();
+                        active.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    active.destroyForcibly();
+                }
+            }
+            try { if (active != null) active.getOutputStream().close(); }
+            catch (IOException ignored) {}
+            if (reader != null && reader.isAlive()) reader.interrupt();
             process = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
         }
     }
 
+
+    /** Installs or rolls back the debug-only HostFS probe watcher through explicit K5 maintenance. */
+    private void maintainP4ProbeSupport(int startId, boolean rollback) {
+        File log = logFile();
+        Process maintenance = null;
+        Thread reader = null;
+        boolean completed = false;
+        try {
+            if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 probe support is debug-only");
+            appendSessionHeader(log);
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "install"));
+            File guest = new File(new File(getFilesDir(), "guest"), "rootfs.btrfs");
+            File digestFile = new File(guest.getParentFile(), "rootfs.release.sha256");
+            String expected = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile()) {
+                throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed");
+            }
+            long rootfsBytesBefore = guest.length();
+            String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
+                    .trim().toLowerCase(Locale.US);
+            if (!expected.equals(installed)) throw new IllegalStateException("Rootfs release marker mismatch");
+            requireBtrfs(guest);
+            Process active = process;
+            if (active != null && active.isAlive()) throw new IllegalStateException("UML guest is active");
+            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_GUARD=passed bytes=" + rootfsBytesBefore
+                    + " release_sha256=" + installed);
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
+                            "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-p4-probe-maintenance.sh'\"",
+                            "systemd.run_success_action=poweroff",
+                            "systemd.run_failure_action=poweroff"
+                    )));
+            stageWaylandProbe(command.hostfsDir, log);
+            stageP4ProbeSupport(command.hostfsDir, log);
+            File script = new File(command.hostfsDir, "apkarchy-p4-probe-maintenance.sh");
+            try (FileOutputStream out = new FileOutputStream(script, false)) {
+                out.write(P4ProbeSupportDeployment.script(rollback ? "rollback" : "install")
+                        .getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_CMD=" + join(command.command));
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState("p4-probe-support-maintenance");
+            final Process activeMaintenance = maintenance;
+            reader = new Thread(() -> {
+                try (InputStream input = activeMaintenance.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
+                } catch (IOException e) {
+                    if (activeMaintenance.isAlive()) appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_LOG_FAILED=" + e);
+                }
+            }, "apkarchy-p4-probe-maintenance-log");
+            reader.setDaemon(true);
+            reader.start();
+            boolean exited = maintenance.waitFor(240, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_TIMEOUT=240s process_retained=true");
+                setState("p4-probe-support-maintenance-unknown");
+                maintenanceProcessProtected = true;
+                final Process timedOutProcess = maintenance;
+                final File timedOutGuest = guest;
+                final File timedOutResult = new File(command.hostfsDir, "apkarchy-p4-probe-maintenance.result");
+                final String wantedResult = rollback ? "result=rolled-back" : "result=installed";
+                Thread monitor = new Thread(() -> {
+                    try {
+                        int exitCode = timedOutProcess.waitFor();
+                        String finalResult = timedOutResult.isFile()
+                                ? new String(Files.readAllBytes(timedOutResult.toPath()), StandardCharsets.UTF_8) : "";
+                        String markerAfter = new String(Files.readAllBytes(digestFile.toPath()),
+                                StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
+                        if (exitCode == 0 && finalResult.contains(wantedResult)
+                                && timedOutGuest.length() == rootfsBytesBefore
+                                && installed.equals(markerAfter)) {
+                            requireBtrfs(timedOutGuest);
+                            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_RESULT=" + wantedResult
+                                    + " observed_after_timeout=true");
+                            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_SIZE_UNCHANGED=" + rootfsBytesBefore);
+                            setState(rollback ? "p4-probe-support-rolled-back" : "p4-probe-support-installed");
+                        } else {
+                            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_UNCONFIRMED exit="
+                                    + exitCode + " result=" + finalResult.trim()
+                                    + " rootfs_bytes=" + timedOutGuest.length());
+                            setState("p4-probe-support-maintenance-unconfirmed");
+                        }
+                    } catch (Exception monitorError) {
+                        appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_MONITOR_FAILED=" + monitorError);
+                        setState("p4-probe-support-maintenance-unconfirmed");
+                    } finally {
+                        process = null;
+                        maintenanceProcessProtected = false;
+                        agentMaintenancePending = false;
+                        stopForeground(STOP_FOREGROUND_REMOVE);
+                        stopSelfResult(startId);
+                    }
+                }, "apkarchy-p4-probe-maintenance-monitor");
+                monitor.setDaemon(true);
+                monitor.start();
+                return; // Never terminate a guest that may still be modifying the Btrfs image.
+            }
+            if (reader != null) reader.join(3000L);
+            File resultFile = new File(command.hostfsDir, "apkarchy-p4-probe-maintenance.result");
+            String result = resultFile.isFile()
+                    ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            String expectedResult = rollback ? "result=rolled-back" : "result=installed";
+            if (!result.contains(expectedResult) || maintenance.exitValue() != 0) {
+                throw new IllegalStateException("P4 probe maintenance not confirmed: exit="
+                        + maintenance.exitValue() + " result=" + result.trim());
+            }
+            if (guest.length() != rootfsBytesBefore) {
+                throw new IllegalStateException("Rootfs image size changed during P4 probe maintenance");
+            }
+            String markerAfter = new String(Files.readAllBytes(digestFile.toPath()),
+                    StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
+            if (!installed.equals(markerAfter)) {
+                throw new IllegalStateException("Rootfs release marker changed during P4 probe maintenance");
+            }
+            requireBtrfs(guest);
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_RESULT=" + expectedResult);
+            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_SIZE_UNCHANGED=" + rootfsBytesBefore);
+            appendLogLine(log, "APKARCHY_P4_PROBE_ROOTFS_RELEASE_MARKER_UNCHANGED=" + installed);
+            setState(rollback ? "p4-probe-support-rolled-back" : "p4-probe-support-installed");
+            completed = true;
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_FAILED=" + e);
+            Process pending = maintenance;
+            if (pending != null && pending.isAlive()) {
+                maintenanceProcessProtected = true;
+                setState("p4-probe-support-maintenance-unknown");
+                final Process pendingProcess = pending;
+                Thread monitor = new Thread(() -> {
+                    try {
+                        int exitCode = pendingProcess.waitFor();
+                        appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_EXIT_AFTER_EXCEPTION=" + exitCode
+                                + " result=unconfirmed");
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_MONITOR_INTERRUPTED=1");
+                    } finally {
+                        process = null;
+                        maintenanceProcessProtected = false;
+                        agentMaintenancePending = false;
+                        stopForeground(STOP_FOREGROUND_REMOVE);
+                        stopSelfResult(startId);
+                    }
+                }, "apkarchy-p4-probe-maintenance-recovery");
+                monitor.setDaemon(true);
+                monitor.start();
+            } else {
+                setState("p4-probe-support-maintenance-failed");
+            }
+            Log.e(TAG, "P4 probe support maintenance failed", e);
+        } finally {
+            Process active = maintenance;
+            if (active == null || !active.isAlive()) {
+                if (active != null) {
+                    try { active.getOutputStream().close(); } catch (IOException ignored) {}
+                }
+                if (reader != null && reader.isAlive()) reader.interrupt();
+                process = null;
+                agentMaintenancePending = false;
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelfResult(startId);
+            } else if (completed) {
+                agentMaintenancePending = true;
+            }
+        }
+    }
+
+    /** Explicit offline deployment/rollback. Never invoked by normal boot or APK update. */
+    private void maintainAgent(int startId, boolean rollback) {
+        File log = logFile();
+        Process maintenance = null;
+        Thread reader = null;
+        try {
+            appendSessionHeader(log);
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "deploy"));
+            Process active = process;
+            if (active != null && active.isAlive())
+                throw new IllegalStateException("UML active; refusing agent maintenance without stopping the guest.");
+            File guestDir = new File(getFilesDir(), "guest");
+            File guest = new File(guestDir, "rootfs.btrfs");
+            File digestFile = new File(guestDir, "rootfs.release.sha256");
+            String expectedRootfs = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile())
+                throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed.");
+            final long rootfsBytesBefore = guest.length();
+            String installedRootfs = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
+            if (!expectedRootfs.equals(installedRootfs))
+                throw new IllegalStateException("Rootfs release marker mismatch; refusing maintenance.");
+            requireBtrfs(guest);
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_ROOTFS_GUARD=passed bytes=" + guest.length() + " release_sha256=" + installedRootfs);
+
+            String backupId;
+            AgentDeploymentManifest manifest = null;
+            if (rollback) {
+                backupId = getSharedPreferences(PREFS, MODE_PRIVATE).getString("agent_backup_id", "");
+                if (!AgentDeploymentManifest.validBackupId(backupId))
+                    throw new IllegalStateException("No valid retained agent backup is recorded.");
+            } else {
+                manifest = AgentDeploymentManifest.read(getAssets().open(AgentDeploymentManifest.MANIFEST_ASSET),
+                        getAssets().open(AgentDeploymentManifest.BINARY_ASSET));
+                backupId = "agent-" + System.currentTimeMillis() + "-" + (SystemClock.elapsedRealtime() % 1000000L);
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_ASSET_VERIFIED=1 source_commit=" + manifest.sourceCommit + " sha256=" + manifest.sha256);
+            }
+
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
+                            "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-agent-maintenance.sh'\"",
+                            "systemd.run_success_action=poweroff", "systemd.run_failure_action=poweroff")));
+            if (!rollback) {
+                File stagedBinary = new File(command.hostfsDir, "apkarchy-debai-wl-agent");
+                try (FileOutputStream out = new FileOutputStream(stagedBinary, false)) {
+                    out.write(manifest.binaryBytes); out.getFD().sync();
+                }
+                if (!stagedBinary.setExecutable(true, false)) throw new IOException("Cannot mark staged agent executable.");
+                File stagedManifest = new File(command.hostfsDir, "apkarchy-debai-wl-agent.manifest");
+                try (FileOutputStream out = new FileOutputStream(stagedManifest, false)) {
+                    out.write(manifest.manifestBytes); out.getFD().sync();
+                }
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_STAGED=1 bytes=" + stagedBinary.length());
+            }
+            String script = AgentDeploymentManifest.maintenanceScript(rollback, backupId,
+                    rollback ? null : manifest.sha256, rollback ? null : manifest.sourceCommit);
+            File hostfsScript = new File(command.hostfsDir, "apkarchy-agent-maintenance.sh");
+            try (FileOutputStream out = new FileOutputStream(hostfsScript, false)) {
+                out.write(script.getBytes(StandardCharsets.UTF_8)); out.getFD().sync();
+            }
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_MODE=K5-systemd-mask");
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState(rollback ? "agent-rollback-running" : "agent-deploy-running");
+            final Process running = maintenance;
+            reader = new Thread(() -> {
+                try (InputStream input = running.getInputStream()) {
+                    byte[] buffer = new byte[4096]; int count;
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
+                } catch (IOException e) {
+                    if (running.isAlive()) appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_LOG_READ_FAILED=" + e);
+                }
+            }, "apkarchy-agent-maintenance-log");
+            reader.setDaemon(true); reader.start();
+
+            boolean exited = maintenance.waitFor(AGENT_MAINTENANCE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                File timeoutResultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
+                String timeoutResult = "";
+                try {
+                    if (timeoutResultFile.isFile())
+                        timeoutResult = new String(Files.readAllBytes(timeoutResultFile.toPath()), StandardCharsets.UTF_8);
+                } catch (IOException resultReadError) {
+                    appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_RESULT_READ_FAILED=" + resultReadError);
+                }
+                boolean resultPresent = hasAgentMaintenanceResult(timeoutResult);
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_TIMEOUT=" + AGENT_MAINTENANCE_TIMEOUT_SECONDS + "s outcome="
+                        + (resultPresent ? "result-present-poweroff-pending" : "unknown-no-result"));
+                setState(resultPresent ? "agent-maintenance-timeout-result-present" : "agent-maintenance-timeout-unknown");
+                final Process timedOutProcess = maintenance;
+                final Thread outputReader = reader;
+                final File timedOutResultFile = timeoutResultFile;
+                Thread completion = new Thread(() -> monitorTimedOutAgentMaintenance(
+                        timedOutProcess, outputReader, timedOutResultFile, guest, digestFile,
+                        expectedRootfs, rootfsBytesBefore, rollback, backupId, startId),
+                        "apkarchy-agent-maintenance-timeout-monitor");
+                completion.setDaemon(true);
+                completion.start();
+                return;
+            }
+            int exit = maintenance.exitValue();
+            if (reader != null) reader.join(3000L);
+            File resultFile = new File(command.hostfsDir, "apkarchy-agent-maintenance.result");
+            String result = resultFile.isFile() ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_RESULT=" + result.trim().replace('\n', ';'));
+            if (!rollback && (result.contains("rollback=restored") || result.contains("rollback=failed"))) setPref("agent_backup_id", backupId);
+            if (!rollback && result.contains("result=deployed")) setPref("agent_backup_id", backupId);
+            if (guest.length() != rootfsBytesBefore) throw new IllegalStateException("Rootfs image size changed during agent maintenance.");
+            String markerAfter = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
+            if (!expectedRootfs.equals(markerAfter)) throw new IllegalStateException("Rootfs release marker changed during agent maintenance.");
+            if (exit != 0) throw new IllegalStateException("Maintenance guest exited " + exit + ".");
+            if (!rollback && result.contains("result=deployed")) {
+                setPref("agent_backup_id", backupId);
+                setState("agent-deployed-awaiting-device-qualification");
+            } else if (rollback && result.contains("result=rolled-back")) {
+                setPref("agent_backup_id", "");
+                setState("agent-rolled-back");
+            } else if (!rollback && result.contains("result=already-current")) {
+                setState("agent-already-current");
+            } else throw new IllegalStateException("Guest did not confirm the requested agent operation.");
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_VERIFIED=1");
+        } catch (Exception e) {
+            appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_FAILED=" + e);
+            setState("agent-maintenance-failed");
+            Log.e(TAG, "Agent maintenance failed", e);
+        } finally {
+            if (reader != null && reader.isAlive()) reader.interrupt();
+            Process active = maintenance;
+            if (active != null && active.isAlive()) {
+                appendAgentMaintenanceLog(log, "APKARCHY_AGENT_MAINTENANCE_STILL_RUNNING=1");
+            } else {
+                agentMaintenancePending = false;
+                process = null;
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelfResult(startId);
+            }
+        }
+    }
+
+
+    private static boolean hasAgentMaintenanceResult(String result) {
+        for (String line : result.split("\\r?\\n")) {
+            if ("result=deployed".equals(line) || "result=already-current".equals(line)
+                    || "result=rolled-back".equals(line) || "result=error".equals(line)) return true;
+        }
+        return false;
+    }
+
+    private void monitorTimedOutAgentMaintenance(Process timedOut, Thread reader, File resultFile,
+            File guest, File digestFile, String expectedRootfs, long rootfsBytesBefore,
+            boolean rollback, String backupId, int startId) {
+        try {
+            int exit = timedOut.waitFor();
+            if (reader != null) reader.join(3000L);
+            String result = resultFile.isFile()
+                    ? new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8) : "";
+            String marker = digestFile.isFile()
+                    ? new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US) : "";
+            boolean rootfsStable = guest.isFile() && guest.length() == rootfsBytesBefore
+                    && expectedRootfs.equals(marker);
+            appendAgentMaintenanceLog(logFile(), "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_COMPLETED exit="
+                    + exit + " result=" + result.trim().replace('\n', ';') + " rootfs_stable=" + rootfsStable);
+            if (!rollback && (result.contains("rollback=restored") || result.contains("rollback=failed")))
+                setPref("agent_backup_id", backupId);
+            if (exit == 0 && rootfsStable && hasAgentMaintenanceResult(result)) {
+                if (!rollback && result.contains("result=deployed")) {
+                    setPref("agent_backup_id", backupId);
+                    setState("agent-deployed-awaiting-device-qualification");
+                } else if (!rollback && result.contains("result=already-current")) {
+                    setState("agent-already-current");
+                } else if (rollback && result.contains("result=rolled-back")) {
+                    setPref("agent_backup_id", "");
+                    setState("agent-rolled-back");
+                } else {
+                    setState("agent-maintenance-failed");
+                }
+            } else {
+                setState("agent-maintenance-timeout-unconfirmed");
+            }
+        } catch (Exception e) {
+            appendAgentMaintenanceLog(logFile(), "APKARCHY_AGENT_MAINTENANCE_TIMEOUT_MONITOR_FAILED=" + e);
+            setState("agent-maintenance-timeout-unconfirmed");
+        } finally {
+            agentMaintenancePending = false;
+            if (process == timedOut) process = null;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelfResult(startId);
+        }
+    }
+
     private void closeDebaiTransport() {
+        // Stop frame ingress, then pause presentation without retiring the
+        // service-owned Presenter; a later UML guest session reuses it.
+        if (p4Metrics.collecting()) {
+            logPresentation("APKARCHY_P4_GUEST_STOP_BOUNDARY campaign=" + p4Metrics.campaignId()
+                    + " guest_epoch=" + activeGuestSessionEpoch
+                    + " transport_seq=" + p4Metrics.lastTransportSequence());
+        }
         DebaiMemoryBridge bridge = debaiBridge;
         debaiBridge = null;
         if (bridge != null) bridge.close();
+        PresenterLifecycleCoordinator.Snapshot<DebaiSurfacePresenter> snapshot =
+                presenterLifecycle.snapshot();
+        if (snapshot != null) {
+            snapshot.presenter.pauseGuestFrames();
+            if (p4Metrics.collecting()) {
+                logPresentation("APKARCHY_P4_GUEST_PAUSE_COMPLETE campaign=" + p4Metrics.campaignId()
+                        + " guest_epoch=" + activeGuestSessionEpoch
+                        + " presenter_drained=" + snapshot.presenter.isDrained());
+            }
+        }
         DebaiVhostBackend backend = debaiBackend;
         debaiBackend = null;
         if (backend != null) backend.stop();
@@ -719,6 +1634,55 @@ public final class UmlService extends Service {
         return value.toString();
     }
 
+    private void stageWaylandProbe(File hostfsDir, File log) throws IOException {
+        File probe = new File(hostfsDir, "apkarchy-wayland-probe");
+        try (InputStream input = getAssets().open("debai-wl/wayland-probe");
+             FileOutputStream output = new FileOutputStream(probe, false)) {
+            byte[] buffer = new byte[32 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            output.getFD().sync();
+        }
+        if (!probe.setExecutable(true, false)) {
+            throw new IOException("Cannot mark staged Wayland probe executable: " + probe);
+        }
+        appendLogLine(log, "APKARCHY_WL_PROBE_STAGED=1 path=/mnt/apkarchy-hostfs/apkarchy-wayland-probe bytes="
+                + probe.length());
+    }
+
+    private void stageHyprlandFirstFrame(File hostfsDir, File log) throws IOException {
+        stageAsset("debai-wl/wayland-image-forwarder",
+                new File(hostfsDir, "apkarchy-wayland-image-forwarder"), true);
+        stageAsset("debai-wl/hyprland-first-frame.sh",
+                new File(hostfsDir, "apkarchy-hyprland-first-frame.sh"), true);
+        appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
+                + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
+                + " manual=true rootfs_mutation=false device_test_pending=true");
+    }
+
+    private void stageP4ProbeSupport(File hostfsDir, File log) throws IOException {
+        stageAsset("debai-wl/p4-probe-watch.sh", new File(hostfsDir, "apkarchy-p4-probe-watch.sh"), true);
+        stageAsset("debai-wl/apkarchy-p4-probe-watch.service",
+                new File(hostfsDir, "apkarchy-p4-probe-watch.service"), false);
+        appendLogLine(log, "APKARCHY_P4_PROBE_SUPPORT_STAGED=1 debug_only=true"
+                + " deployment=maintenance-required watcher=apkarchy-p4-probe-watch.service");
+    }
+
+    private void stageAsset(String asset, File destination, boolean executable) throws IOException {
+        try (InputStream input = getAssets().open(asset);
+             FileOutputStream output = new FileOutputStream(destination, false)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.getFD().sync();
+        }
+        if (executable && !destination.setExecutable(true, false)) {
+            throw new IOException("Cannot mark staged asset executable: " + destination);
+        }
+    }
+
     private static void resetHostfs(File runtimeDir) throws IOException {
         File hostfs = new File(runtimeDir, "hostfs");
         makeDirectory(runtimeDir);
@@ -784,6 +1748,30 @@ public final class UmlService extends Service {
 
     private static void appendSessionHeader(File log) {
         appendLogLine(log, "\n===== APKARCHY SESSION =====");
+    }
+
+
+    private static void appendAgentMaintenanceLog(File mainLog, String line) {
+        File audit = new File(mainLog.getParentFile(), "agent-maintenance.log");
+        synchronized (LOG_LOCK) {
+            try {
+                makeDirectory(audit.getParentFile());
+                if (audit.isFile() && audit.length() > 65536L) {
+                    byte[] previous = Files.readAllBytes(audit.toPath());
+                    int start = Math.max(0, previous.length - 49152);
+                    try (FileOutputStream out = new FileOutputStream(audit, false)) {
+                        out.write(previous, start, previous.length - start);
+                    }
+                }
+                try (FileOutputStream out = new FileOutputStream(audit, true)) {
+                    out.write((line + "\\n").getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Could not append bounded agent-maintenance log", e);
+            }
+        }
+        appendLogLine(mainLog, line);
     }
 
     private static final Object LOG_LOCK = new Object();
@@ -958,14 +1946,14 @@ public final class UmlService extends Service {
         }
 
         private static boolean hasLine(String text, String expected) {
-            for (String line : text.split("\\r?\\n")) {
+            for (String line : text.split("\\r?\n")) {
                 if (expected.equals(line.trim())) return true;
             }
             return false;
         }
 
         private static String valueAfter(String text, String key) {
-            for (String line : text.split("\\r?\\n")) {
+            for (String line : text.split("\\r?\n")) {
                 if (line.startsWith(key)) return line.substring(key.length()).trim();
             }
             return "";
@@ -1053,13 +2041,26 @@ public final class UmlService extends Service {
     @Override
     public void onDestroy() {
         stopRequested = true;
+        if (p4Metrics.collecting()) {
+            appendLogLine(logFile(), "APKARCHY_P4_CAMPAIGN_STATE campaign="
+                    + p4CampaignClose.campaignId() + " state="
+                    + p4CampaignClose.state().name().toLowerCase(Locale.US)
+                    + " reason=service-destroyed");
+            if (p4CampaignClose.state() == P4CampaignCloseController.State.CLOSING) {
+                appendLogLine(logFile(), "APKARCHY_P4_CAMPAIGN_END_ERROR campaign="
+                        + p4CampaignClose.campaignId() + " state=failed reason=service-destroyed");
+            }
+        }
+        presenterLifecycle.shutdown();
         closeGuestConsole("service-destroyed");
         closeDebaiTransport();
         Process current = process;
-        if (current != null && current.isAlive()) {
+        if (current != null && current.isAlive() && !maintenanceProcessProtected) {
             appendLogLine(logFile(), "APKARCHY_SERVICE_DESTROY pid=" + safePid(current));
             current.destroy();
         }
+        p4CloseExecutor.shutdownNow();
+        p4ProbeExecutor.shutdownNow();
         worker.shutdownNow();
         super.onDestroy();
     }
