@@ -24,6 +24,7 @@ export XDG_RUNTIME_DIR="/run/apkarchy/user-$UID_NOW"
 mkdir -p "$XDG_RUNTIME_DIR" "$LOG_DIR"
 chmod 0700 "$XDG_RUNTIME_DIR"
 [[ "$(stat -c '%u' "$XDG_RUNTIME_DIR")" == "$UID_NOW" ]] || fail "runtime-dir-owner-mismatch"
+export TMPDIR="$LOG_DIR"
 
 export LIBGL_ALWAYS_SOFTWARE=1
 export AQ_NO_KMS_REQUIREMENT=1
