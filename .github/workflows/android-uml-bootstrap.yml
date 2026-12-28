@@ -293,6 +293,8 @@ jobs:
           install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
           install -m 755 scripts/p4-probe-watch.sh app/src/debug/assets/debai-wl/p4-probe-watch.sh
           install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/debug/assets/debai-wl/apkarchy-p4-probe-watch.service
+          bash -n app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          bash -n scripts/test-wayland-probe.sh
           # Generate provenance from the exact pinned source and the binary just built.
           PINNED_AGENT_COMMIT=3f5d8fad1448e49d49bb0159df7f7d47f630fcf7
           ACTUAL_AGENT_COMMIT="$(git -C reference/debai rev-parse HEAD)"
