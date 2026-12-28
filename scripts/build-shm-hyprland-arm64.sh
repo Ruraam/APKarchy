@@ -75,7 +75,7 @@ test -x "$STAGED_PREFIX/bin/Hyprland"
 compgen -G "$STAGED_PREFIX/lib/libaquamarine.so*" >/dev/null
 readelf -h "$STAGED_PREFIX/bin/Hyprland" | grep -q 'Machine:.*AArch64'
 readelf -h "$(find "$STAGED_PREFIX/lib" -maxdepth 1 -type f -name 'libaquamarine.so*' | head -n 1)" | grep -q 'Machine:.*AArch64'
-ldd "$STAGED_PREFIX/bin/Hyprland" | tee "$OUT/hyprland-ldd.txt"
+LD_LIBRARY_PATH="$STAGED_PREFIX/lib:$STAGED_PREFIX/lib64" ldd "$STAGED_PREFIX/bin/Hyprland" | tee "$OUT/hyprland-ldd.txt"
 ! grep -Fq 'not found' "$OUT/hyprland-ldd.txt"
 LD_LIBRARY_PATH="$STAGED_PREFIX/lib:$STAGED_PREFIX/lib64" ldd "$STAGED_PREFIX/bin/Hyprland" | grep -F "$STAGED_PREFIX/lib/libaquamarine.so"
 
