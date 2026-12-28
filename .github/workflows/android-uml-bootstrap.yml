@@ -52,7 +52,7 @@ jobs:
           retention-days: 14
 
   build-uml-apk:
-    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || (github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-shm-runtime.result == 'success'))
+    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' || (github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-shm-runtime.result == 'success'))
     needs: [build-guest, build-shm-runtime]
     permissions:
       contents: read
@@ -367,8 +367,8 @@ jobs:
           fi
       - name: Write Android build provenance
         env:
-          GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: |
           if [ ! -f g2-transport.sha256 ]; then : > g2-transport.sha256; fi
           {
@@ -382,7 +382,7 @@ jobs:
             cat uml-binaries-K5.sha256
             cat apkarchy-k5-payload.sha256
             sha256sum K5.config
-            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame')) && 'experimental-packaged-not-started' || 'not-included' }}"
+            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28')) && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
               echo "g2_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7"
               cat g2-transport.sha256
@@ -434,8 +434,8 @@ jobs:
           echo "APKARCHY_SIGNING_CERT_SHA256=$ACTUAL"
       - name: Run UML command contract tests
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Upload unit test reports
         if: always()
@@ -449,8 +449,8 @@ jobs:
           retention-days: 14
       - name: Build APKarchy debug APK
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and payload
         run: |
