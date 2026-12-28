@@ -12,7 +12,7 @@ for f in "$agent" "$client" "$keymap" "$forwarder"; do test -s "$f"; done
 work=$(mktemp -d)
 pid=''
 dump_logs() {
-  for log in "$work/client.log" "$work/agent.log"; do
+  for log in "$work/client.log" "$work/forwarder.log" "$work/agent.log"; do
     if [[ -f "$log" ]]; then
       echo "--- $log ---" >&2
       cat "$log" >&2
