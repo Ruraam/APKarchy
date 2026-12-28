@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-if [[ $# -ne 3 ]]; then
-  echo "usage: $0 AGENT CLIENT KEYMAP" >&2
+if [[ $# -ne 4 ]]; then
+  echo "usage: $0 AGENT CLIENT KEYMAP IMAGE_FORWARDER" >&2
   exit 2
 fi
 agent=$1
 client=$2
 keymap=$3
-for f in "$agent" "$client" "$keymap"; do test -s "$f"; done
+forwarder=$4
+for f in "$agent" "$client" "$keymap" "$forwarder"; do test -s "$f"; done
 work=$(mktemp -d)
 pid=''
 dump_logs() {
@@ -56,6 +57,16 @@ for _ in $(seq 1 100); do
 done
 [[ -S "$socket" ]] || fail "agent did not create Wayland socket"
 "$client" --socket "$socket" --frames 3 --timeout-ms 5000 >"$work/client.log" 2>&1 || fail "probe client exited non-zero"
+{
+  printf 'P6\n2 2\n255\n'
+  printf '\377\000\000\000\377\000\000\000\377\377\377\377'
+} > "$work/input.ppm"
+TMPDIR="$work" "$forwarder" --socket "$socket" --image-file "$work/input.ppm" \
+  --timeout-ms 5000 >"$work/forwarder.log" 2>&1 || fail "image forwarder exited non-zero"
+assert_contains 'APKARCHY_WL_FRAME_FORWARD_PASS width=2 height=2 bytes=16 buffer_release=1 clean_disconnect=1' "$work/forwarder.log"
+captured=$(find "$work" -maxdepth 1 -name 'frame-*.ppm' -type f -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
+[[ -n "$captured" ]] || fail "image forwarder did not produce an agent capture"
+cmp <(tail -c 12 "$work/input.ppm") <(tail -c 12 "$captured") || fail "forwarded PPM pixel bytes differ from input"
 kill -TERM "$pid"
 wait "$pid" || true
 pid=''
@@ -71,8 +82,9 @@ assert_count 'APKARCHY_WL_PROBE_FRAME_DONE seq=' 3 "$work/client.log"
 assert_count 'APKARCHY_P4_PROBE_FRAME' 3 "$work/client.log"
 assert_contains 'rotating=3' "$work/client.log"
 ppm_count=$(find "$work" -maxdepth 1 -name 'frame-*.ppm' -type f | wc -l)
-[[ "$ppm_count" -eq 3 ]] || fail "expected 3 captured frame PPM files, got $ppm_count"
-assert_count 'frame surface=' 3 "$work/agent.log"
+[[ "$ppm_count" -eq 4 ]] || fail "expected 4 captured frame PPM files (3 probe + 1 image), got $ppm_count"
+assert_count 'frame surface=' 4 "$work/agent.log"
 assert_contains 'buffer_release=1' "$work/client.log"
-echo 'WAYLAND_PROBE_INTEGRATION_PASS frames=3 server_capture=3 clean_disconnect=1'
+echo 'WAYLAND_PROBE_INTEGRATION_PASS probe_frames=3 image_frames=1 server_capture=4 clean_disconnect=1'
 cat "$work/client.log"
+cat "$work/forwarder.log"
