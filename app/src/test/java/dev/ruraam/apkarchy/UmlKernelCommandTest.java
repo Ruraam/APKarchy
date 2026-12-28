@@ -94,6 +94,40 @@ public final class UmlKernelCommandTest {
         assertFalse(result.command.stream().anyMatch(arg -> arg.contains("con1=pts")));
     }
 
+    @Test
+    public void defaultEnvironmentOmitsPhysmemOverrideAndPreservesBaseVariables() throws Exception {
+        File root = Files.createTempDirectory("apkarchy-physmem-default").toFile();
+        UmlKernelCommand.Config config = config(root, UmlKernelCommand.KERNEL_K5, null);
+
+        UmlKernelCommand.Result result = UmlKernelCommand.create(config);
+
+        java.util.Map<String, String> environment = result.builder.environment();
+        assertEquals(3, environment.size());
+        assertFalse(environment.containsKey("UML_PHYSMEM_FILE"));
+        assertEquals("/system/bin", environment.get("PATH"));
+        assertEquals(result.tmpDir.getAbsolutePath(), environment.get("TMPDIR"));
+        assertEquals(config.runtimeDir.getAbsolutePath(), environment.get("HOME"));
+    }
+
+    @Test
+    public void tempfileOverrideSetsPhysmemVariableAndPreservesBaseVariables() throws Exception {
+        File root = Files.createTempDirectory("apkarchy-physmem-tempfile").toFile();
+        UmlKernelCommand.Config base = config(root, UmlKernelCommand.KERNEL_K5, null);
+        UmlKernelCommand.Config config = new UmlKernelCommand.Config(
+                base.nativeDir, base.runtimeDir, base.rootfs, base.memoryMib, base.cpus,
+                base.seccomp, base.init, base.logFile, base.kernelVariant, base.vhostUserSocket,
+                java.util.Collections.emptyList(), java.util.Collections.emptyList(), true);
+
+        UmlKernelCommand.Result result = UmlKernelCommand.create(config);
+
+        java.util.Map<String, String> environment = result.builder.environment();
+        assertEquals(4, environment.size());
+        assertEquals("1", environment.get("UML_PHYSMEM_FILE"));
+        assertEquals("/system/bin", environment.get("PATH"));
+        assertEquals(result.tmpDir.getAbsolutePath(), environment.get("TMPDIR"));
+        assertEquals(config.runtimeDir.getAbsolutePath(), environment.get("HOME"));
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void k5RequiresAnAbsoluteVhostSocket() throws Exception {
         File root = Files.createTempDirectory("apkarchy-k5-invalid").toFile();

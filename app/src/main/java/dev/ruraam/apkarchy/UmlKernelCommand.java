@@ -34,6 +34,7 @@ final class UmlKernelCommand {
         final String vhostUserSocket;
         final List<String> initArgs;
         final List<String> extraKernelArgs;
+        final boolean physmemTempfile;
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
@@ -53,6 +54,14 @@ final class UmlKernelCommand {
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket, List<String> initArgs, List<String> extraKernelArgs) {
+            this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
+                    logFile, kernelVariant, vhostUserSocket, initArgs, extraKernelArgs, false);
+        }
+
+        Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
+               boolean seccomp, String init, File logFile, String kernelVariant,
+               String vhostUserSocket, List<String> initArgs, List<String> extraKernelArgs,
+               boolean physmemTempfile) {
             this.nativeDir = nativeDir;
             this.runtimeDir = runtimeDir;
             this.rootfs = rootfs;
@@ -65,6 +74,7 @@ final class UmlKernelCommand {
             this.vhostUserSocket = vhostUserSocket;
             this.initArgs = immutableArgs(initArgs, "guest init");
             this.extraKernelArgs = immutableArgs(extraKernelArgs, "kernel");
+            this.physmemTempfile = physmemTempfile;
         }
 
         private static List<String> immutableArgs(List<String> args, String kind) {
@@ -182,6 +192,9 @@ final class UmlKernelCommand {
         builder.environment().put("PATH", "/system/bin");
         builder.environment().put("TMPDIR", tmp.getAbsolutePath());
         builder.environment().put("HOME", config.runtimeDir.getAbsolutePath());
+        if (config.physmemTempfile) {
+            builder.environment().put("UML_PHYSMEM_FILE", "1");
+        }
         builder.redirectErrorStream(true);
         // Keep UML stdout piped to the service: console1 is fd:0/fd:1.
         // UmlService mirrors this stream to the persistent log.

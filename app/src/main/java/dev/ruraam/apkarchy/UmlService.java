@@ -676,9 +676,12 @@ public final class UmlService extends Service {
             int memoryMib = 512; // Initial Arch + systemd qualification budget.
             int cpus = UmlKernelCommand.DEFAULT_CPUS;
             boolean seccompRequested = true;
+            boolean physmemTempfile = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getBoolean("physmem_tempfile", false);
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log,
-                    kernelVariant, vhostSocket));
+                    kernelVariant, vhostSocket, java.util.Collections.emptyList(),
+                    java.util.Collections.emptyList(), physmemTempfile));
 
             // UmlKernelCommand.create() deliberately requires an empty hostfs. Stage
             // optional K5 tools only after that contract has been checked, but before UML starts.
@@ -698,6 +701,8 @@ public final class UmlService extends Service {
             prelude.append("APKARCHY_MEMORY_REQUESTED_MIB=").append(memoryMib).append('\n');
             prelude.append("APKARCHY_CPUS_REQUESTED=").append(cpus).append('\n');
             prelude.append("APKARCHY_SECCOMP_REQUESTED=").append(seccompRequested).append('\n');
+            prelude.append("APKARCHY_PHYSMEM_BACKING_REQUESTED=")
+                    .append(physmemTempfile ? "tempfile" : "memfd").append('\n');
             prelude.append("APKARCHY_MODE_REQUESTED=").append(command.requestedMode).append('\n');
             prelude.append("APKARCHY_KERNEL_VARIANT=").append(kernelVariant).append('\n');
             prelude.append("APKARCHY_DEBAI_BACKEND=").append(UmlKernelCommand.KERNEL_K5.equals(kernelVariant)).append('\n');
