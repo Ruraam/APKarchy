@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build-guest:
-    if: !(github.event_name == 'pull_request' && github.head_ref == 'work/shm-first-frame-integration-2026-12-28') && github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/fix/backend-event-id' && github.ref != 'refs/heads/fix/backend-vhost-event-id' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation' && github.ref != 'refs/heads/feat/hyprland-software-first-frame' && github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+    if: ${{ ! (github.event_name == 'pull_request' && github.head_ref == 'work/shm-first-frame-integration-2026-12-28') && github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/fix/backend-event-id' && github.ref != 'refs/heads/fix/backend-vhost-event-id' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation' && github.ref != 'refs/heads/feat/hyprland-software-first-frame' && github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' }}
     permissions:
       contents: write
     uses: ./.github/workflows/build-arch-guest.yml
@@ -54,11 +54,12 @@ jobs:
             shm-runtime-output/apkarchy-shm-runtime.tar.gz
             shm-runtime-output/shm-runtime.manifest
             shm-runtime-output/hyprland-ldd.txt
+            shm-runtime-output/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
 
   build-uml-apk:
-    if: github.event_name != 'pull_request' && always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || (github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-shm-runtime.result == 'success'))
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' && always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame')
     needs: [build-guest, build-shm-runtime]
     permissions:
       contents: read
