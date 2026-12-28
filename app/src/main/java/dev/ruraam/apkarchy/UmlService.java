@@ -1657,8 +1657,13 @@ public final class UmlService extends Service {
                 new File(hostfsDir, "apkarchy-wayland-image-forwarder"), true);
         stageAsset("debai-wl/hyprland-first-frame.sh",
                 new File(hostfsDir, "apkarchy-hyprland-first-frame.sh"), true);
+        stageAsset("debai-wl/apkarchy-shm-runtime.tar.gz",
+                new File(hostfsDir, "apkarchy-shm-runtime.tar.gz"), false);
+        stageAsset("debai-wl/shm-runtime.manifest",
+                new File(hostfsDir, "apkarchy-shm-runtime.manifest"), false);
         appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
                 + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
+                + " runtime=/mnt/apkarchy-hostfs/apkarchy-shm-runtime"
                 + " manual=true rootfs_mutation=false device_test_pending=true");
     }
 
