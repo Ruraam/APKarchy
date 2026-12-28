@@ -6,6 +6,7 @@ readonly AQUAMARINE_COMMIT=886f6322db9b3f02f15e4e790ddc7616221dc5cc
 readonly HYPRLAND_REPO=https://github.com/Ruraam/Hyprland.git
 readonly HYPRLAND_COMMIT=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f
 readonly RELEASE_TAG="shm-runtime-aq-${AQUAMARINE_COMMIT:0:8}-hy-${HYPRLAND_COMMIT:0:8}"
+# The release tag is a pure function of both source pins; a hit must never rebuild either fork.
 readonly PREFIX=/mnt/apkarchy-hostfs/apkarchy-shm-runtime
 readonly STAGE="${RUNNER_TEMP:-/tmp}/apkarchy-shm-stage"
 readonly OUT="${APKARCHY_SHM_OUTPUT_DIR:-shm-runtime-output}"
