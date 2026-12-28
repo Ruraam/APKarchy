@@ -80,12 +80,12 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p app/src/main/assets/debai-wl
-          install -m 0644 shm-runtime-output/apkarchy-shm-runtime.tar.gz app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz
+          install -m 0644 shm-runtime-output/apkarchy-shm-runtime.tar.gz app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz
           install -m 0644 shm-runtime-output/shm-runtime.manifest app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'hyprland_commit=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'memfd_create=absent' app/src/main/assets/debai-wl/shm-runtime.manifest
-          sha256sum -c <(awk -F= '$1 == "archive_sha256" {print $2 "  app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz"}' app/src/main/assets/debai-wl/shm-runtime.manifest)
+          sha256sum -c <(awk -F= '$1 == "archive_sha256" {print $2 "  app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz"}' app/src/main/assets/debai-wl/shm-runtime.manifest)
       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -404,8 +404,8 @@ jobs:
           readelf -d app/src/main/assets/debai-wl/wayland-image-forwarder 2>&1 | grep -q 'There is no dynamic section'
           sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
           sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service scripts/wayland-image-forwarder.c app/src/main/assets/debai-wl/hyprland-first-frame.sh >> g2-transport.sha256
-          if [[ -f app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz ]]; then
-            sha256sum app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz app/src/main/assets/debai-wl/shm-runtime.manifest >> g2-transport.sha256
+          if [[ -f app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz ]]; then
+            sha256sum app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz app/src/main/assets/debai-wl/shm-runtime.manifest >> g2-transport.sha256
           fi
       - name: Write Android build provenance
         env:
@@ -590,10 +590,10 @@ jobs:
           check_apk_entry "Wayland image forwarder is packaged" 'assets/debai-wl/wayland-image-forwarder'
           check_apk_entry "Hyprland first-frame launcher is packaged" 'assets/debai-wl/hyprland-first-frame.sh'
           if [[ "$GITHUB_REF" == 'refs/heads/work/shm-first-frame-integration-2026-12-28' ]]; then
-            check_apk_entry "Pinned SHM runtime archive is packaged" 'assets/debai-wl/apkarchy-shm-runtime.tar.gz'
+            check_apk_entry "Pinned SHM runtime archive is packaged" 'assets/debai-wl/apkarchy-shm-runtime.tgz'
             check_apk_entry "Pinned SHM runtime manifest is packaged" 'assets/debai-wl/shm-runtime.manifest'
             mkdir -p "$VERIFY_DIR/shm"
-            if unzip -p "$APK" assets/debai-wl/apkarchy-shm-runtime.tar.gz > "$VERIFY_DIR/shm/runtime.tar.gz"; then
+            if unzip -p "$APK" assets/debai-wl/apkarchy-shm-runtime.tgz > "$VERIFY_DIR/shm/runtime.tar.gz"; then
               printf 'ASSERTION PASS: SHM runtime archive can be extracted\n'
               PASS=$((PASS + 1))
             else
@@ -607,7 +607,7 @@ jobs:
               printf 'ASSERTION FAIL: SHM runtime manifest can be extracted\n'
               FAILURES=$((FAILURES + 1))
             fi
-            check "APK SHM archive is byte-identical to staged archive" cmp "$VERIFY_DIR/shm/runtime.tar.gz" app/src/main/assets/debai-wl/apkarchy-shm-runtime.tar.gz
+            check "APK SHM archive is byte-identical to staged archive" cmp "$VERIFY_DIR/shm/runtime.tar.gz" app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz
             check "APK SHM manifest is byte-identical to staged manifest" cmp "$VERIFY_DIR/shm/manifest" app/src/main/assets/debai-wl/shm-runtime.manifest
             check "SHM archive SHA-256 matches manifest" test "$(sha256sum "$VERIFY_DIR/shm/runtime.tar.gz" | awk '{print $1}')" = "$(awk -F= '$1 == "archive_sha256" {print $2}' "$VERIFY_DIR/shm/manifest")"
             check "SHM runtime manifest declares memfd_create=absent" grep -Fq 'memfd_create=absent' "$VERIFY_DIR/shm/manifest"
