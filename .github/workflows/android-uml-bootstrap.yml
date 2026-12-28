@@ -9,6 +9,7 @@ on:
       - fix/guest-readiness-hostfs
       - feat/permanent-apk-signing
       - fix/apk-rootfs-patch-button
+      - fix/backend-vhost-event-id
   workflow_dispatch:
 
 permissions:
@@ -20,13 +21,13 @@ concurrency:
 
 jobs:
   build-guest:
-    if: github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation'
+    if: github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/fix/backend-vhost-event-id' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation'
     permissions:
       contents: write
     uses: ./.github/workflows/build-arch-guest.yml
 
   build-uml-apk:
-    if: always() && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation')
+    if: always() && (needs.build-guest.result == 'success' || (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id') || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation')
     needs: build-guest
     permissions:
       contents: read
@@ -44,15 +45,15 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: a5b0c0a493308b435a3ecb16df45e861df676dd8
+          ref: 3f5d8fad1448e49d49bb0159df7f7d47f630fcf7
           path: reference/debai
           persist-credentials: false
       - name: Verify pinned DebAI lot2 v3 transport source
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
           set -Eeuo pipefail
           # v3 event-driven negotiation (v2 legacy kept for compat)
@@ -96,7 +97,7 @@ jobs:
           grep -Fq 'git apply "$here/../patches/uml/debai-wl-g1.patch"' "$VARIANT_SCRIPT"
           ! grep -Fq 'patch -p1 < "$here/../patches/uml/debai-wl-g1.patch"' "$VARIANT_SCRIPT"
       - name: Run pinned DebAI C release harnesses
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
           set -Eeuo pipefail
           # Compile and run the harnesses directly from the pinned DebAI checkout; no copy.
@@ -112,7 +113,7 @@ jobs:
           "$HARNESS_BUILD/driver_release_model_test"
           echo "driver_release_model_test: ALL OK"
       - name: Apply bounded RELEASE_WAIT host diagnostics
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
           set -Eeuo pipefail
           python3 scripts/patch-debai-release-wait-diagnostics.py reference/debai/host/vhost/src/main.rs
@@ -123,7 +124,7 @@ jobs:
       # cache key when the K5 build recipe changes.
       - name: Restore verified K5 kernel build
         id: k5-cache
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -134,9 +135,9 @@ jobs:
             K5.config
             uml-binaries-K5.sha256
             apkarchy-k5-payload.sha256
-          key: apkarchy-k5-r5-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-a5b0c0a493308b435a3ecb16df45e861df676dd8-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
+          key: apkarchy-k5-r5-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-3f5d8fad1448e49d49bb0159df7f7d47f630fcf7-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
       - name: Checkout pinned K5 kernel source
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: zalexdev/linux-um-arm64
@@ -144,7 +145,7 @@ jobs:
           path: kernel
           persist-credentials: false
       - name: Build K5 kernel with DebAI VirtIO driver
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         working-directory: kernel
         run: |
           set -Eeuo pipefail
@@ -242,7 +243,7 @@ jobs:
           (cd .. && sha256sum libuml-k5.so libumlstub-k5.so K5.config > uml-binaries-K5.sha256)
           (cd .. && sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > apkarchy-k5-payload.sha256)
       - name: Save K5 kernel build cache
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -255,7 +256,7 @@ jobs:
             apkarchy-k5-payload.sha256
           key: ${{ steps.k5-cache.outputs.cache-primary-key }}
       - name: Verify cached or newly built K5 kernel
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
           set -Eeuo pipefail
           test -s app/src/main/jniLibs/arm64-v8a/libuml-k5.so
@@ -266,12 +267,12 @@ jobs:
           sha256sum -c uml-binaries-K5.sha256
           sha256sum -c apkarchy-k5-payload.sha256
       - name: Set up Rust for Android ARM64
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
       - name: Build experimental G2 vhost backend and guest agent
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation"]'), github.ref)
         run: |
           set -Eeuo pipefail
           sudo apt-get update
@@ -292,7 +293,7 @@ jobs:
           install -m 755 scripts/p4-probe-watch.sh app/src/debug/assets/debai-wl/p4-probe-watch.sh
           install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/debug/assets/debai-wl/apkarchy-p4-probe-watch.service
           # Generate provenance from the exact pinned source and the binary just built.
-          PINNED_AGENT_COMMIT=a5b0c0a493308b435a3ecb16df45e861df676dd8
+          PINNED_AGENT_COMMIT=3f5d8fad1448e49d49bb0159df7f7d47f630fcf7
           ACTUAL_AGENT_COMMIT="$(git -C reference/debai rev-parse HEAD)"
           test "$ACTUAL_AGENT_COMMIT" = "$PINNED_AGENT_COMMIT" || { echo "DebAI agent checkout does not match pinned commit"; exit 1; }
           AGENT=app/src/main/assets/debai-wl/debai-wl-agent
@@ -315,8 +316,8 @@ jobs:
           sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service >> g2-transport.sha256
       - name: Write Android build provenance
         env:
-          GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          GUEST_IMAGE_SHA256: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: |
           if [ ! -f g2-transport.sha256 ]; then : > g2-transport.sha256; fi
           {
@@ -324,15 +325,15 @@ jobs:
             echo "uml_kernel_delivery=verified cached build or pinned source build"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@a5b0c0a493308b435a3ecb16df45e861df676dd8"
+            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7"
             sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
             sha256sum patches/uml/defer-sigio-irq-free.patch patches/uml/debai-wl-remove-aware-instrumentation.patch
             cat uml-binaries-K5.sha256
             cat apkarchy-k5-payload.sha256
             sha256sum K5.config
-            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button') && 'experimental-packaged-not-started' || 'not-included' }}"
+            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id')) && 'experimental-packaged-not-started' || 'not-included' }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@a5b0c0a493308b435a3ecb16df45e861df676dd8"
+              echo "g2_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
@@ -376,8 +377,8 @@ jobs:
           echo "APKARCHY_SIGNING_CERT_SHA256=$ACTUAL"
       - name: Run UML command contract tests
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Upload unit test reports
         if: always()
@@ -391,8 +392,8 @@ jobs:
           retention-days: 14
       - name: Build APKarchy debug APK
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ github.ref == 'refs/heads/fix/apk-rootfs-patch-button' && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and payload
         run: |
@@ -421,7 +422,7 @@ jobs:
           MANIFEST_AGENT_SHA256="$(awk -F= '$1 == "sha256" {print $2}' "$VERIFY_DIR/agent.manifest")"
           MANIFEST_AGENT_COMMIT="$(awk -F= '$1 == "source_commit" {print $2}' "$VERIFY_DIR/agent.manifest")"
           test "$APK_AGENT_SHA256" = "$MANIFEST_AGENT_SHA256" || { echo "APK agent differs from generated manifest"; exit 1; }
-          test "$MANIFEST_AGENT_COMMIT" = 'a5b0c0a493308b435a3ecb16df45e861df676dd8' || { echo "APK agent manifest source commit mismatch"; exit 1; }
+          test "$MANIFEST_AGENT_COMMIT" = '3f5d8fad1448e49d49bb0159df7f7d47f630fcf7' || { echo "APK agent manifest source commit mismatch"; exit 1; }
           test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
           test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
           unzip -l "$APK" | grep -q 'assets/debai-wl/wayland-probe'
