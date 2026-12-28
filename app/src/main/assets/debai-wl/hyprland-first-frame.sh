@@ -7,6 +7,7 @@ readonly LOG_DIR=/run/apkarchy/hyprland-first-frame
 readonly SHM_PREFIX="$HOSTFS/apkarchy-shm-runtime"
 readonly SHM_ARCHIVE="$HOSTFS/apkarchy-shm-runtime.tar.gz"
 readonly SHM_MANIFEST="$HOSTFS/apkarchy-shm-runtime.manifest"
+export SHM_PREFIX
 readonly UID_NOW="$(id -u)"
 
 fail() {
