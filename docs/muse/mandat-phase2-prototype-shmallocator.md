@@ -13,3 +13,6 @@ Backend headless sans DRM/seat ; allocateur et swapchain SHM créés/reconfigur�
 
 ## Livrable
 Branche isolée, diff complet des deux dépôts, taille du patch, stratégie de rebase/coût fork, limitations. Qualification S24+ seulement après GO distinct, Iceman ADB uniquement.
+
+## Amendement 2026-12-28 — CI de preuve sur les forks
+Forks créés par Rom : Ruraam/aquamarine, Ruraam/Hyprland. Environnement ChatGPT sans réseau Git ni compilation locale : CI GitHub Actions autorisée sur les branches isolées des deux forks uniquement, comme environnement de compilation et de preuve. Aucune CI APKarchy, rootfs/K5/agent/transport intouchés, sans memfd, arrêt avant intégration. Dépôt mélangé Aquamarine/Hyprland écarté par Rom sur avis Muse : forks séparés pour rebase et provenance.
