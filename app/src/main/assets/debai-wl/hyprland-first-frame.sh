@@ -115,7 +115,7 @@ export WAYLAND_DISPLAY="$socket"
 output=$(sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
   "$log_dir/monitors.json" | head -n 1 || true)
 if [[ -z "$output" ]]; then
-  hyprctl output create headless APKARCHY-HEADLESS >/dev/null
+  hyprctl output create headless APKARCHY-HEADLESS >/dev/null 2>&1 || true
   for _ in $(seq 1 40); do
     timeout 1 hyprctl -j monitors >"$log_dir/monitors.json" 2>/dev/null || true
     output=$(sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
