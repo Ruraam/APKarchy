@@ -5,16 +5,24 @@ readonly AQUAMARINE_REPO=https://github.com/Ruraam/aquamarine.git
 readonly AQUAMARINE_COMMIT=886f6322db9b3f02f15e4e790ddc7616221dc5cc
 readonly HYPRLAND_REPO=https://github.com/Ruraam/Hyprland.git
 readonly HYPRLAND_COMMIT=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f
-readonly RELEASE_TAG="shm-runtime-aq-\${AQUAMARINE_COMMIT:0:8}-hy-\${HYPRLAND_COMMIT:0:8}"
+readonly RELEASE_TAG="shm-runtime-aq-${AQUAMARINE_COMMIT:0:8}-hy-${HYPRLAND_COMMIT:0:8}"
 readonly PREFIX=/mnt/apkarchy-hostfs/apkarchy-shm-runtime
-readonly STAGE="\${RUNNER_TEMP:-/tmp}/apkarchy-shm-stage"
-readonly OUT="\${APKARCHY_SHM_OUTPUT_DIR:-shm-runtime-output}"
+readonly STAGE="${RUNNER_TEMP:-/tmp}/apkarchy-shm-stage"
+readonly OUT="${APKARCHY_SHM_OUTPUT_DIR:-shm-runtime-output}"
 readonly API=https://api.github.com/repos/Ruraam/APKarchy
 
-command -v pacman >/dev/null
-command -v curl >/dev/null
-command -v jq >/dev/null
-: "\${GH_TOKEN:?GH_TOKEN is required for pinned release access}"
+command -v pacman >/dev/null || { echo "Required tool missing before package bootstrap: pacman" >&2; exit 1; }
+command -v pacman-key >/dev/null || { echo "Required tool missing before package bootstrap: pacman-key" >&2; exit 1; }
+
+pacman-key --init
+pacman -Sy --noconfirm archlinuxarm-keyring
+pacman-key --populate archlinuxarm
+pacman -Syu --noconfirm --needed base-devel cmake ninja pkgconf git curl jq hyprland hyprwayland-scanner hyprland-protocols mesa
+
+for tool in cmake ninja git pkg-config readelf ldd curl jq tar sha256sum grep find awk basename nproc ctest; do
+  command -v "$tool" >/dev/null || { echo "Required tool missing after package install: $tool" >&2; exit 1; }
+done
+: "${GH_TOKEN:?GH_TOKEN is required for pinned release access}"
 
 rm -rf "$STAGE" "$OUT"
 mkdir -p "$STAGE$PREFIX" "$OUT" "$(dirname "$PREFIX")"
@@ -99,8 +107,8 @@ fi
 
 export LIBGL_ALWAYS_SOFTWARE=1
 export EGL_PLATFORM=surfaceless
-export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig:\${PKG_CONFIG_PATH:-}"
-export CMAKE_PREFIX_PATH="$PREFIX\${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig:${PKG_CONFIG_PATH:-}"
+export CMAKE_PREFIX_PATH="$PREFIX${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 
 cmake -S aquamarine -B aquamarine/build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
