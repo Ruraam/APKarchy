@@ -63,6 +63,7 @@ jobs:
     needs: [build-guest, build-shm-runtime]
     permissions:
       contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -171,27 +172,51 @@ jobs:
           grep -Fq 'fn post_done(&self, event: &VringRwLock, done: &Done) -> io::Result<bool>' reference/debai/host/vhost/src/main.rs
       # Reuse the verified K5 binary for APK-only builds. Bump k5-r2 in the
       # cache key when the K5 build recipe changes.
-      - name: Restore verified K5 kernel build
-        id: k5-cache
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            libuml-k5.so
-            libumlstub-k5.so
-            app/src/main/jniLibs/arm64-v8a/libuml-k5.so
-            app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
-            K5.config
-            uml-binaries-K5.sha256
-            apkarchy-k5-payload.sha256
-          key: apkarchy-k5-r5-ubuntu24.04-linux-um-arm64-32e5e10b81d8882bdaf77b71e4106a941840c750-debai-3f5d8fad1448e49d49bb0159df7f7d47f630fcf7-ndk27.0.12077973-${{ hashFiles('patches/uml/defer-sigio-irq-free.patch', 'patches/uml/debai-wl-remove-aware-instrumentation.patch', 'reference/debai/scripts/uml-kernel-variant.sh', 'reference/debai/patches/uml/*.patch') }}
-      - name: Require verified K5 cache hit for SHM APK-only build
+      # SHM uses the immutable K5 payload recovered from the last green pre-SHM CI (#293).
+      # Never rebuild K5 on this branch; verify every byte against the recorded #293 hashes.
+      - name: Download pre-memfd K5 payload from CI #293
         if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
-        env:
-          K5_CACHE_HIT: ${{ steps.k5-cache.outputs.cache-hit }}
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-android-uml-debug
+          run-id: 52230936999
+          github-token: \${{ github.token }}
+          path: pre-memfd-k5
+      - name: Verify and stage immutable K5 payload from CI #293
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
         run: |
           set -Eeuo pipefail
-          test "$K5_CACHE_HIT" = 'true' || { echo "SHM APK-only build requires the exact verified K5 cache; refusing any K5 rebuild."; exit 1; }
+          APK293=pre-memfd-k5/app/build/outputs/apk/debug/app-debug.apk
+          K5DIR=pre-memfd-k5/app/src/main/jniLibs/arm64-v8a
+          test -s "$APK293"
+          test -s "$K5DIR/libuml-k5.so"
+          test -s "$K5DIR/libumlstub-k5.so"
+          test -s pre-memfd-k5/K5.config
+          test -s pre-memfd-k5/apkarchy-provenance.txt
+          grep -Fxq 'kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750' pre-memfd-k5/apkarchy-provenance.txt
+          grep -Fxq 'kernel_k5_driver_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7' pre-memfd-k5/apkarchy-provenance.txt
+          echo 'e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898  '"$K5DIR/libuml-k5.so" | sha256sum -c -
+          echo '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  '"$K5DIR/libumlstub-k5.so" | sha256sum -c -
+          echo 'f3dfb9103b51f67dfda8bea80871df6a64f66b3504622461ea716df290f33ef7  pre-memfd-k5/K5.config' | sha256sum -c -
+          unzip -p "$APK293" lib/arm64-v8a/libuml-k5.so | sha256sum | grep -Fq 'e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898'
+          unzip -p "$APK293" lib/arm64-v8a/libumlstub-k5.so | sha256sum | grep -Fq '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24'
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          install -m 755 "$K5DIR/libuml-k5.so" libuml-k5.so
+          install -m 755 "$K5DIR/libumlstub-k5.so" libumlstub-k5.so
+          install -m 755 "$K5DIR/libuml-k5.so" app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          install -m 755 "$K5DIR/libumlstub-k5.so" app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          install -m 644 pre-memfd-k5/K5.config K5.config
+          cat > uml-binaries-K5.sha256 <<'EOF'
+          e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898  libuml-k5.so
+          2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  libumlstub-k5.so
+          f3dfb9103b51f67dfda8bea80871df6a64f66b3504622461ea716df290f33ef7  K5.config
+          EOF
+          cat > apkarchy-k5-payload.sha256 <<'EOF'
+          e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898  app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          EOF
+          # UML launcher explicitly passes stub_exe=<file path>; this avoids memfd stub execution.
+          grep -Fq 'command.add("stub_exe=" + stub.getAbsolutePath());' app/src/main/java/dev/ruraam/apkarchy/UmlKernelCommand.java
       - name: Checkout pinned K5 kernel source
         if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -387,7 +412,7 @@ jobs:
           if [ ! -f g2-transport.sha256 ]; then : > g2-transport.sha256; fi
           {
             echo "uml_kernel_variant=K5-only"
-            echo "uml_kernel_delivery=verified cached build or pinned source build"
+            echo "uml_kernel_delivery=${{ github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && 'verified pre-memfd CI #293 artifact; no K5 rebuild' || 'verified cached build or pinned source build' }}"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
             echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7"
