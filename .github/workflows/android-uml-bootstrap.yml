@@ -180,7 +180,7 @@ jobs:
         with:
           name: apkarchy-android-uml-debug
           run-id: 52230936999
-          github-token: \${{ github.token }}
+          github-token: ${{ github.token }}
           path: pre-memfd-k5
       - name: Verify and stage immutable K5 payload from CI #293
         if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
