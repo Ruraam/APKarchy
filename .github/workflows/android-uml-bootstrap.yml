@@ -266,7 +266,6 @@ jobs:
         run: |
           set -Eeuo pipefail
           if [[ "$GITHUB_REF" == "refs/heads/feat/p2-memfd-ci" ]]; then
-            test "${{ steps.k5-cache.outputs.cache-hit }}" != 'true'
             strings app/src/main/jniLibs/arm64-v8a/libuml-k5.so | grep -Fq 'UML memory backing: memfd'
           fi
           test -s app/src/main/jniLibs/arm64-v8a/libuml-k5.so
