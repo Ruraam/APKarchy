@@ -10,11 +10,10 @@ on:
       - feat/permanent-apk-signing
       - fix/apk-rootfs-patch-button
       - fix/backend-vhost-event-id
-      - work/shm-first-frame-integration-2026-12-28
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: apkarchy-android-uml-${{ github.ref }}
