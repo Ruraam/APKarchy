@@ -29,7 +29,7 @@ run_hyprland_request() {
         archive="$HOST/apkarchy-shm-runtime.tar.gz"
         manifest="$HOST/apkarchy-shm-runtime.manifest"
         launcher="$HOST/apkarchy-hyprland-first-frame.sh"
-        forwarder="$HOST/apkarchy-wayland-image-forwarder"
+        forwarder="$HOST/apkarchy-wayland-frame-streamer"
         if [ ! -s "$archive" ] || [ ! -s "$manifest" ] || [ ! -x "$launcher" ] || [ ! -x "$forwarder" ]; then
             outcome=PAYLOAD_MISSING; rc=20
         fi
@@ -66,12 +66,12 @@ run_hyprland_request() {
         fi
         if [ "$rc" -eq 2 ]; then
             install -m 0755 "$launcher" "$RUNTIME/apkarchy-hyprland-first-frame.sh"
-            install -m 0755 "$forwarder" "$RUNTIME/apkarchy-wayland-image-forwarder"
+            install -m 0755 "$forwarder" "$RUNTIME/apkarchy-wayland-frame-streamer"
             if ! id alarm >/dev/null 2>&1 || [ "$(id -u alarm)" -ne "$ALARM_UID" ]; then
                 outcome=ALARM_UID_MISMATCH; rc=26
             else
                 chown -R "$ALARM_UID:$ALARM_UID" "$RUNTIME"
-                chmod 0755 "$RUNTIME" "$RUNTIME/apkarchy-hyprland-first-frame.sh" "$RUNTIME/apkarchy-wayland-image-forwarder"
+                chmod 0755 "$RUNTIME" "$RUNTIME/apkarchy-hyprland-first-frame.sh" "$RUNTIME/apkarchy-wayland-frame-streamer"
                 if command -v runuser >/dev/null 2>&1; then
                     if runuser -u alarm -- "$RUNTIME/apkarchy-hyprland-first-frame.sh" > "$HOST/apkarchy-hyprland.output" 2>&1; then
                         outcome=LAUNCH_EXITED_ZERO; rc=0
