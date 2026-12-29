@@ -19,6 +19,7 @@ for command in dbus-run-session timeout find stat awk grep sed head tail ls seq;
 done
 [[ -S "$AGENT_SOCKET" ]] || fail "debai-wayland-agent-not-listening"
 readonly STREAMER="$HOSTFS/apkarchy-wayland-frame-streamer"
+export STREAMER
 [[ -x "$STREAMER" ]] || fail "continuous-frame-streamer-not-staged"
 [[ -x "$SHM_PREFIX/bin/Hyprland" ]] || fail "patched-hyprland-runtime-not-installed"
 # Use a private volatile runtime directory. This avoids persistent rootfs
@@ -82,6 +83,10 @@ printf 'APKARCHY_HYPRLAND_ROOTFS_MUTATION=none\n'
 # forwards the latest frame at no more than 30 fps. No memfd or rootfs install.
 cat > "$LOG_DIR/hyprland-session.sh" <<'APKARCHY_SESSION'
 set -Eeuo pipefail
+fail() {
+  printf 'APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=%s\\n' "$*" >&2
+  exit 1
+}
 hostfs=$1
 agent_socket=$2
 log_dir=$3
