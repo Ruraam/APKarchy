@@ -4,7 +4,7 @@ Date : 2026-12-29
 Base de travail : `work/shm-first-frame-integration-2026-12-28` à `478b54b` (APK v11).  
 Cible : APK v12 / `versionCode=12`.  
 Commit de l'implémentation : `a96a326b6a5f357f672a891542c492ff3d258e7a`.
-Correctif HostFS final : `f7c6e4e4920113a4d8a028015da644fd86317525`.
+Correctif HostFS final : `ef8c077506d5cce2d6c2f040dae43980299f65cc`.
 
 ## Protocole retenu et preuve
 
