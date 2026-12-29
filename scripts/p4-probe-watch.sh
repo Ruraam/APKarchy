@@ -34,9 +34,9 @@ run_hyprland_request() {
             outcome=PAYLOAD_MISSING; rc=20
         fi
         if [ "$rc" -eq 2 ]; then
-            grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-91efa824-r4' "$manifest" || { outcome=MANIFEST_RELEASE_MISMATCH; rc=21; }
+            grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-df8952b-r5' "$manifest" || { outcome=MANIFEST_RELEASE_MISMATCH; rc=21; }
             grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' "$manifest" || { outcome=MANIFEST_AQUAMARINE_MISMATCH; rc=22; }
-            grep -Fq 'hyprland_commit=91efa824a02a2c14436b661642be8ad6e1613811' "$manifest" || { outcome=MANIFEST_HYPRLAND_MISMATCH; rc=23; }
+            grep -Fq 'hyprland_commit=df8952b1a3b0cc96ec5ce35aff8530b7e823eea2' "$manifest" || { outcome=MANIFEST_HYPRLAND_MISMATCH; rc=23; }
             grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' "$manifest" || { outcome=MANIFEST_DEPENDENCY_POLICY_MISMATCH; rc=23; }
             grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' "$manifest" || { outcome=MANIFEST_REQUIRED_LIBRARY_MISMATCH; rc=23; }
             grep -Fq 'memfd_create=absent' "$manifest" || { outcome=MANIFEST_MEMFD_POLICY_MISMATCH; rc=23; }
@@ -45,7 +45,7 @@ run_hyprland_request() {
             if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then outcome=ARCHIVE_SHA_MISMATCH; rc=24; fi
         fi
         if [ "$rc" -eq 2 ]; then
-            marker="$RUNTIME/.apkarchy-runtime-r4.sha256"
+            marker="$RUNTIME/.apkarchy-runtime-r5.sha256"
             if [ -f "$marker" ] && [ "$(cat "$marker")" = "$actual" ] && [ -x "$RUNTIME/bin/Hyprland" ] && [ -f "$RUNTIME/lib/libhyprgraphics.so.8" ]; then
                 outcome=RUNTIME_ALREADY_VERIFIED
             else
@@ -55,7 +55,7 @@ run_hyprland_request() {
                 if tar -xzf "$archive" -C "$tmp" && [ -x "$tmp/apkarchy-shm-runtime/bin/Hyprland" ] && [ -f "$tmp/apkarchy-shm-runtime/lib/libhyprgraphics.so.8" ]; then
                     rm -rf "$RUNTIME"
                     mv "$tmp/apkarchy-shm-runtime" "$RUNTIME"
-                    printf '%s\n' "$actual" > "$RUNTIME/.apkarchy-runtime-r4.sha256"
+                    printf '%s\n' "$actual" > "$RUNTIME/.apkarchy-runtime-r5.sha256"
                     chmod -R a+rX "$RUNTIME"
                     outcome=RUNTIME_EXTRACTED
                 else
