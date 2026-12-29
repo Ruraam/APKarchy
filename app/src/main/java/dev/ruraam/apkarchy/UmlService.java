@@ -216,10 +216,8 @@ public final class UmlService extends Service {
         File request = new File(hostfs, "apkarchy-hyprland.request");
         File running = new File(hostfs, "apkarchy-hyprland.running");
         File stop = new File(hostfs, "apkarchy-hyprland.stop");
-        File refresh = new File(hostfs, "apkarchy-hyprland.refresh");
         if (request.exists() || running.exists()) throw new IllegalStateException("A Hyprland request is already pending");
         if (stop.exists() && !stop.delete()) throw new IllegalStateException("Cannot clear the previous Hyprland stop request");
-        if (refresh.exists() && !refresh.delete()) throw new IllegalStateException("Cannot clear the previous Hyprland refresh request");
         String id = "hyprland-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
         File temporary = new File(hostfs, request.getName() + ".tmp");
         try (FileOutputStream output = new FileOutputStream(temporary, false)) {
@@ -245,36 +243,13 @@ public final class UmlService extends Service {
         String id = "hyprland-stop-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
         File temporary = new File(hostfs, stop.getName() + ".tmp");
         try (FileOutputStream output = new FileOutputStream(temporary, false)) {
-            output.write(("format=apkarchy-hyprland-stop-v1\nid=" + id + "\n").getBytes(StandardCharsets.UTF_8));
+            output.write(("format=apkarchy-hyprland-stop-v1\\nid=" + id + "\\n").getBytes(StandardCharsets.UTF_8));
             output.getFD().sync();
             setHostfsMode(temporary, false);
         } catch (IOException e) { throw new IllegalStateException("Cannot prepare Hyprland stop request", e); }
         if (!temporary.renameTo(stop)) { temporary.delete(); throw new IllegalStateException("Cannot publish Hyprland stop request atomically"); }
         appendLogLine(logFile(), "APKARCHY_HYPRLAND_STOP_REQUESTED id=" + id + " guest_kept_running=true");
         return id;
-    }
-
-    /** Requests one forced screencopy after the Android Surface/Presenter is ready again. */
-    public void requestHyprlandRefresh() {
-        Process active = process;
-        if (active == null || !active.isAlive()) return;
-        File hostfs = new File(new File(getFilesDir(), "uml-runtime"), "hostfs");
-        if (!new File(hostfs, "apkarchy-hyprland-service-ready").isFile()
-                || !new File(hostfs, "apkarchy-hyprland.running").isFile()) return;
-        File refresh = new File(hostfs, "apkarchy-hyprland.refresh");
-        String id = "hyprland-refresh-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
-        File temporary = new File(hostfs, refresh.getName() + ".tmp");
-        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
-            output.write(("format=apkarchy-hyprland-refresh-v1\\nid=" + id + "\\n").getBytes(StandardCharsets.UTF_8));
-            output.getFD().sync();
-            setHostfsMode(temporary, false);
-            Os.rename(temporary.getAbsolutePath(), refresh.getAbsolutePath());
-        } catch (IOException | android.system.ErrnoException e) {
-            temporary.delete();
-            appendLogLine(logFile(), "APKARCHY_HYPRLAND_REFRESH_REQUEST_FAILED id=" + id + " error=" + e);
-            return;
-        }
-        appendLogLine(logFile(), "APKARCHY_HYPRLAND_REFRESH_REQUESTED id=" + id + " reason=android-surface-ready");
     }
 
     public String requestP4Probe(int frames) {

@@ -433,7 +433,7 @@ public final class MainActivity extends Activity {
                             surfaceGeneration = generation;
                             try { service.requestHyprlandRefresh(); }
                             catch (RuntimeException e) {
-                                Log.w("APKarchy", "Hyprland refresh request failed after Surface attach", e);
+                                android.util.Log.w("APKarchy", "Hyprland refresh request failed after Surface attach", e);
                             }
                         });
                     }

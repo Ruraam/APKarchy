@@ -199,15 +199,7 @@ if [[ -n "$signature" && -S "$hypr_socket" ]]; then
   export HYPRLAND_INSTANCE_SIGNATURE="$signature"
   printf 'APKARCHY_HYPRLAND_IPC_SOCKET=%s\n' "$hypr_socket"
 else
-  unset HYPRLAND_INSTANCE_SIGNATURE || true
-  signature=
-  hypr_socket=
-  echo "APKARCHY_HYPRLAND_IPC_TIMEOUT=1 waited_for=$runtime/hypr/<signature>/.socket.sock"
-  echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_BEGIN path=$runtime/hypr/"
-  ls -la "$runtime/hypr/" || true
-  find "$runtime/hypr/" -maxdepth 3 -printf '%y %p\n' || true
-  echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_END"
-  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FALLBACK=grim-after-ipc-timeout"
+  fail "hyprland-ipc-socket-not-ready"
 fi
 monitors_ready=0
 if [[ -n "$signature" && -S "$hypr_socket" ]]; then
