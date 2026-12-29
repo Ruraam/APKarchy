@@ -83,6 +83,7 @@ struct app {
     int stop_watch;
     char stop_file[512];
     char refresh_file[512];
+    char last_refresh_id[128];
     int refresh_requested;
     int force_capture;
     pid_t hyprland_pid;
@@ -590,6 +591,30 @@ static int setup_stop_watch(struct app *a) {
     return a->stop_watch < 0 ? -1 : 0;
 }
 
+/* UML hostfs does not forward host-side fsnotify events. Keep inotify as a
+ * fast path, but reconcile control files on a blocking 250 ms poll timeout. */
+static void check_hostfs_requests(struct app *a) {
+    if (access(a->stop_file, F_OK) == 0) stop_signal = 1;
+    FILE *file = fopen(a->refresh_file, "r");
+    if (!file) return;
+    char line[256], format[128] = {0}, id[128] = {0};
+    while (fgets(line, sizeof(line), file)) {
+        if (!strncmp(line, "format=", 7)) {
+            line[strcspn(line, "\\r\\n")] = '\\0';
+            snprintf(format, sizeof(format), "%s", line + 7);
+        } else if (!strncmp(line, "id=", 3)) {
+            line[strcspn(line, "\\r\\n")] = '\\0';
+            snprintf(id, sizeof(id), "%s", line + 3);
+        }
+    }
+    fclose(file);
+    if (!strcmp(format, "apkarchy-hyprland-refresh-v1") && id[0] &&
+            strcmp(id, a->last_refresh_id)) {
+        snprintf(a->last_refresh_id, sizeof(a->last_refresh_id), "%s", id);
+        a->refresh_requested = 1;
+    }
+}
+
 static int self_test(void) {
     struct app a;
     memset(&a, 0, sizeof(a));
@@ -654,7 +679,8 @@ int main(int argc, char **argv) {
         close(a.inotify_fd);
         return 0;
     }
-    if (access(a.refresh_file, F_OK) == 0) a.refresh_requested = 1;
+    check_hostfs_requests(&a);
+    if (stop_signal) { close(a.inotify_fd); return 0; }
     if (setup_capture(&a, capture_socket) < 0 || setup_agent(&a, agent_socket) < 0) {
         fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=wayland-setup errno=%d\n", errno);
         return 1;
@@ -720,11 +746,13 @@ int main(int argc, char **argv) {
             int due_ms = remaining <= 0 ? 0 : (int)(remaining / 1000000LL);
             if (due_ms < timeout) timeout = due_ms;
         }
+        if (timeout > 250) timeout = 250;
         if (dispatch_pair(&a, timeout) < 0) {
             fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=wayland-dispatch errno=%d\n", errno);
             a.fatal = 1;
             break;
         }
+        check_hostfs_requests(&a);
         emit_metrics(&a, &last_sample, &last_capture, &last_present,
                 &hypr_ticks, &hypr_wall, &self_cpu, &self_wall);
     }
