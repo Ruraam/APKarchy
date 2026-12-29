@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -96,10 +97,33 @@ static int64_t monotonic_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+static const char *shared_file_directory(int *runtime_dir_valid) {
+    const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+    struct stat st;
+    *runtime_dir_valid = 0;
+    if (runtime_dir && runtime_dir[0] == '/' && runtime_dir[1] != '\0' &&
+            lstat(runtime_dir, &st) == 0 && S_ISDIR(st.st_mode) &&
+            st.st_uid == geteuid() && (st.st_mode & 0777) == 0700 &&
+            access(runtime_dir, W_OK | X_OK) == 0) {
+        *runtime_dir_valid = 1;
+        return runtime_dir;
+    }
+    return "/tmp";
+}
+
 static int create_shared_file(size_t bytes, int *fd_out, void **map_out) {
-    char path[] = "/run/apkarchy-frame-shm-XXXXXX";
+    int runtime_dir_valid = 0;
+    const char *directory = shared_file_directory(&runtime_dir_valid);
+    char path[4096];
+    int length = snprintf(path, sizeof(path), "%s/apkarchy-frame-shm-XXXXXX", directory);
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        errno = 0;
+        return -1;
+    }
     int fd = mkstemp(path);
     if (fd < 0) return -1;
+    fprintf(stderr, "APKARCHY_FRAME_STREAM_SHM_STORAGE directory=%s source=%s\n",
+            directory, runtime_dir_valid ? "xdg-runtime-dir" : "tmp-fallback");
     if (unlink(path) != 0 || ftruncate(fd, (off_t)bytes) != 0) {
         int saved = errno; close(fd); errno = saved; return -1;
     }
@@ -266,11 +290,15 @@ static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
     .linux_dmabuf = frame_linux_dmabuf, .buffer_done = frame_buffer_done
 };
 
-static int make_capture_buffer(struct app *a) {
+static int make_capture_buffer(struct app *a, int *system_errno_out) {
     size_t bytes = (size_t)a->source_stride * a->height;
     int fd = -1;
     void *mapping = NULL;
-    if (create_shared_file(bytes, &fd, &mapping) < 0) return -1;
+    *system_errno_out = 0;
+    if (create_shared_file(bytes, &fd, &mapping) < 0) {
+        *system_errno_out = errno;
+        return -1;
+    }
     struct wl_shm_pool *pool = wl_shm_create_pool(a->capture_shm, fd, (int)bytes);
     if (!pool) { munmap(mapping, bytes); close(fd); return -1; }
     a->capture_buffer = wl_shm_pool_create_buffer(pool, 0, (int)a->width, (int)a->height,
@@ -315,25 +343,48 @@ static int make_agent_buffers(struct app *a) {
     return 0;
 }
 
+static int report_capture_failure(const char *reason, int system_errno) {
+    if (system_errno)
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=%s errno=%d\n", reason, system_errno);
+    else
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=%s\n", reason);
+    return -1;
+}
+
 static int start_capture(struct app *a, int with_damage) {
-    if (a->fatal || a->frame || !a->capture_released) return -1;
+    if (a->fatal || a->frame || !a->capture_released)
+        return report_capture_failure("capture-state-invalid", 0);
     a->frame_buffer_seen = 0;
     a->frame_buffer_complete = 0;
     a->frame_ready = 0;
     a->frame_failed = 0;
     a->frame = zwlr_screencopy_manager_v1_capture_output(a->screencopy, 0, a->output);
-    if (!a->frame) return -1;
+    if (!a->frame) return report_capture_failure("screencopy-frame-create", 0);
     zwlr_screencopy_frame_v1_add_listener(a->frame, &frame_listener, a);
-    if (wl_display_roundtrip(a->capture_display) < 0 || a->fatal ||
-            !a->frame_buffer_seen || !a->frame_buffer_complete || a->frame_failed) return -1;
-    if (!a->capture_buffer && make_capture_buffer(a) < 0) return -1;
+    if (wl_display_roundtrip(a->capture_display) < 0) {
+        int saved_errno = errno;
+        return report_capture_failure("capture-roundtrip", saved_errno);
+    }
+    if (a->frame_failed) return report_capture_failure("screencopy-frame-failed", 0);
+    if (a->fatal) return report_capture_failure("capture-buffer-invalid", 0);
+    if (!a->frame_buffer_seen) return report_capture_failure("capture-buffer-not-seen", 0);
+    if (!a->frame_buffer_complete) return report_capture_failure("capture-buffer-incomplete", 0);
+    if (!a->capture_buffer) {
+        int allocation_errno = 0;
+        if (make_capture_buffer(a, &allocation_errno) < 0)
+            return report_capture_failure("capture-buffer-allocation", allocation_errno);
+    }
     if (with_damage)
         zwlr_screencopy_frame_v1_copy_with_damage(a->frame, a->capture_buffer);
     else
         zwlr_screencopy_frame_v1_copy(a->frame, a->capture_buffer);
     a->capture_released = 0;
     int flush_result = wl_display_flush(a->capture_display);
-    return flush_result < 0 && errno != EAGAIN ? -1 : 0;
+    if (flush_result < 0 && errno != EAGAIN) {
+        int saved_errno = errno;
+        return report_capture_failure("capture-flush", saved_errno);
+    }
+    return 0;
 }
 
 static int free_present_slot(struct app *a) {
@@ -643,7 +694,31 @@ static int self_test(void) {
     accept_capture(&a);
     if (!a.latest_pending || latest[0] != 13 || a.drops != 2 ||
             frame_interval_ns(&a) != 33333333LL) return 1;
-    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u\n",
+    char runtime_template[] = "/tmp/apkarchy-shm-selftest-XXXXXX";
+    char *runtime_dir = mkdtemp(runtime_template);
+    if (!runtime_dir || chmod(runtime_dir, 0700) != 0 || setenv("XDG_RUNTIME_DIR", runtime_dir, 1) != 0)
+        return 1;
+    int runtime_dir_valid = 0;
+    const char *selected_runtime_dir = shared_file_directory(&runtime_dir_valid);
+    if (!runtime_dir_valid || strcmp(selected_runtime_dir, runtime_dir) != 0) {
+        rmdir(runtime_dir);
+        return 1;
+    }
+    int shm_fd = -1;
+    void *shm_mapping = NULL;
+    if (create_shared_file(4096, &shm_fd, &shm_mapping) < 0) {
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_SELF_TEST_FAIL reason=runtime-shm-create errno=%d\n", errno);
+        rmdir(runtime_dir);
+        return 1;
+    }
+    struct stat shm_stat;
+    int shm_ok = fstat(shm_fd, &shm_stat) == 0 && shm_stat.st_size == 4096;
+    munmap(shm_mapping, 4096);
+    close(shm_fd);
+    rmdir(runtime_dir);
+    unsetenv("XDG_RUNTIME_DIR");
+    if (!shm_ok) return 1;
+    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u shm_storage=xdg-runtime-dir\n",
             (unsigned long long)a.drops, DEFAULT_FPS_CAP);
     return 0;
 }
@@ -693,10 +768,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=wayland-setup errno=%d\n", errno);
         return 1;
     }
-    if (start_capture(&a, 0) < 0) {
-        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=initial-screencopy-request errno=%d\n", errno);
-        return 1;
-    }
+    if (start_capture(&a, 0) < 0) return 1;
     if (make_agent_buffers(&a) < 0) {
         fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=agent-buffer-allocation errno=%d\n", errno);
         return 1;
@@ -741,7 +813,6 @@ int main(int argc, char **argv) {
             int force_full_capture = a.force_capture;
             a.force_capture = 0;
             if (start_capture(&a, force_full_capture ? 0 : 1) < 0) {
-                fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=next-damage-capture errno=%d\n", errno);
                 a.fatal = 1;
                 break;
             }

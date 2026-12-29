@@ -86,6 +86,7 @@ jobs:
           bash -n scripts/build-wayland-frame-streamer.sh
           ! grep -qi 'grim' app/src/main/assets/debai-wl/hyprland-first-frame.sh
           ! grep -Fq 'memfd_create' scripts/wayland-frame-streamer.c
+          ! grep -Fq '"/run/' scripts/wayland-frame-streamer.c
           awk '/<<.APKARCHY_SESSION./ {f=1; next} /^APKARCHY_SESSION$/ {f=0} f' app/src/main/assets/debai-wl/hyprland-first-frame.sh > /tmp/hyprland-session.sh
           test -s /tmp/hyprland-session.sh
           bash -n /tmp/hyprland-session.sh

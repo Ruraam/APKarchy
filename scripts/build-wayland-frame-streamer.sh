@@ -20,6 +20,8 @@ readelf -h "$OUT/apkarchy-wayland-frame-streamer" | grep -Fq 'AArch64'
 ldd "$OUT/apkarchy-wayland-frame-streamer" > "$OUT/apkarchy-wayland-frame-streamer-ldd.txt"
 ! grep -Fq 'not found' "$OUT/apkarchy-wayland-frame-streamer-ldd.txt"
 grep -Fq 'libwayland-client.so' "$OUT/apkarchy-wayland-frame-streamer-ldd.txt"
-"$OUT/apkarchy-wayland-frame-streamer" --self-test
+SELF_TEST_OUTPUT="$("$OUT/apkarchy-wayland-frame-streamer" --self-test)"
+printf '%s\n' "$SELF_TEST_OUTPUT"
+grep -Fq 'shm_storage=xdg-runtime-dir' <<< "$SELF_TEST_OUTPUT"
 (cd "$OUT" && sha256sum apkarchy-wayland-frame-streamer > apkarchy-wayland-frame-streamer.sha256)
 printf 'APKARCHY_FRAME_STREAM_BUILD_PASS architecture=aarch64 cap_fps=30 buffers=2 latest_pending_bound=1\n'
