@@ -61,14 +61,13 @@ printf 'APKARCHY_HYPRLAND_REQUIRED_LIBRARY=%s\n' "$SHM_PREFIX/lib/libhyprgraphic
 export PATH="$SHM_PREFIX/bin:$PATH"
 if [[ -x "$SHM_PREFIX/bin/hyprctl" ]]; then
   export APKARCHY_HYPRCTL="$SHM_PREFIX/bin/hyprctl"
-  printf 'APKARCHY_HYPRCTL_SOURCE=shm-runtime:%s\n' "$APKARCHY_HYPRCTL"
+  printf 'APKARCHY_HYPRCTL_PATH=%s\n' "$APKARCHY_HYPRCTL"
 else
   APKARCHY_HYPRCTL="$(command -v hyprctl || true)"
   [[ -n "$APKARCHY_HYPRCTL" ]] || fail "missing-command-hyprctl"
   export APKARCHY_HYPRCTL
-  printf 'APKARCHY_HYPRCTL_SOURCE=host-path:%s\n' "$APKARCHY_HYPRCTL"
+  printf 'APKARCHY_HYPRCTL_PATH=%s\n' "$APKARCHY_HYPRCTL"
 fi
-"$APKARCHY_HYPRCTL" --version 2>&1 | sed 's/^/APKARCHY_HYPRCTL_VERSION=/' || true
 printf 'APKARCHY_HOST_LOG_PATH=files/logs/uml.log (Android getFilesDir()/logs/uml.log)\n'
 export LIBGL_ALWAYS_SOFTWARE=1
 export AQ_NO_KMS_REQUIREMENT=1
@@ -173,43 +172,69 @@ for _ in $(seq 1 200); do
     fi
   done
   if [[ -z "$signature" ]]; then
-    for socket_path in "$runtime"/hypr/*/.hyprland.sock /tmp/hypr/*/.hyprland.sock; do
+    for socket_path in "$runtime"/hypr/*/.socket.sock /tmp/hypr/*/.socket.sock; do
       [[ -S "$socket_path" ]] || continue
-      signature=${socket_path%/.hyprland.sock}
+      signature=${socket_path%/.socket.sock}
       signature=${signature##*/}
       hypr_socket=$socket_path
       export HYPRLAND_INSTANCE_SIGNATURE="$signature"
       printf 'APKARCHY_HYPRLAND_SIGNATURE=%s source=%s\n' "$signature" "$socket_path"
       break
     done
+    if [[ -z "$signature" && -s "$log_dir/hyprland.log" ]]; then
+      journal_instance_path=$(grep -Eo '/hypr/[^/]+/hyprland\.log' "$log_dir/hyprland.log" | tail -n 1 || true)
+      if [[ -n "$journal_instance_path" ]]; then
+        signature=${journal_instance_path%/hyprland.log}
+        signature=${signature##*/}
+        export HYPRLAND_INSTANCE_SIGNATURE="$signature"
+        printf 'APKARCHY_HYPRLAND_SIGNATURE=%s source=hyprland-log path=%s\n' "$signature" "$journal_instance_path"
+      fi
+    fi
   fi
   if [[ -n "$socket" && -n "$signature" && -S "$hypr_socket" ]]; then
     break
   fi
-  sleep 0.25
-done
-[[ -n "$socket" ]] || {
-  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-wayland-socket-timeout" >&2
-  tail -n 100 "$log_dir/hyprland.log" >&2 || true
-  tail -n 160 "$log_dir/guest-memory-pressure.log" >&2 || true
-  exit 1
-}
-export WAYLAND_DISPLAY="$socket"
-[[ -n "$signature" ]] || { echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-instance-signature-not-found" >&2; exit 1; }
-export HYPRLAND_INSTANCE_SIGNATURE="$signature"
-printf 'APKARCHY_HYPRLAND_IPC_SOCKET=%s\n' "$hypr_socket"
-monitors_ready=0
-for _ in $(seq 1 40); do
-  if timeout 1 "$hyprctl_bin" -i "$signature" -j monitors >"$log_dir/monitors.json" 2>"$log_dir/hyprctl.stderr"; then
-    monitors_ready=1
+  if [[ -n "$socket" && -n "$signature" ]]; then
     break
-  else
-    status=$?
-    printf 'APKARCHY_HYPRCTL_ERROR phase=initial-monitors status=%s signature=%s\n' "$status" "$signature" >&2
-    cat "$log_dir/hyprctl.stderr" >&2 || true
   fi
   sleep 0.25
 done
+if [[ -z "$socket" ]]; then
+  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-wayland-socket-timeout" >&2
+  echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_BEGIN path=$runtime/hypr/" >&2
+  ls -la "$runtime/hypr/" >&2 || true
+  find "$runtime/hypr/" -maxdepth 3 -printf '%y %p\n' >&2 || true
+  echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_END" >&2
+  tail -n 100 "$log_dir/hyprland.log" >&2 || true
+  tail -n 160 "$log_dir/guest-memory-pressure.log" >&2 || true
+  exit 1
+fi
+export WAYLAND_DISPLAY="$socket"
+if [[ -n "$signature" ]]; then
+  export HYPRLAND_INSTANCE_SIGNATURE="$signature"
+  printf 'APKARCHY_HYPRLAND_IPC_SOCKET=%s\n' "${hypr_socket:-not-found}"
+else
+  unset HYPRLAND_INSTANCE_SIGNATURE || true
+  printf 'APKARCHY_HYPRLAND_SIGNATURE_UNAVAILABLE=1 source=socket-and-log-discovery-exhausted; IPC=skipped\n'
+  echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_BEGIN path=$runtime/hypr/"
+  ls -la "$runtime/hypr/" || true
+  find "$runtime/hypr/" -maxdepth 3 -printf '%y %p\n' || true
+  echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_END"
+fi
+monitors_ready=0
+if [[ -n "$signature" && -S "$hypr_socket" ]]; then
+  for _ in $(seq 1 40); do
+    if timeout 1 "$hyprctl_bin" -i "$signature" -j monitors >"$log_dir/monitors.json" 2>"$log_dir/hyprctl.stderr"; then
+      monitors_ready=1
+      break
+    else
+      status=$?
+      printf 'APKARCHY_HYPRCTL_ERROR phase=initial-monitors status=%s signature=%s\n' "$status" "$signature" >&2
+      cat "$log_dir/hyprctl.stderr" >&2 || true
+    fi
+    sleep 0.25
+  done
+fi
 if (( monitors_ready == 0 )); then : > "$log_dir/monitors.json"; fi
 output=$(sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
   "$log_dir/monitors.json" | head -n 1 || true)
