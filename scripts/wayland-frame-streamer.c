@@ -90,6 +90,7 @@ struct app {
     char generator_path[512];
     char last_refresh_id[128];
     char measure_id[128];
+    char last_measurement_request_id[128];
     int refresh_requested;
     int measurement_requested;
     pid_t measurement_pid;
@@ -701,18 +702,23 @@ static int setup_stop_watch(struct app *a) {
     *slash = '\0';
     static const char refresh_suffix[] = "/apkarchy-hyprland.refresh";
     static const char measure_suffix[] = "/apkarchy-fps-measure.request";
-    static const char running_suffix[] = "/apkarchy-fps-measure.running";
     size_t directory_length = strlen(directory);
     if (directory_length + sizeof(refresh_suffix) > sizeof(a->refresh_file) ||
-            directory_length + sizeof(measure_suffix) > sizeof(a->measure_request_file) ||
-            directory_length + sizeof(running_suffix) > sizeof(a->measure_running_file))
+            directory_length + sizeof(measure_suffix) > sizeof(a->measure_request_file))
         return -1;
     memcpy(a->refresh_file, directory, directory_length);
     memcpy(a->refresh_file + directory_length, refresh_suffix, sizeof(refresh_suffix));
     memcpy(a->measure_request_file, directory, directory_length);
     memcpy(a->measure_request_file + directory_length, measure_suffix, sizeof(measure_suffix));
-    memcpy(a->measure_running_file, directory, directory_length);
-    memcpy(a->measure_running_file + directory_length, running_suffix, sizeof(running_suffix));
+    int runtime_dir_valid = 0;
+    const char *runtime_directory = shared_file_directory(&runtime_dir_valid);
+    if (!runtime_dir_valid) { errno = EACCES; return -1; }
+    int running_length = snprintf(a->measure_running_file, sizeof(a->measure_running_file),
+            "%s/apkarchy-fps-measure.running", runtime_directory);
+    if (running_length < 0 || (size_t)running_length >= sizeof(a->measure_running_file)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
     /* A prior streamer may have exited before removing its volatile marker. */
     unlink(a->measure_running_file);
     a->stop_watch = inotify_add_watch(a->inotify_fd, directory, IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE);
@@ -769,7 +775,7 @@ static int read_measurement_request(struct app *a, unsigned *cap_out, unsigned *
             duration = (unsigned)strtoul(line + 17, NULL, 10);
     }
     fclose(file);
-    unlink(a->measure_request_file);
+    if (id[0] && strlen(id) < id_size) memcpy(id_out, id, strlen(id) + 1);
     if (strcmp(format, "apkarchy-fps-measure-v1") || !id[0] ||
             (cap != 30u && cap != 60u) || cap > a->measurement_cap_max || duration != 60u ||
             strlen(id) >= id_size) return -1;
@@ -795,23 +801,43 @@ static void finish_measurement(struct app *a) {
     unlink(a->measure_running_file);
 }
 
+static int measurement_request_is_new(struct app *a, const char *id) {
+    const char *key = id && id[0] ? id : "<invalid-request>";
+    if (!strcmp(a->last_measurement_request_id, key)) return 0;
+    snprintf(a->last_measurement_request_id, sizeof(a->last_measurement_request_id), "%s", key);
+    return 1;
+}
+static const char *measurement_marker_error_reason(int error_number) {
+    return error_number == EEXIST ? "already-running" : "marker-create-failed";
+}
+static int create_measurement_marker(const char *path, const char *id, unsigned cap) {
+    int marker = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (marker < 0) return -1;
+    int result = dprintf(marker, "format=apkarchy-fps-measure-running-v1\nid=%s\nfps_cap=%u\n", id, cap);
+    int saved_errno = errno;
+    if (result >= 0 && fsync(marker) != 0) { result = -1; saved_errno = errno; }
+    if (close(marker) != 0 && result >= 0) { result = -1; saved_errno = errno; }
+    if (result < 0) { unlink(path); errno = saved_errno; return -1; }
+    return 0;
+}
+
 static void start_measurement_if_requested(struct app *a, const char *capture_socket) {
     if (!a->measurement_requested || a->measurement_pid > 0) return;
     a->measurement_requested = 0;
     unsigned cap = 0, duration = 0;
     char id[128] = {0};
-    if (read_measurement_request(a, &cap, &duration, id, sizeof(id)) < 0) {
-        fprintf(stderr, "APKARCHY_FPS_MEASURE_REJECTED reason=invalid-request\n");
+    int request_valid = read_measurement_request(a, &cap, &duration, id, sizeof(id)) == 0;
+    if (!measurement_request_is_new(a, id)) return;
+    if (!request_valid) {
+        fprintf(stderr, "APKARCHY_FPS_MEASURE_REJECTED id=%s reason=invalid-request\n", id[0] ? id : "unknown");
         return;
     }
-    int marker = open(a->measure_running_file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-    if (marker < 0) {
-        fprintf(stderr, "APKARCHY_FPS_MEASURE_REJECTED reason=already-running errno=%d\n", errno);
+    if (create_measurement_marker(a->measure_running_file, id, cap) < 0) {
+        int saved_errno = errno;
+        fprintf(stderr, "APKARCHY_FPS_MEASURE_REJECTED id=%s reason=%s errno=%d\n",
+                id, measurement_marker_error_reason(saved_errno), saved_errno);
         return;
     }
-    dprintf(marker, "format=apkarchy-fps-measure-running-v1\nid=%s\nfps_cap=%u\n", id, cap);
-    fsync(marker);
-    close(marker);
     char cap_text[16], duration_text[16];
     snprintf(cap_text, sizeof(cap_text), "%u", 60u);
     snprintf(duration_text, sizeof(duration_text), "%u", duration);
@@ -897,6 +923,42 @@ static int self_test_measurement_requests(void) {
     test.measurement_cap_max = 60;
     if (read_measurement_request(&test, &cap, &duration, id, sizeof(id)) < 0 ||
             cap != 60u || duration != 60u || strcmp(id, "selftest-60")) return -1;
+    char hostfs_template[] = "/tmp/apkarchy-fps-hostfs-selftest-XXXXXX";
+    char runtime_template[] = "/tmp/apkarchy-fps-runtime-selftest-XXXXXX";
+    char *hostfs_dir = mkdtemp(hostfs_template), *runtime_dir = mkdtemp(runtime_template);
+    if (!hostfs_dir || !runtime_dir) return -1;
+    char request_path[512], marker_path[512];
+    snprintf(request_path, sizeof(request_path), "%s/apkarchy-fps-measure.request", hostfs_dir);
+    snprintf(marker_path, sizeof(marker_path), "%s/apkarchy-fps-measure.running", runtime_dir);
+    fd = open(request_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    if (dprintf(fd, "format=apkarchy-fps-measure-v1\nid=selftest-readonly\nfps_cap=30\nduration_seconds=60\n") < 0) {
+        close(fd); unlink(request_path); rmdir(hostfs_dir); rmdir(runtime_dir); return -1;
+    }
+    close(fd);
+    if (chmod(hostfs_dir, 0500) || chmod(runtime_dir, 0700) || setenv("XDG_RUNTIME_DIR", runtime_dir, 1)) return -1;
+    struct stat hostfs_stat;
+    int runtime_dir_valid = 0;
+    const char *selected_runtime_dir = shared_file_directory(&runtime_dir_valid);
+    if (stat(hostfs_dir, &hostfs_stat) || (hostfs_stat.st_mode & 0777) != 0500 ||
+            !runtime_dir_valid || strcmp(selected_runtime_dir, runtime_dir)) return -1;
+    snprintf(test.measure_request_file, sizeof(test.measure_request_file), "%s", request_path);
+    test.measurement_cap_max = 60;
+    memset(id, 0, sizeof(id));
+    if (read_measurement_request(&test, &cap, &duration, id, sizeof(id)) < 0 ||
+            strcmp(id, "selftest-readonly") || cap != 30u || duration != 60u ||
+            !measurement_request_is_new(&test, id) || measurement_request_is_new(&test, id) ||
+            create_measurement_marker(marker_path, id, cap) ||
+            create_measurement_marker(marker_path, id, cap) == 0 || errno != EEXIST ||
+            strcmp(measurement_marker_error_reason(errno), "already-running") ||
+            access(request_path, F_OK) || access(marker_path, F_OK) ||
+            strncmp(marker_path, runtime_dir, strlen(runtime_dir)) ||
+            strcmp(measurement_marker_error_reason(EACCES), "marker-create-failed")) {
+        chmod(hostfs_dir, 0700); unlink(request_path); unlink(marker_path);
+        rmdir(hostfs_dir); rmdir(runtime_dir); unsetenv("XDG_RUNTIME_DIR"); return -1;
+    }
+    chmod(hostfs_dir, 0700); unlink(request_path); unlink(marker_path);
+    rmdir(hostfs_dir); rmdir(runtime_dir); unsetenv("XDG_RUNTIME_DIR");
     return 0;
 }
 
@@ -947,7 +1009,7 @@ static int self_test(void) {
     rmdir(runtime_dir);
     unsetenv("XDG_RUNTIME_DIR");
     if (!shm_ok) return 1;
-    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u shm_storage=xdg-runtime-dir measurement_request=1 cap_gate=30..60\n",
+    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u shm_storage=xdg-runtime-dir measurement_request=1 cap_gate=30..60 readonly_request=1 dedupe=1 marker=xdg-runtime errno_classification=1\n",
             (unsigned long long)a.drops, DEFAULT_FPS_CAP);
     return 0;
 }

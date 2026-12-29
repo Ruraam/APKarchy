@@ -269,8 +269,10 @@ public final class UmlService extends Service {
             throw new IllegalStateException("Hyprland is stopping; FPS measurement is unavailable");
         File request = new File(hostfs, "apkarchy-fps-measure.request");
         File running = new File(hostfs, "apkarchy-fps-measure.running");
-        if (request.exists() || running.exists())
-            throw new IllegalStateException("An FPS measurement is already pending or running");
+        if (running.exists())
+            throw new IllegalStateException("An FPS measurement is already running");
+        if (request.exists() && !request.delete())
+            throw new IllegalStateException("Cannot replace the previously consumed FPS request");
         String id = "fps-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
         File temporary = new File(hostfs, request.getName() + ".tmp");
         String payload = "format=apkarchy-fps-measure-v1\nid=" + id
