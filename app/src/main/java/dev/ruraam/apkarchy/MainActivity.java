@@ -510,8 +510,8 @@ public final class MainActivity extends Activity {
         File log = new File(getFilesDir(), "logs/uml.log");
         String text = readLog(log);
         String streamText = readLog(new File(getFilesDir(), "uml-runtime/hostfs/apkarchy-hyprland.output"));
-        if (!streamText.isEmpty()) text += (text.isEmpty() ? "" : "\\n\\n")
-                + "=== Hyprland frame stream (HostFS) ===\\n" + streamText;
+        if (!streamText.isEmpty()) text += (text.isEmpty() ? "" : "\n\n")
+                + "=== Hyprland frame stream (HostFS) ===\n" + streamText;
         if (text.isEmpty()) {
             Toast.makeText(this, "Aucun journal à copier", Toast.LENGTH_SHORT).show();
             return;

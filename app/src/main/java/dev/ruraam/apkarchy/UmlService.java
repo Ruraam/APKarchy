@@ -243,7 +243,7 @@ public final class UmlService extends Service {
         String id = "hyprland-stop-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
         File temporary = new File(hostfs, stop.getName() + ".tmp");
         try (FileOutputStream output = new FileOutputStream(temporary, false)) {
-            output.write(("format=apkarchy-hyprland-stop-v1\\nid=" + id + "\\n").getBytes(StandardCharsets.UTF_8));
+            output.write(("format=apkarchy-hyprland-stop-v1\nid=" + id + "\n").getBytes(StandardCharsets.UTF_8));
             output.getFD().sync();
             setHostfsMode(temporary, false);
         } catch (IOException e) { throw new IllegalStateException("Cannot prepare Hyprland stop request", e); }

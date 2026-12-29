@@ -18,6 +18,8 @@
 #define MAX_OUTPUTS 16
 #define MAX_FRAME_BYTES (64u * 1024u * 1024u)
 #define MAX_DIMENSION 8192u
+/* 30 fps gives a 33.3 ms minimum interval: half a 60 Hz display cadence,
+ * bounding software capture/copy bandwidth while retaining interactive motion. */
 #define DEFAULT_FPS_CAP 30u
 #define METRICS_INTERVAL_NS 5000000000LL
 
@@ -338,12 +340,16 @@ static void copy_to_latest(struct app *a) {
     for (uint32_t y = 0; y < a->height; y++) {
         const uint8_t *source_row = src + (size_t)y * a->source_stride;
         uint8_t *destination_row = a->latest + (size_t)y * dst_stride;
-        for (uint32_t x = 0; x < a->width; x++) {
-            size_t pixel = (size_t)x * 4u;
-            destination_row[pixel] = source_row[pixel];
-            destination_row[pixel + 1u] = source_row[pixel + 1u];
-            destination_row[pixel + 2u] = source_row[pixel + 2u];
-            destination_row[pixel + 3u] = 0;
+        if (a->source_format == WL_SHM_FORMAT_XRGB8888) {
+            memcpy(destination_row, source_row, dst_stride);
+        } else {
+            for (uint32_t x = 0; x < a->width; x++) {
+                size_t pixel = (size_t)x * 4u;
+                destination_row[pixel] = source_row[pixel];
+                destination_row[pixel + 1u] = source_row[pixel + 1u];
+                destination_row[pixel + 2u] = source_row[pixel + 2u];
+                destination_row[pixel + 3u] = 0;
+            }
         }
     }
 }
@@ -461,7 +467,7 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
         { .fd = a->inotify_fd, .events = POLLIN }
     };
     int rc;
-    do { rc = poll(fds, 3, timeout_ms); } while (rc < 0 && errno == EINTR && !stop_signal);
+    do { rc = poll(fds, 3, timeout_ms); } while (rc < 0 && errno == EINTR);
     if (rc < 0) {
         wl_display_cancel_read(a->capture_display);
         wl_display_cancel_read(a->agent_display);
@@ -594,11 +600,19 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     if (access(a.stop_file, F_OK) == 0) {
-        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=stale-stop-request\n");
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui-before-start\n");
+        return 0;
+    }
+    if (setup_stop_watch(&a) < 0) {
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=stop-watch-setup errno=%d\n", errno);
         return 1;
     }
-    if (setup_stop_watch(&a) < 0 || access(a.stop_file, F_OK) == 0 ||
-            setup_capture(&a, capture_socket) < 0 || setup_agent(&a, agent_socket) < 0) {
+    if (access(a.stop_file, F_OK) == 0) {
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui-during-startup\n");
+        close(a.inotify_fd);
+        return 0;
+    }
+    if (setup_capture(&a, capture_socket) < 0 || setup_agent(&a, agent_socket) < 0) {
         fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=wayland-setup errno=%d\n", errno);
         return 1;
     }
@@ -614,7 +628,8 @@ int main(int argc, char **argv) {
             a.fps_cap, a.requested_output[0] ? a.requested_output : "headless", a.width, a.height,
             a.frame_bytes, OUTPUT_BUFFER_COUNT);
 
-    int64_t last_sample = monotonic_ns();
+    int64_t stream_started = monotonic_ns();
+    int64_t last_sample = stream_started;
     uint64_t last_capture = 0, last_present = 0, hypr_ticks = 0;
     int64_t hypr_wall = 0, self_wall = 0;
     double self_cpu = 0.0;
@@ -655,8 +670,11 @@ int main(int argc, char **argv) {
         emit_metrics(&a, &last_sample, &last_capture, &last_present,
                 &hypr_ticks, &hypr_wall, &self_cpu, &self_wall);
     }
-    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOPPED reason=%s captures=%llu presents=%llu drops=%llu\n",
-            a.fatal ? "error" : "ui-request-or-signal",
+    double total_seconds = (double)(monotonic_ns() - stream_started) / 1000000000.0;
+    if (total_seconds < 0.001) total_seconds = 0.001;
+    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOPPED reason=%s elapsed_s=%.2f capture_fps=%.2f present_fps=%.2f captures=%llu presents=%llu drops=%llu\n",
+            a.fatal ? "error" : "ui-request-or-signal", total_seconds,
+            (double)a.capture_count / total_seconds, (double)a.present_count / total_seconds,
             (unsigned long long)a.capture_count, (unsigned long long)a.present_count,
             (unsigned long long)a.drops);
     if (a.frame) zwlr_screencopy_frame_v1_destroy(a.frame);
