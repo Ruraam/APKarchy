@@ -331,7 +331,8 @@ static int start_capture(struct app *a, int with_damage) {
     else
         zwlr_screencopy_frame_v1_copy(a->frame, a->capture_buffer);
     a->capture_released = 0;
-    return wl_display_flush(a->capture_display) < 0 ? -1 : 0;
+    int flush_result = wl_display_flush(a->capture_display);
+    return flush_result < 0 && errno != EAGAIN ? -1 : 0;
 }
 
 static int free_present_slot(struct app *a) {
@@ -482,7 +483,12 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
         { .fd = a->inotify_fd, .events = POLLIN }
     };
     int rc;
-    do { rc = poll(fds, 3, timeout_ms); } while (rc < 0 && errno == EINTR);
+    do { rc = poll(fds, 3, timeout_ms); } while (rc < 0 && errno == EINTR && !stop_signal);
+    if (rc < 0 && errno == EINTR && stop_signal) {
+        wl_display_cancel_read(a->capture_display);
+        wl_display_cancel_read(a->agent_display);
+        return 0;
+    }
     if (rc < 0) {
         wl_display_cancel_read(a->capture_display);
         wl_display_cancel_read(a->agent_display);
@@ -517,6 +523,7 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
                 offset += sizeof(struct inotify_event) + event->len;
             }
         }
+        if (access(a->stop_file, F_OK) == 0) stop_signal = 1;
     }
     if (wl_display_dispatch_pending(a->capture_display) < 0 ||
             wl_display_dispatch_pending(a->agent_display) < 0) return -1;
