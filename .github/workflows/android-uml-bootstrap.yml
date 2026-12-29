@@ -89,6 +89,23 @@ jobs:
           awk '/<<.APKARCHY_SESSION./ {f=1; next} /^APKARCHY_SESSION$/ {f=0} f' app/src/main/assets/debai-wl/hyprland-first-frame.sh > /tmp/hyprland-session.sh
           test -s /tmp/hyprland-session.sh
           bash -n /tmp/hyprland-session.sh
+          # Assert the real launcher declarations survive the child-shell boundary.
+          awk '
+            /^readonly SHM_PREFIX=/ { print; next }
+            /^readonly STREAMER=/ { print; next }
+            /^export SHM_PREFIX$/ { print; next }
+            /^export STREAMER$/ { print; next }
+          ' app/src/main/assets/debai-wl/hyprland-first-frame.sh > /tmp/hyprland-launcher-env.sh
+          grep -Fqx 'export SHM_PREFIX' /tmp/hyprland-launcher-env.sh
+          grep -Fqx 'export STREAMER' /tmp/hyprland-launcher-env.sh
+          bash -c '
+            set -Eeuo pipefail
+            source /tmp/hyprland-launcher-env.sh
+            bash -c '\''set -u; test -n "$STREAMER"; test -n "$SHM_PREFIX"'\''
+          '
+          grep -Fq 'hyprctl_bin=${APKARCHY_HYPRCTL:?APKARCHY_HYPRCTL must be exported by launcher}' /tmp/hyprland-session.sh
+          grep -Fq '^fail() {' /tmp/hyprland-session.sh
+          echo APKARCHY_SESSION_ENV_CONTRACT_OK
           echo APKARCHY_SCRIPT_SYNTAX_OK
           echo APKARCHY_SCRIPT_SYNTAX_CHECK=external-and-session
       - name: Download patched SHM runtime
@@ -611,7 +628,7 @@ jobs:
           check "APK file exists and is non-empty" test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
           check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          check "APK versionCode is 13" grep -Fq "versionCode='13'" package-badging.txt
+          check "APK versionCode is 14" grep -Fq "versionCode='14'" package-badging.txt
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
             printf 'ASSERTION PASS: APK signature cryptographic verification\n'
             PASS=$((PASS + 1))
