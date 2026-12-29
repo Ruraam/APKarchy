@@ -50,6 +50,6 @@ Limite connue de la version Hyprland épinglée : le code de screenshare signale
 
 ## Invariants conservés
 
-K5 non reconstruit ; rootfs non remplacé, non retéléchargé et non installé ; agent et transport G2 existants inchangés (assets repris de l'APK v11 du run CI #52441536102 et SHA-256 comparés à son `g2-transport.sha256`, sans recompilation Cargo ni de l'agent) ; runtime r3 et son manifeste inchangés ; pas de memfd, GPU ou X11 ; RAM UML inchangée à 2 Gio ; configuration de signature inchangée ; aucun shell interactif, aucune injection tactile/clavier et aucun resize. Seul le `versionCode` passe de 11 à 12.
+K5 non reconstruit ; rootfs non remplacé, non retéléchargé et non installé ; agent et transport G2 existants inchangés (assets repris de l'APK v11 du run CI #52441536102 et SHA-256 comparés à son `g2-transport.sha256`, sans recompilation Cargo ni de l'agent). Le [0m`libdebaivhost.so`[0m du v11 est extrait depuis l'APK après stripping AGP : son SHA APK est conservé tel quel ; les autres assets sont comparés à leurs SHA source antérieurs) ; runtime r3 et son manifeste inchangés ; pas de memfd, GPU ou X11 ; RAM UML inchangée à 2 Gio ; configuration de signature inchangée ; aucun shell interactif, aucune injection tactile/clavier et aucun resize. Seul le `versionCode` passe de 11 à 12.
 
 CI v12 : le payload G2 de l'APK qualifiée v11 (run `52441536102`) est réutilisé après comparaison SHA-256 ; les étapes Rust/Cargo et reconstruction de l'agent sont explicitement ignorées sur cette branche. Le transport n'est donc pas recompilé pour cette tranche.

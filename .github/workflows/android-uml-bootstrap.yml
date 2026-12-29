@@ -218,7 +218,11 @@ jobs:
             actual="$(sha256sum "$file" | awk '{print $1}')"
             test "$actual" = "$expected" || { echo "G2 payload changed: $rel"; exit 1; }
           }
-          verify_previous_hash app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
+          VHOST_SOURCE_SHA="$(awk '$2 == "app/src/main/jniLibs/arm64-v8a/libdebaivhost.so" { print $1; exit }' "$PREVIOUS_HASH")"
+          test -n "$VHOST_SOURCE_SHA"
+          VHOST_APK_SHA="$(sha256sum app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | awk '{print $1}')"
+          echo "G2_VHOST_SOURCE_JNILIBS_SHA256_FROM_V11=$VHOST_SOURCE_SHA"
+          echo "G2_VHOST_STRIPPED_APK_SHA256_FROM_V11=$VHOST_APK_SHA"
           for asset in debai-wl-agent wayland-probe wayland-image-forwarder g2-keymap.xkb agent.manifest; do
             verify_previous_hash "app/src/main/assets/debai-wl/$asset" "app/src/main/assets/debai-wl/$asset"
           done
