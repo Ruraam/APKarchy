@@ -145,11 +145,13 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show();
                 return;
             }
-            String[] runs = {"Run 1 — plafond 30 FPS", "Run 2 — plafond 60 FPS"};
+            String[] runs = {
+                    "Run 1 — plafond 30 FPS (60 s, Hyprland/guest actifs)",
+                    "Run 2 — plafond 60 FPS (60 s, Hyprland/guest actifs)"
+            };
             int[] caps = {30, 60};
             new AlertDialog.Builder(this)
-                    .setTitle("Mesure FPS — damage plein écran 60 s")
-                    .setMessage("La session Hyprland et le guest restent en marche. Le générateur vise 60 commits/s.")
+                    .setTitle("Mesure FPS — damage plein écran")
                     .setItems(runs, (dialog, which) -> {
                         try {
                             String request = umlService.requestFpsMeasurement(caps[which]);

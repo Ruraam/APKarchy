@@ -136,7 +136,7 @@ jobs:
           grep -Fq 'a->fps_cap = cap' scripts/wayland-frame-streamer.c
           grep -Fq 'a->fps_cap = DEFAULT_FPS_CAP' scripts/wayland-frame-streamer.c
           grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
-          grep -Fq 'versionCode = 18' app/build.gradle.kts
+          grep -Fq 'versionCode = 19' app/build.gradle.kts
           echo APKARCHY_SESSION_ENV_CONTRACT_OK
           echo APKARCHY_SCRIPT_SYNTAX_OK
           echo APKARCHY_SCRIPT_SYNTAX_CHECK=external-and-session
@@ -665,7 +665,7 @@ jobs:
           check "APK file exists and is non-empty" test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
           check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          check "APK versionCode is 18" grep -Fq "versionCode='18'" package-badging.txt
+          check "APK versionCode is 18" grep -Fq "versionCode='19'" package-badging.txt
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
             printf 'ASSERTION PASS: APK signature cryptographic verification\n'
             PASS=$((PASS + 1))
