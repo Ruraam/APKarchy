@@ -600,10 +600,10 @@ static void check_hostfs_requests(struct app *a) {
     char line[256], format[128] = {0}, id[128] = {0};
     while (fgets(line, sizeof(line), file)) {
         if (!strncmp(line, "format=", 7)) {
-            line[strcspn(line, "\\r\\n")] = '\\0';
+            line[strcspn(line, "\r\n")] = '\0';
             snprintf(format, sizeof(format), "%s", line + 7);
         } else if (!strncmp(line, "id=", 3)) {
-            line[strcspn(line, "\\r\\n")] = '\\0';
+            line[strcspn(line, "\r\n")] = '\0';
             snprintf(id, sizeof(id), "%s", line + 3);
         }
     }
