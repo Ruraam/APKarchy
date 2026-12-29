@@ -65,6 +65,9 @@ jobs:
             shm-runtime-output/apkarchy-wayland-frame-streamer
             shm-runtime-output/apkarchy-wayland-frame-streamer.sha256
             shm-runtime-output/apkarchy-wayland-frame-streamer-ldd.txt
+            shm-runtime-output/apkarchy-fps-damage-generator
+            shm-runtime-output/apkarchy-fps-damage-generator.sha256
+            shm-runtime-output/apkarchy-fps-damage-generator-ldd.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -95,20 +98,45 @@ jobs:
             /^readonly HOSTFS=/ { print; next }
             /^readonly SHM_PREFIX=/ { print; next }
             /^readonly STREAMER=/ { print; next }
+            /^readonly FPS_DAMAGE_GENERATOR=/ { print; next }
             /^export SHM_PREFIX$/ { print; next }
             /^export STREAMER$/ { print; next }
+            /^export FPS_DAMAGE_GENERATOR$/ { print; next }
           ' app/src/main/assets/debai-wl/hyprland-first-frame.sh > /tmp/hyprland-launcher-env.sh
           grep -Fqx 'export SHM_PREFIX' /tmp/hyprland-launcher-env.sh
           grep -Fqx 'export STREAMER' /tmp/hyprland-launcher-env.sh
+          grep -Fqx 'export FPS_DAMAGE_GENERATOR' /tmp/hyprland-launcher-env.sh
           bash -c '
             set -Eeuo pipefail
             source /tmp/hyprland-launcher-env.sh
             export APKARCHY_HYPRCTL=/tmp/apkarchy-test-hyprctl
-            bash -c '\''set -u; test -n "$STREAMER"; test -n "$SHM_PREFIX"; test -n "$APKARCHY_HYPRCTL"'\''
+            bash -c '\''set -u; test -n "$STREAMER"; test -n "$SHM_PREFIX"; test -n "$FPS_DAMAGE_GENERATOR"; test -n "$APKARCHY_HYPRCTL"'\''
           '
           grep -Fq 'export APKARCHY_HYPRCTL' app/src/main/assets/debai-wl/hyprland-first-frame.sh
           grep -Fq 'hyprctl_bin=${APKARCHY_HYPRCTL:?APKARCHY_HYPRCTL must be exported by launcher}' /tmp/hyprland-session.sh
           grep -Fq 'fail() {' /tmp/hyprland-session.sh
+          grep -Fq ' --damage-generator "$FPS_DAMAGE_GENERATOR"' /tmp/hyprland-session.sh
+          ! grep -Fq 'memfd_create' scripts/wayland-fps-damage-generator.c
+          ! grep -Eiq 'XOpenDisplay|xcb_|X11' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'xdg_toplevel_set_fullscreen' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'owner_uid=%lu' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'xrgb_supported' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'owner_uid=%lu' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'ALARM_UID=1000' scripts/p4-probe-watch.sh
+          grep -Fq 'runuser -u alarm --' scripts/p4-probe-watch.sh
+          grep -Fq 'wl_surface_damage(g->surface, 0, 0, (int32_t)g->width, (int32_t)g->height)' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'attempted_frames=%llu committed_frames=%llu' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'attempted_fps=%.2f committed_fps=%.2f' scripts/wayland-fps-damage-generator.c
+          grep -Fq ' --measurement-cap-max 60' /tmp/hyprland-session.sh
+          grep -Fq '#define DEFAULT_FPS_CAP 30u' scripts/wayland-frame-streamer.c
+          grep -Fq 'fps_cap > DEFAULT_FPS_CAP' scripts/wayland-frame-streamer.c
+          grep -Fq 'a.measurement_cap_max > 60u' scripts/wayland-frame-streamer.c
+          grep -Fq 'cap > a->measurement_cap_max' scripts/wayland-frame-streamer.c
+          grep -Fq 'measurement_request=1 cap_gate=30..60' scripts/wayland-frame-streamer.c
+          grep -Fq 'a->fps_cap = cap' scripts/wayland-frame-streamer.c
+          grep -Fq 'a->fps_cap = DEFAULT_FPS_CAP' scripts/wayland-frame-streamer.c
+          grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
+          grep -Fq 'versionCode = 18' app/build.gradle.kts
           echo APKARCHY_SESSION_ENV_CONTRACT_OK
           echo APKARCHY_SCRIPT_SYNTAX_OK
           echo APKARCHY_SCRIPT_SYNTAX_CHECK=external-and-session
@@ -132,9 +160,14 @@ jobs:
           grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'memfd_create=absent' app/src/main/assets/debai-wl/shm-runtime.manifest
           sha256sum -c <(awk -F= '$1 == "archive_sha256" {print $2 "  app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz"}' app/src/main/assets/debai-wl/shm-runtime.manifest)
+          sha256sum scripts/wayland-fps-damage-generator.c scripts/protocols/xdg-shell.xml app/src/main/assets/debai-wl/apkarchy-fps-damage-generator > fps-measurement.sha256
           (cd shm-runtime-output && sha256sum -c apkarchy-wayland-frame-streamer.sha256)
           install -m 0755 shm-runtime-output/apkarchy-wayland-frame-streamer app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
           test -x app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
+          install -m 0755 shm-runtime-output/apkarchy-fps-damage-generator app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          test -x app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          (cd shm-runtime-output && sha256sum -c apkarchy-fps-damage-generator.sha256)
+          cmp shm-runtime-output/apkarchy-fps-damage-generator app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -632,7 +665,7 @@ jobs:
           check "APK file exists and is non-empty" test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
           check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          check "APK versionCode is 17" grep -Fq "versionCode='17'" package-badging.txt
+          check "APK versionCode is 18" grep -Fq "versionCode='18'" package-badging.txt
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
             printf 'ASSERTION PASS: APK signature cryptographic verification\n'
             PASS=$((PASS + 1))
@@ -688,6 +721,7 @@ jobs:
           check_apk_entry "Wayland image forwarder is packaged" 'assets/debai-wl/wayland-image-forwarder'
           check_apk_entry "Hyprland first-frame launcher is packaged" 'assets/debai-wl/hyprland-first-frame.sh'
           check_apk_entry "Continuous Wayland frame streamer is packaged" 'assets/debai-wl/apkarchy-wayland-frame-streamer'
+          check_apk_entry "Fullscreen FPS damage generator is packaged" 'assets/debai-wl/apkarchy-fps-damage-generator'
           if [[ "$GITHUB_REF" == 'refs/heads/work/shm-first-frame-integration-2026-12-28' ]]; then
             check_apk_entry "Pinned SHM runtime archive is packaged" 'assets/debai-wl/apkarchy-shm-runtime.tgz'
             check_apk_entry "Pinned SHM runtime manifest is packaged" 'assets/debai-wl/shm-runtime.manifest'
@@ -698,6 +732,12 @@ jobs:
             check "APK streamer is AArch64" grep -Eq 'Machine:.*AArch64' "$VERIFY_DIR/shm/streamer-elf.txt"
             readelf -d "$VERIFY_DIR/shm/streamer" > "$VERIFY_DIR/shm/streamer-dynamic.txt"
             check "APK streamer links Wayland client library" grep -Fq 'libwayland-client.so' "$VERIFY_DIR/shm/streamer-dynamic.txt"
+            unzip -p "$APK" assets/debai-wl/apkarchy-fps-damage-generator > "$VERIFY_DIR/shm/fps-generator"
+            check "APK FPS generator matches staged binary" cmp "$VERIFY_DIR/shm/fps-generator" app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+            readelf -h "$VERIFY_DIR/shm/fps-generator" > "$VERIFY_DIR/shm/fps-generator-elf.txt"
+            check "APK FPS generator is AArch64" grep -Eq 'Machine:.*AArch64' "$VERIFY_DIR/shm/fps-generator-elf.txt"
+            readelf -d "$VERIFY_DIR/shm/fps-generator" > "$VERIFY_DIR/shm/fps-generator-dynamic.txt"
+            check "APK FPS generator links Wayland client library" grep -Fq 'libwayland-client.so' "$VERIFY_DIR/shm/fps-generator-dynamic.txt"
             if unzip -p "$APK" assets/debai-wl/apkarchy-shm-runtime.tgz > "$VERIFY_DIR/shm/runtime.tar.gz"; then
               printf 'ASSERTION PASS: SHM runtime archive can be extracted\n'
               PASS=$((PASS + 1))
@@ -755,6 +795,7 @@ jobs:
             apksigner-certificate.txt
             package-badging.txt
             apkarchy-provenance.txt
+            fps-measurement.sha256
             apkarchy-payload.sha256
             g2-transport.sha256
             uml-binaries-K5.sha256

@@ -138,6 +138,33 @@ public final class MainActivity extends Activity {
         });
         root.addView(stopHyprland);
 
+        Button fpsMeasure = new Button(this);
+        fpsMeasure.setText("Mesure FPS");
+        fpsMeasure.setOnClickListener(v -> {
+            if (umlService == null) {
+                Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] runs = {"Run 1 — plafond 30 FPS", "Run 2 — plafond 60 FPS"};
+            int[] caps = {30, 60};
+            new AlertDialog.Builder(this)
+                    .setTitle("Mesure FPS — damage plein écran 60 s")
+                    .setMessage("La session Hyprland et le guest restent en marche. Le générateur vise 60 commits/s.")
+                    .setItems(runs, (dialog, which) -> {
+                        try {
+                            String request = umlService.requestFpsMeasurement(caps[which]);
+                            Toast.makeText(this, "Mesure " + caps[which] + " FPS " + request + " demandée", Toast.LENGTH_LONG).show();
+                            followTail = true;
+                            refresh();
+                        } catch (RuntimeException e) {
+                            Toast.makeText(this, "Mesure FPS : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    })
+                    .setNegativeButton("Annuler", null)
+                    .show();
+        });
+        root.addView(fpsMeasure);
+
         graphicsSurface = new SurfaceView(this);
         graphicsSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
         graphicsSurface.getHolder().addCallback(surfaceCallback);

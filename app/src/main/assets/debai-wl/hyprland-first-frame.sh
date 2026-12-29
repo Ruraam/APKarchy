@@ -21,6 +21,9 @@ done
 readonly STREAMER="$HOSTFS/apkarchy-wayland-frame-streamer"
 export STREAMER
 [[ -x "$STREAMER" ]] || fail "continuous-frame-streamer-not-staged"
+readonly FPS_DAMAGE_GENERATOR="$HOSTFS/apkarchy-fps-damage-generator"
+export FPS_DAMAGE_GENERATOR
+[[ -x "$FPS_DAMAGE_GENERATOR" ]] || fail "fps-damage-generator-not-staged"
 [[ -x "$SHM_PREFIX/bin/Hyprland" ]] || fail "patched-hyprland-runtime-not-installed"
 # Use a private volatile runtime directory. This avoids persistent rootfs
 # changes and does not depend on logind/PAM creating /run/user/<uid>.
@@ -80,7 +83,8 @@ printf 'APKARCHY_HYPRLAND_ROOTFS_MUTATION=none\n'
 
 # Run the compositor in its own D-Bus session. Capture is damage-driven via
 # Hyprland's wlr-screencopy protocol; the bridge reuses wl_shm buffers and
-# forwards the latest frame at no more than 30 fps. No memfd or rootfs install.
+# normally caps presentation at 30 fps. A UI-triggered bounded measurement
+# may temporarily raise only that session's cap to 60 fps. No memfd or rootfs install.
 cat > "$LOG_DIR/hyprland-session.sh" <<'APKARCHY_SESSION'
 set -Eeuo pipefail
 fail() {
@@ -251,7 +255,7 @@ fi
 echo "APKARCHY_FRAME_STREAM_OUTPUT_SELECTION=explicit output=$output"
 "$STREAMER" --hyprland-socket "$socket" --agent-socket "$agent_socket" \
   --output "$output" --stop-file "$hostfs/apkarchy-hyprland.stop" \
-  --hyprland-pid "$hypr_pid" --fps-cap 30
+  --hyprland-pid "$hypr_pid" --fps-cap 30 --damage-generator "$FPS_DAMAGE_GENERATOR" --measurement-cap-max 60
 echo "APKARCHY_HYPRLAND_SESSION_STOPPED source=ui guest_kept_running=true"
 APKARCHY_SESSION
 chmod 0700 "$LOG_DIR/hyprland-session.sh"

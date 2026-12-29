@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/wait.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -84,8 +85,16 @@ struct app {
     int stop_watch;
     char stop_file[512];
     char refresh_file[512];
+    char measure_request_file[512];
+    char measure_running_file[512];
+    char generator_path[512];
     char last_refresh_id[128];
+    char measure_id[128];
     int refresh_requested;
+    int measurement_requested;
+    pid_t measurement_pid;
+    unsigned measurement_cap;
+    unsigned measurement_cap_max;
     int force_capture;
     pid_t hyprland_pid;
     int fatal;
@@ -619,6 +628,8 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
                     stop_signal = 1;
                 } else if (event->len && !strcmp(event->name, "apkarchy-hyprland.refresh")) {
                     a->refresh_requested = 1;
+                } else if (event->len && !strcmp(event->name, "apkarchy-fps-measure.request")) {
+                    a->measurement_requested = 1;
                 }
                 offset += sizeof(struct inotify_event) + event->len;
             }
@@ -689,10 +700,21 @@ static int setup_stop_watch(struct app *a) {
     if (!slash) return -1;
     *slash = '\0';
     static const char refresh_suffix[] = "/apkarchy-hyprland.refresh";
+    static const char measure_suffix[] = "/apkarchy-fps-measure.request";
+    static const char running_suffix[] = "/apkarchy-fps-measure.running";
     size_t directory_length = strlen(directory);
-    if (directory_length + sizeof(refresh_suffix) > sizeof(a->refresh_file)) return -1;
+    if (directory_length + sizeof(refresh_suffix) > sizeof(a->refresh_file) ||
+            directory_length + sizeof(measure_suffix) > sizeof(a->measure_request_file) ||
+            directory_length + sizeof(running_suffix) > sizeof(a->measure_running_file))
+        return -1;
     memcpy(a->refresh_file, directory, directory_length);
     memcpy(a->refresh_file + directory_length, refresh_suffix, sizeof(refresh_suffix));
+    memcpy(a->measure_request_file, directory, directory_length);
+    memcpy(a->measure_request_file + directory_length, measure_suffix, sizeof(measure_suffix));
+    memcpy(a->measure_running_file, directory, directory_length);
+    memcpy(a->measure_running_file + directory_length, running_suffix, sizeof(running_suffix));
+    /* A prior streamer may have exited before removing its volatile marker. */
+    unlink(a->measure_running_file);
     a->stop_watch = inotify_add_watch(a->inotify_fd, directory, IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE);
     return a->stop_watch < 0 ? -1 : 0;
 }
@@ -702,25 +724,177 @@ static int setup_stop_watch(struct app *a) {
 static void check_hostfs_requests(struct app *a) {
     if (access(a->stop_file, F_OK) == 0) stop_signal = 1;
     FILE *file = fopen(a->refresh_file, "r");
-    if (!file) return;
-    char line[256], format[128] = {0}, id[128] = {0};
-    while (fgets(line, sizeof(line), file)) {
-        if (!strncmp(line, "format=", 7)) {
-            line[strcspn(line, "\r\n")] = '\0';
-            size_t length = strlen(line + 7);
-            if (length < sizeof(format)) memcpy(format, line + 7, length + 1);
-        } else if (!strncmp(line, "id=", 3)) {
-            line[strcspn(line, "\r\n")] = '\0';
-            size_t length = strlen(line + 3);
-            if (length < sizeof(id)) memcpy(id, line + 3, length + 1);
+    if (file) {
+        char line[256], format[128] = {0}, id[128] = {0};
+        while (fgets(line, sizeof(line), file)) {
+            if (!strncmp(line, "format=", 7)) {
+                line[strcspn(line, "\r\n")] = '\0';
+                size_t length = strlen(line + 7);
+                if (length < sizeof(format)) memcpy(format, line + 7, length + 1);
+            } else if (!strncmp(line, "id=", 3)) {
+                line[strcspn(line, "\r\n")] = '\0';
+                size_t length = strlen(line + 3);
+                if (length < sizeof(id)) memcpy(id, line + 3, length + 1);
+            }
+        }
+        fclose(file);
+        if (!strcmp(format, "apkarchy-hyprland-refresh-v1") && id[0] &&
+                strcmp(id, a->last_refresh_id)) {
+            memcpy(a->last_refresh_id, id, strlen(id) + 1);
+            a->refresh_requested = 1;
         }
     }
-    fclose(file);
-    if (!strcmp(format, "apkarchy-hyprland-refresh-v1") && id[0] &&
-            strcmp(id, a->last_refresh_id)) {
-        memcpy(a->last_refresh_id, id, strlen(id) + 1);
-        a->refresh_requested = 1;
+    if (access(a->measure_request_file, F_OK) == 0)
+        a->measurement_requested = 1;
+}
+
+static int read_measurement_request(struct app *a, unsigned *cap_out, unsigned *duration_out,
+        char *id_out, size_t id_size) {
+    FILE *file = fopen(a->measure_request_file, "r");
+    if (!file) return -1;
+    char line[256], format[128] = {0}, id[128] = {0};
+    unsigned cap = 0, duration = 0;
+    while (fgets(line, sizeof(line), file)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!strncmp(line, "format=", 7))
+            snprintf(format, sizeof(format), "%s", line + 7);
+        else if (!strncmp(line, "id=", 3))
+            snprintf(id, sizeof(id), "%s", line + 3);
+        else if (!strncmp(line, "fps_cap=", 8))
+            cap = (unsigned)strtoul(line + 8, NULL, 10);
+        else if (!strncmp(line, "duration_seconds=", 17))
+            duration = (unsigned)strtoul(line + 17, NULL, 10);
     }
+    fclose(file);
+    unlink(a->measure_request_file);
+    if (strcmp(format, "apkarchy-fps-measure-v1") || !id[0] ||
+            (cap != 30u && cap != 60u) || cap > a->measurement_cap_max || duration != 60u ||
+            strlen(id) >= id_size) return -1;
+    memcpy(id_out, id, strlen(id) + 1);
+    *cap_out = cap;
+    *duration_out = duration;
+    return 0;
+}
+
+static void finish_measurement(struct app *a) {
+    if (a->measurement_pid <= 0) return;
+    int status = 0;
+    pid_t result = waitpid(a->measurement_pid, &status, WNOHANG);
+    if (result == 0) return;
+    if (result < 0 && errno != ECHILD) return;
+    int exit_code = result < 0 ? 255 : (WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+    fprintf(stderr, "APKARCHY_FPS_MEASURE_STOP id=%s exit_code=%d cap_fps=%u\n",
+            a->measure_id, exit_code, a->measurement_cap);
+    a->measurement_pid = 0;
+    a->measurement_cap = 0;
+    a->fps_cap = DEFAULT_FPS_CAP;
+    a->next_present_ns = monotonic_ns();
+    unlink(a->measure_running_file);
+}
+
+static void start_measurement_if_requested(struct app *a, const char *capture_socket) {
+    if (!a->measurement_requested || a->measurement_pid > 0) return;
+    a->measurement_requested = 0;
+    unsigned cap = 0, duration = 0;
+    char id[128] = {0};
+    if (read_measurement_request(a, &cap, &duration, id, sizeof(id)) < 0) {
+        fprintf(stderr, "APKARCHY_FPS_MEASURE_REJECTED reason=invalid-request\n");
+        return;
+    }
+    int marker = open(a->measure_running_file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (marker < 0) {
+        fprintf(stderr, "APKARCHY_FPS_MEASURE_REJECTED reason=already-running errno=%d\n", errno);
+        return;
+    }
+    dprintf(marker, "format=apkarchy-fps-measure-running-v1\nid=%s\nfps_cap=%u\n", id, cap);
+    fsync(marker);
+    close(marker);
+    char cap_text[16], duration_text[16];
+    snprintf(cap_text, sizeof(cap_text), "%u", 60u);
+    snprintf(duration_text, sizeof(duration_text), "%u", duration);
+    pid_t child = fork();
+    if (child == 0) {
+        execl(a->generator_path, a->generator_path,
+                "--wayland-socket", capture_socket,
+                "--output", a->requested_output,
+                "--fps", cap_text,
+                "--duration", duration_text,
+                (char *)NULL);
+        _exit(127);
+    }
+    if (child < 0) {
+        int saved_errno = errno;
+        unlink(a->measure_running_file);
+        fprintf(stderr, "APKARCHY_FPS_MEASURE_FAIL reason=fork errno=%d\n", saved_errno);
+        return;
+    }
+    a->measurement_pid = child;
+    a->measurement_cap = cap;
+    snprintf(a->measure_id, sizeof(a->measure_id), "%s", id);
+    a->fps_cap = cap;
+    a->next_present_ns = monotonic_ns();
+    fprintf(stderr, "APKARCHY_FPS_MEASURE_START id=%s cap_fps=%u generator_target_fps=60 duration_s=%u\n",
+            id, cap, duration);
+}
+
+static void stop_measurement(struct app *a) {
+    if (a->measurement_pid <= 0) return;
+    kill(a->measurement_pid, SIGTERM);
+    for (unsigned i = 0; i < 20; i++) {
+        int status = 0;
+        pid_t result = waitpid(a->measurement_pid, &status, WNOHANG);
+        if (result == a->measurement_pid || (result < 0 && errno == ECHILD)) break;
+        usleep(100000);
+    }
+    if (waitpid(a->measurement_pid, NULL, WNOHANG) == 0) {
+        kill(a->measurement_pid, SIGKILL);
+        waitpid(a->measurement_pid, NULL, 0);
+    }
+    a->measurement_pid = 0;
+    a->fps_cap = DEFAULT_FPS_CAP;
+    unlink(a->measure_running_file);
+}
+
+static int self_test_measurement_requests(void) {
+    char path30[] = "/tmp/apkarchy-fps-measure-selftest-30-XXXXXX";
+    char path60_rejected[] = "/tmp/apkarchy-fps-measure-selftest-reject-XXXXXX";
+    char path60_allowed[] = "/tmp/apkarchy-fps-measure-selftest-60-XXXXXX";
+    struct app test;
+    memset(&test, 0, sizeof(test));
+    unsigned cap = 0, duration = 0;
+    char id[128] = {0};
+
+    int fd = mkstemp(path30);
+    if (fd < 0) return -1;
+    if (dprintf(fd, "format=apkarchy-fps-measure-v1\nid=selftest-30\nfps_cap=30\nduration_seconds=60\n") < 0) {
+        close(fd); unlink(path30); return -1;
+    }
+    close(fd);
+    snprintf(test.measure_request_file, sizeof(test.measure_request_file), "%s", path30);
+    test.measurement_cap_max = 30;
+    if (read_measurement_request(&test, &cap, &duration, id, sizeof(id)) < 0 ||
+            cap != 30u || duration != 60u || strcmp(id, "selftest-30")) return -1;
+
+    fd = mkstemp(path60_rejected);
+    if (fd < 0) return -1;
+    if (dprintf(fd, "format=apkarchy-fps-measure-v1\nid=selftest-reject\nfps_cap=60\nduration_seconds=60\n") < 0) {
+        close(fd); unlink(path60_rejected); return -1;
+    }
+    close(fd);
+    snprintf(test.measure_request_file, sizeof(test.measure_request_file), "%s", path60_rejected);
+    if (read_measurement_request(&test, &cap, &duration, id, sizeof(id)) == 0) return -1;
+
+    fd = mkstemp(path60_allowed);
+    if (fd < 0) return -1;
+    if (dprintf(fd, "format=apkarchy-fps-measure-v1\nid=selftest-60\nfps_cap=60\nduration_seconds=60\n") < 0) {
+        close(fd); unlink(path60_allowed); return -1;
+    }
+    close(fd);
+    snprintf(test.measure_request_file, sizeof(test.measure_request_file), "%s", path60_allowed);
+    test.measurement_cap_max = 60;
+    if (read_measurement_request(&test, &cap, &duration, id, sizeof(id)) < 0 ||
+            cap != 60u || duration != 60u || strcmp(id, "selftest-60")) return -1;
+    return 0;
 }
 
 static int self_test(void) {
@@ -745,6 +919,9 @@ static int self_test(void) {
             frame_interval_ns(&a) != 33333333LL) return 1;
     char runtime_template[] = "/tmp/apkarchy-shm-selftest-XXXXXX";
     char *runtime_dir = mkdtemp(runtime_template);
+    a.fps_cap = 60;
+    if (frame_interval_ns(&a) != 16666666LL || self_test_measurement_requests() < 0) return 1;
+    a.fps_cap = DEFAULT_FPS_CAP;
     if (!runtime_dir || chmod(runtime_dir, 0700) != 0 || setenv("XDG_RUNTIME_DIR", runtime_dir, 1) != 0)
         return 1;
     int runtime_dir_valid = 0;
@@ -767,7 +944,7 @@ static int self_test(void) {
     rmdir(runtime_dir);
     unsetenv("XDG_RUNTIME_DIR");
     if (!shm_ok) return 1;
-    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u shm_storage=xdg-runtime-dir\n",
+    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u shm_storage=xdg-runtime-dir measurement_request=1 cap_gate=30..60\n",
             (unsigned long long)a.drops, DEFAULT_FPS_CAP);
     return 0;
 }
@@ -786,13 +963,16 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--output") && i + 1 < argc) output_name = argv[++i];
         else if (!strcmp(argv[i], "--stop-file") && i + 1 < argc) snprintf(a.stop_file, sizeof(a.stop_file), "%s", argv[++i]);
         else if (!strcmp(argv[i], "--hyprland-pid") && i + 1 < argc) a.hyprland_pid = (pid_t)strtol(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--damage-generator") && i + 1 < argc) snprintf(a.generator_path, sizeof(a.generator_path), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--measurement-cap-max") && i + 1 < argc) a.measurement_cap_max = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--fps-cap") && i + 1 < argc) fps_cap = (unsigned)strtoul(argv[++i], NULL, 10);
         else {
-            fprintf(stderr, "usage: %s --hyprland-socket PATH --agent-socket PATH --output NAME --stop-file PATH --hyprland-pid PID [--fps-cap 1..30]\n", argv[0]);
+            fprintf(stderr, "usage: %s --hyprland-socket PATH --agent-socket PATH --output NAME --stop-file PATH --hyprland-pid PID [--fps-cap 1..30] --damage-generator PATH [--measurement-cap-max 30..60]\n", argv[0]);
             return 2;
         }
     }
-    if (!capture_socket || !agent_socket || !a.stop_file[0] || fps_cap == 0 || fps_cap > DEFAULT_FPS_CAP)
+    if (!a.measurement_cap_max) a.measurement_cap_max = DEFAULT_FPS_CAP;
+    if (!capture_socket || !agent_socket || !a.stop_file[0] || !a.generator_path[0] || access(a.generator_path, X_OK) != 0 || fps_cap == 0 || fps_cap > DEFAULT_FPS_CAP || a.measurement_cap_max < DEFAULT_FPS_CAP || a.measurement_cap_max > 60u)
         return 2;
     if (output_name) snprintf(a.requested_output, sizeof(a.requested_output), "%s", output_name);
     a.fps_cap = fps_cap;
@@ -826,6 +1006,7 @@ int main(int argc, char **argv) {
             a.fps_cap, a.requested_output[0] ? a.requested_output : "headless", a.width, a.height,
             a.frame_bytes, OUTPUT_BUFFER_COUNT);
 
+    start_measurement_if_requested(&a, capture_socket);
     int64_t stream_started = monotonic_ns();
     int64_t last_sample = stream_started;
     uint64_t last_capture = 0, last_present = 0, hypr_ticks = 0;
@@ -881,6 +1062,8 @@ int main(int argc, char **argv) {
             break;
         }
         check_hostfs_requests(&a);
+        start_measurement_if_requested(&a, capture_socket);
+        finish_measurement(&a);
         emit_metrics(&a, &last_sample, &last_capture, &last_present,
                 &hypr_ticks, &hypr_wall, &self_cpu, &self_wall);
     }
@@ -892,6 +1075,7 @@ int main(int argc, char **argv) {
             (unsigned long long)a.capture_count, (unsigned long long)a.present_count,
             (unsigned long long)a.drops, (unsigned long long)a.releases_total,
             occupied_present_slots(&a), OUTPUT_BUFFER_COUNT);
+    stop_measurement(&a);
     if (a.frame) zwlr_screencopy_frame_v1_destroy(a.frame);
     if (a.capture_buffer) wl_buffer_destroy(a.capture_buffer);
     if (a.surface) wl_surface_destroy(a.surface);

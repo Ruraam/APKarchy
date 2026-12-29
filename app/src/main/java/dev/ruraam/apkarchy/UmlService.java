@@ -254,6 +254,41 @@ public final class UmlService extends Service {
         return id;
     }
 
+    /** Queues one bounded 60-second full-screen damage measurement while Hyprland stays running. */
+    public String requestFpsMeasurement(int fpsCap) {
+        if (fpsCap != 30 && fpsCap != 60)
+            throw new IllegalArgumentException("FPS measurement cap must be 30 or 60");
+        Process active = process;
+        if (active == null || !active.isAlive())
+            throw new IllegalStateException("The UML guest is not running");
+        File hostfs = new File(new File(getFilesDir(), "uml-runtime"), "hostfs");
+        if (!new File(hostfs, "apkarchy-hyprland-service-ready").isFile()
+                || !new File(hostfs, "apkarchy-hyprland.running").isFile())
+            throw new IllegalStateException("Start the Hyprland session before measuring FPS");
+        if (new File(hostfs, "apkarchy-hyprland.stop").exists())
+            throw new IllegalStateException("Hyprland is stopping; FPS measurement is unavailable");
+        File request = new File(hostfs, "apkarchy-fps-measure.request");
+        File running = new File(hostfs, "apkarchy-fps-measure.running");
+        if (request.exists() || running.exists())
+            throw new IllegalStateException("An FPS measurement is already pending or running");
+        String id = "fps-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
+        File temporary = new File(hostfs, request.getName() + ".tmp");
+        String payload = "format=apkarchy-fps-measure-v1\nid=" + id
+                + "\nfps_cap=" + fpsCap + "\nduration_seconds=60\n";
+        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+            output.write(payload.getBytes(StandardCharsets.UTF_8));
+            output.getFD().sync();
+            setHostfsMode(temporary, false);
+            Os.rename(temporary.getAbsolutePath(), request.getAbsolutePath());
+        } catch (IOException | android.system.ErrnoException e) {
+            temporary.delete();
+            throw new IllegalStateException("Cannot publish FPS measurement request", e);
+        }
+        appendLogLine(logFile(), "APKARCHY_FPS_MEASURE_REQUESTED id=" + id
+                + " cap_fps=" + fpsCap + " generator_target_fps=60 duration_s=60 guest_kept_running=true");
+        return id;
+    }
+
     /** Requests one forced screencopy after the Android Surface/Presenter is ready again. */
     public void requestHyprlandRefresh() {
         Process active = process;
@@ -1793,6 +1828,8 @@ public final class UmlService extends Service {
     private void stageHyprlandFirstFrame(File hostfsDir, File log) throws IOException {
         stageAsset("debai-wl/apkarchy-wayland-frame-streamer",
                 new File(hostfsDir, "apkarchy-wayland-frame-streamer"), true);
+        stageAsset("debai-wl/apkarchy-fps-damage-generator",
+                new File(hostfsDir, "apkarchy-fps-damage-generator"), true);
         stageAsset("debai-wl/hyprland-first-frame.sh",
                 new File(hostfsDir, "apkarchy-hyprland-first-frame.sh"), true);
         stageAsset("debai-wl/apkarchy-shm-runtime.tgz",
@@ -1803,7 +1840,8 @@ public final class UmlService extends Service {
         appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
                 + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
                 + " streamer=/mnt/apkarchy-hostfs/apkarchy-wayland-frame-streamer"
-                + " capture=zwlr_screencopy_manager_v1 copy_with_damage=true cap_fps=30"
+                + " fps_damage_generator=/mnt/apkarchy-hostfs/apkarchy-fps-damage-generator"
+                + " capture=zwlr_screencopy_manager_v1 copy_with_damage=true cap_fps=30 measurement_cap=60 duration_s=60"
                 + " runtime=/var/tmp/apkarchy-hyprland"
                 + " manual=true rootfs_mutation=false device_test_pending=true");
     }
