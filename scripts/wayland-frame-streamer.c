@@ -82,6 +82,9 @@ struct app {
     int inotify_fd;
     int stop_watch;
     char stop_file[512];
+    char refresh_file[512];
+    int refresh_requested;
+    int force_capture;
     pid_t hyprland_pid;
     int fatal;
 };
@@ -485,11 +488,20 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
     if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL) ||
             fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
     if (fds[2].revents & POLLIN) {
-        char events[4096];
-        while (read(a->inotify_fd, events, sizeof(events)) > 0) { }
-        if (access(a->stop_file, F_OK) == 0) {
-            fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui\n");
-            stop_signal = 1;
+        union { struct inotify_event align; char bytes[4096]; } events;
+        ssize_t count;
+        while ((count = read(a->inotify_fd, events.bytes, sizeof(events.bytes))) > 0) {
+            size_t offset = 0;
+            while (offset + sizeof(struct inotify_event) <= (size_t)count) {
+                struct inotify_event *event = (struct inotify_event *)(events.bytes + offset);
+                if (event->len && !strcmp(event->name, "apkarchy-hyprland.stop")) {
+                    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui\n");
+                    stop_signal = 1;
+                } else if (event->len && !strcmp(event->name, "apkarchy-hyprland.refresh")) {
+                    a->refresh_requested = 1;
+                }
+                offset += sizeof(struct inotify_event) + event->len;
+            }
         }
     }
     if (wl_display_dispatch_pending(a->capture_display) < 0 ||
@@ -552,24 +564,33 @@ static int setup_stop_watch(struct app *a) {
     char *slash = strrchr(directory, '/');
     if (!slash) return -1;
     *slash = '\0';
+    snprintf(a->refresh_file, sizeof(a->refresh_file), "%s/apkarchy-hyprland.refresh", directory);
     a->stop_watch = inotify_add_watch(a->inotify_fd, directory, IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE);
     return a->stop_watch < 0 ? -1 : 0;
 }
 
 static int self_test(void) {
-    int pending = 0, value = 0;
-    unsigned drops = 0;
-    const int incoming[] = {11, 12, 13};
-    for (unsigned i = 0; i < sizeof(incoming) / sizeof(incoming[0]); i++) {
-        if (pending) drops++;
-        value = incoming[i];
-        pending = 1;
-    }
-    if (!pending || value != 13 || drops != 2) return 1;
-    pending = 0;
-    if (pending) return 1;
-    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%u cap_fps=%u\n",
-            drops, DEFAULT_FPS_CAP);
+    struct app a;
+    memset(&a, 0, sizeof(a));
+    uint8_t capture[4] = {11, 22, 33, 0};
+    uint8_t latest[4] = {0};
+    a.capture_mapping = capture;
+    a.latest = latest;
+    a.width = 1;
+    a.height = 1;
+    a.source_stride = 4;
+    a.source_format = WL_SHM_FORMAT_XRGB8888;
+    a.frame_bytes = 4;
+    a.fps_cap = DEFAULT_FPS_CAP;
+    accept_capture(&a);
+    capture[0] = 12;
+    accept_capture(&a);
+    capture[0] = 13;
+    accept_capture(&a);
+    if (!a.latest_pending || latest[0] != 13 || a.drops != 2 ||
+            frame_interval_ns(&a) != 33333333LL) return 1;
+    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u\n",
+            (unsigned long long)a.drops, DEFAULT_FPS_CAP);
     return 0;
 }
 
@@ -612,6 +633,7 @@ int main(int argc, char **argv) {
         close(a.inotify_fd);
         return 0;
     }
+    if (access(a.refresh_file, F_OK) == 0) a.refresh_requested = 1;
     if (setup_capture(&a, capture_socket) < 0 || setup_agent(&a, agent_socket) < 0) {
         fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=wayland-setup errno=%d\n", errno);
         return 1;
@@ -634,6 +656,19 @@ int main(int argc, char **argv) {
     int64_t hypr_wall = 0, self_wall = 0;
     double self_cpu = 0.0;
     while (!stop_signal && !a.fatal) {
+        if (a.refresh_requested) {
+            a.refresh_requested = 0;
+            a.force_capture = 1;
+            fprintf(stderr, "APKARCHY_FRAME_STREAM_REFRESH_REQUESTED source=android-surface-ready\n");
+            if (a.frame && !a.frame_ready) {
+                zwlr_screencopy_frame_v1_destroy(a.frame);
+                a.frame = NULL;
+                a.frame_failed = 0;
+                a.waiting_for_release = 1;
+            } else if (!a.frame && a.capture_released) {
+                a.waiting_for_release = 1;
+            }
+        }
         if (a.frame_ready) {
             accept_capture(&a);
             zwlr_screencopy_frame_v1_destroy(a.frame);
@@ -648,7 +683,9 @@ int main(int argc, char **argv) {
         }
         if (a.capture_released && a.waiting_for_release) {
             a.waiting_for_release = 0;
-            if (start_capture(&a, 1) < 0) {
+            int force_full_capture = a.force_capture;
+            a.force_capture = 0;
+            if (start_capture(&a, force_full_capture ? 0 : 1) < 0) {
                 fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=next-damage-capture errno=%d\n", errno);
                 a.fatal = 1;
                 break;
