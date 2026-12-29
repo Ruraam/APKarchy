@@ -1777,13 +1777,19 @@ public final class UmlService extends Service {
     }
 
     private static void setHostfsMode(File file, boolean executable) throws IOException {
-        if (!file.setReadable(true, false) || !file.setWritable(true, false) || !file.setExecutable(executable, false))
-            throw new IOException("Cannot set HostFS mode " + (executable ? "0755" : "0644") + ": " + file);
+        try {
+            Os.chmod(file.getAbsolutePath(), executable ? 0755 : 0644);
+        } catch (android.system.ErrnoException e) {
+            throw new IOException("Cannot set HostFS mode " + (executable ? "0755" : "0644") + ": " + file, e);
+        }
     }
 
     private static void setHostfsDirectoryMode(File directory) throws IOException {
-        if (!directory.setReadable(true, false) || !directory.setWritable(true, false) || !directory.setExecutable(true, false))
-            throw new IOException("Cannot set HostFS directory mode 0755: " + directory);
+        try {
+            Os.chmod(directory.getAbsolutePath(), 0755);
+        } catch (android.system.ErrnoException e) {
+            throw new IOException("Cannot set HostFS directory mode 0755: " + directory, e);
+        }
     }
     }
 
