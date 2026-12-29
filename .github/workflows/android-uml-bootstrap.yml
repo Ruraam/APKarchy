@@ -160,7 +160,6 @@ jobs:
           grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'memfd_create=absent' app/src/main/assets/debai-wl/shm-runtime.manifest
           sha256sum -c <(awk -F= '$1 == "archive_sha256" {print $2 "  app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz"}' app/src/main/assets/debai-wl/shm-runtime.manifest)
-          sha256sum scripts/wayland-fps-damage-generator.c scripts/protocols/xdg-shell.xml app/src/main/assets/debai-wl/apkarchy-fps-damage-generator > fps-measurement.sha256
           (cd shm-runtime-output && sha256sum -c apkarchy-wayland-frame-streamer.sha256)
           install -m 0755 shm-runtime-output/apkarchy-wayland-frame-streamer app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
           test -x app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
@@ -168,6 +167,7 @@ jobs:
           test -x app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
           (cd shm-runtime-output && sha256sum -c apkarchy-fps-damage-generator.sha256)
           cmp shm-runtime-output/apkarchy-fps-damage-generator app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          sha256sum scripts/wayland-fps-damage-generator.c scripts/protocols/xdg-shell.xml app/src/main/assets/debai-wl/apkarchy-fps-damage-generator > fps-measurement.sha256
       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
