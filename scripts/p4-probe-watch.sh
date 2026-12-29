@@ -37,13 +37,16 @@ run_hyprland_request() {
             grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-c94ca9b5-r3' "$manifest" || { outcome=MANIFEST_RELEASE_MISMATCH; rc=21; }
             grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' "$manifest" || { outcome=MANIFEST_AQUAMARINE_MISMATCH; rc=22; }
             grep -Fq 'hyprland_commit=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f' "$manifest" || { outcome=MANIFEST_HYPRLAND_MISMATCH; rc=23; }
+            grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' "$manifest" || { outcome=MANIFEST_DEPENDENCY_POLICY_MISMATCH; rc=23; }
+            grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' "$manifest" || { outcome=MANIFEST_REQUIRED_LIBRARY_MISMATCH; rc=23; }
+            grep -Fq 'memfd_create=absent' "$manifest" || { outcome=MANIFEST_MEMFD_POLICY_MISMATCH; rc=23; }
             expected="$(awk -F= '$1 == "archive_sha256" {print $2}' "$manifest")"
             actual="$(sha256sum "$archive" | awk '{print $1}')"
             if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then outcome=ARCHIVE_SHA_MISMATCH; rc=24; fi
         fi
         if [ "$rc" -eq 2 ]; then
             marker="$RUNTIME/.apkarchy-runtime-r3.sha256"
-            if [ -f "$marker" ] && [ "$(cat "$marker")" = "$actual" ] && [ -x "$RUNTIME/bin/Hyprland" ]; then
+            if [ -f "$marker" ] && [ "$(cat "$marker")" = "$actual" ] && [ -x "$RUNTIME/bin/Hyprland" ] && [ -f "$RUNTIME/lib/libhyprgraphics.so.8" ]; then
                 outcome=RUNTIME_ALREADY_VERIFIED
             else
                 tmp="$RUNTIME.extract.$$"

@@ -1056,7 +1056,7 @@ public final class UmlService extends Service {
     }
 
 
-    /** Installs or rolls back the debug-only HostFS probe watcher through explicit K5 maintenance. */
+    /** Installs or rolls back the shared Hyprland/P4 HostFS watcher through explicit K5 maintenance. */
     private void maintainP4ProbeSupport(int startId, boolean rollback) {
         File log = logFile();
         Process maintenance = null;
@@ -1761,7 +1761,7 @@ public final class UmlService extends Service {
         stageAsset("debai-wl/apkarchy-p4-probe-watch.service",
                 new File(hostfsDir, "apkarchy-p4-probe-watch.service"), false);
         setHostfsDirectoryMode(hostfsDir);
-        appendLogLine(log, "APKARCHY_P4_PROBE_SUPPORT_STAGED=1 debug_only=true"
+        appendLogLine(log, "APKARCHY_P4_PROBE_SUPPORT_STAGED=1 shared_watcher=true p4_probe=debug-only"
                 + " deployment=maintenance-required watcher=apkarchy-p4-probe-watch.service");
     }
 
@@ -1790,7 +1790,6 @@ public final class UmlService extends Service {
         } catch (android.system.ErrnoException e) {
             throw new IOException("Cannot set HostFS directory mode 0755: " + directory, e);
         }
-    }
     }
 
     private static void resetHostfs(File runtimeDir) throws IOException {
