@@ -673,7 +673,7 @@ public final class UmlService extends Service {
                 appendLogLine(log, "APKARCHY_DEBAI_BACKEND_READY=1 socket=" + vhostSocket);
             }
 
-            int memoryMib = 512; // Initial Arch + systemd qualification budget.
+            int memoryMib = UmlKernelCommand.DEFAULT_MEMORY_MIB; // 2 GiB for compositor first-frame headroom.
             int cpus = UmlKernelCommand.DEFAULT_CPUS;
             boolean seccompRequested = true;
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
@@ -720,8 +720,10 @@ public final class UmlService extends Service {
                 return;
             }
 
+            appendHostMemorySnapshot(log, "before-uml-start");
             process = command.builder.start();
             startGuestConsole(log, process);
+            appendHostMemorySnapshot(log, "after-uml-start");
             long pid = safePid(process);
             setState("uml-process-running");
             setPref("pid", String.valueOf(pid));
@@ -742,10 +744,15 @@ public final class UmlService extends Service {
             long debaiAgentLogOffset = 0L;
             boolean shutdownFallbackTriggered = false;
             int exit;
+            long nextHostMemorySampleAt = SystemClock.elapsedRealtime() + 5000L;
             while (true) {
                 if (process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) {
                     exit = process.exitValue();
                     break;
+                }
+                if (SystemClock.elapsedRealtime() >= nextHostMemorySampleAt) {
+                    appendHostMemorySnapshot(log, "uml-running");
+                    nextHostMemorySampleAt = SystemClock.elapsedRealtime() + 5000L;
                 }
                 if (!systemdReadyLogged && readLog(log).contains("APKARCHY_SYSTEMD_READY")) {
                     systemdReadyLogged = true;
@@ -802,6 +809,8 @@ public final class UmlService extends Service {
                 }
             }
             long elapsedMs = SystemClock.elapsedRealtime() - startedAt;
+            appendHostMemorySnapshot(log, "after-uml-exit");
+            appendLmkDiagnostics(log);
             closeGuestConsole("guest-exited");
             process = null;
             setPref("exitCode", String.valueOf(exit));
@@ -1446,6 +1455,62 @@ public final class UmlService extends Service {
         } catch (IOException e) {
             appendLogLine(destination, "APKARCHY_DEBAI_AGENT_LOG_READ_FAILED=" + e);
             return offset;
+        }
+    }
+
+    private void appendHostMemorySnapshot(File log, String phase) {
+        StringBuilder snapshot = new StringBuilder("APKARCHY_HOST_MEMORY phase=").append(phase);
+        try {
+            for (String line : Files.readAllLines(new File("/proc/meminfo").toPath(), StandardCharsets.US_ASCII)) {
+                if (line.startsWith("MemTotal:") || line.startsWith("MemAvailable:")
+                        || line.startsWith("SwapTotal:") || line.startsWith("SwapFree:")) {
+                    snapshot.append(" meminfo[").append(line.trim()).append(']');
+                }
+            }
+        } catch (Exception e) {
+            snapshot.append(" meminfo_error=").append(e.getClass().getSimpleName());
+        }
+        try {
+            String pressure = new String(Files.readAllBytes(new File("/proc/pressure/memory").toPath()),
+                    StandardCharsets.US_ASCII).trim();
+            snapshot.append(" pressure_memory={").append(pressure.replace('\n', ';')).append('}');
+        } catch (Exception e) {
+            snapshot.append(" pressure_memory=unavailable:").append(e.getClass().getSimpleName());
+        }
+        appendLogLine(log, snapshot.toString());
+    }
+
+    private void appendLmkDiagnostics(File log) {
+        Process reader = null;
+        int matched = 0;
+        try {
+            reader = new ProcessBuilder("/system/bin/logcat", "-d", "-v", "threadtime",
+                    "-b", "events", "-b", "system", "-b", "main", "-t", "2000")
+                    .redirectErrorStream(true).start();
+            try (java.io.BufferedReader lines = new java.io.BufferedReader(
+                    new InputStreamReader(reader.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = lines.readLine()) != null) {
+                    String lower = line.toLowerCase(Locale.US);
+                    if (lower.contains("lmkd") || lower.contains("lowmemorykiller")
+                            || lower.contains("am_kill") || lower.contains("oom")
+                            || lower.contains("low memory") || lower.contains("killing")) {
+                        appendLogLine(log, "APKARCHY_LMK_LOG_RAW " + line);
+                        matched++;
+                    }
+                }
+            }
+            if (!reader.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                reader.destroyForcibly();
+                appendLogLine(log, "APKARCHY_LMK_LOG_STATUS=logcat-timeout");
+            } else {
+                appendLogLine(log, "APKARCHY_LMK_LOG_STATUS=complete matching_lines=" + matched
+                        + " exit=" + reader.exitValue());
+            }
+        } catch (Exception e) {
+            if (reader != null) reader.destroyForcibly();
+            appendLogLine(log, "APKARCHY_LMK_LOG_STATUS=unavailable error="
+                    + e.getClass().getSimpleName() + ":" + String.valueOf(e.getMessage()));
         }
     }
 

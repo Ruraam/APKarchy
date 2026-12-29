@@ -16,7 +16,7 @@ import java.util.List;
  * Debian, Arch Linux ARM and Omarchy must not change the UML invocation.
  */
 final class UmlKernelCommand {
-    static final int DEFAULT_MEMORY_MIB = 256;
+    static final int DEFAULT_MEMORY_MIB = 2048;
     static final int DEFAULT_CPUS = 4;
     static final String KERNEL_K5 = "K5";
     static final String DEBAI_WL_VIRTIO_ID = "3736735745";

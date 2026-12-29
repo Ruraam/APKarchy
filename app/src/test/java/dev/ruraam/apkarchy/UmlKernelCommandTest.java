@@ -28,6 +28,22 @@ public final class UmlKernelCommandTest {
     }
 
     @Test
+    public void twoGiBGuestMemoryIsPassedToUmlWithoutChangingK5() throws Exception {
+        File root = Files.createTempDirectory("apkarchy-k5-two-gib").toFile();
+        UmlKernelCommand.Config base = config(root, UmlKernelCommand.KERNEL_K5, null);
+        UmlKernelCommand.Config twoGiB = new UmlKernelCommand.Config(
+                base.nativeDir, base.runtimeDir, base.rootfs, UmlKernelCommand.DEFAULT_MEMORY_MIB,
+                base.cpus, base.seccomp, base.init, base.logFile, base.kernelVariant, base.vhostUserSocket);
+
+        UmlKernelCommand.Result result = UmlKernelCommand.create(twoGiB);
+
+        assertEquals(2048, UmlKernelCommand.DEFAULT_MEMORY_MIB);
+        assertTrue(result.command.contains("mem=2048M"));
+        assertTrue(result.command.contains(new File(base.nativeDir, "libuml-k5.so").getAbsolutePath()));
+        assertTrue(result.command.contains("seccomp=on"));
+    }
+
+    @Test
     public void nullVariantDefaultsToK5() throws Exception {
         File root = Files.createTempDirectory("apkarchy-k5-default").toFile();
         UmlKernelCommand.Config config = new UmlKernelCommand.Config(

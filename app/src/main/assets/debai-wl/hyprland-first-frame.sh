@@ -99,6 +99,21 @@ log_dir=$3
 runtime=$4
 baseline=$5
 
+snapshot_guest_memory() {
+  {
+    printf 'APKARCHY_GUEST_MEMORY_SAMPLE uptime='
+    awk '{print $1}' /proc/uptime
+    awk '/^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):/ {print "APKARCHY_GUEST_MEMINFO " $0}' /proc/meminfo
+    if [[ -r /proc/pressure/memory ]]; then
+      while IFS= read -r line; do printf 'APKARCHY_GUEST_PSI %s\n' "$line"; done < /proc/pressure/memory
+    else
+      echo 'APKARCHY_GUEST_PSI unavailable'
+    fi
+    awk '/^(oom_kill|oom|pgscan_direct|allocstall)/ {print "APKARCHY_GUEST_VMSTAT " $0}' /proc/vmstat
+  } >> "$log_dir/guest-memory-pressure.log" 2>&1
+}
+snapshot_guest_memory
+
 "$SHM_PREFIX/bin/Hyprland" >"$log_dir/hyprland.log" 2>&1 &
 hypr_pid=$!
 cleanup() {
@@ -116,10 +131,24 @@ trap cleanup EXIT INT TERM
 
 socket=
 output=
+memory_sample_tick=0
 for _ in $(seq 1 200); do
+  memory_sample_tick=$((memory_sample_tick + 1))
+  if (( memory_sample_tick % 4 == 0 )); then
+    {
+      printf 'APKARCHY_GUEST_HYPRLAND_SAMPLE pid=%s ' "$hypr_pid"
+      if [[ -r "/proc/$hypr_pid/status" ]]; then
+        awk '/^(State|VmPeak|VmSize|VmRSS|VmHWM|Threads):/ {printf "%s=%s%s ", $1, $2, $3}' "/proc/$hypr_pid/status"
+      else
+        echo 'state=not-present'
+      fi
+    } >> "$log_dir/guest-memory-pressure.log"
+    snapshot_guest_memory
+  fi
   if ! kill -0 "$hypr_pid" 2>/dev/null; then
     echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-exited-before-ready" >&2
     tail -n 100 "$log_dir/hyprland.log" >&2 || true
+    tail -n 160 "$log_dir/guest-memory-pressure.log" >&2 || true
     exit 1
   fi
   for candidate in "$runtime"/wayland-*; do
@@ -137,6 +166,7 @@ done
 [[ -n "$socket" ]] || {
   echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-wayland-socket-timeout" >&2
   tail -n 100 "$log_dir/hyprland.log" >&2 || true
+  tail -n 160 "$log_dir/guest-memory-pressure.log" >&2 || true
   exit 1
 }
 export WAYLAND_DISPLAY="$socket"
