@@ -215,7 +215,9 @@ public final class UmlService extends Service {
         if (!new File(hostfs, "apkarchy-hyprland-service-ready").isFile()) throw new IllegalStateException("Hyprland watcher is not installed");
         File request = new File(hostfs, "apkarchy-hyprland.request");
         File running = new File(hostfs, "apkarchy-hyprland.running");
+        File stop = new File(hostfs, "apkarchy-hyprland.stop");
         if (request.exists() || running.exists()) throw new IllegalStateException("A Hyprland request is already pending");
+        if (stop.exists() && !stop.delete()) throw new IllegalStateException("Cannot clear the previous Hyprland stop request");
         String id = "hyprland-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
         File temporary = new File(hostfs, request.getName() + ".tmp");
         try (FileOutputStream output = new FileOutputStream(temporary, false)) {
@@ -224,6 +226,29 @@ public final class UmlService extends Service {
         } catch (IOException e) { throw new IllegalStateException("Cannot prepare Hyprland request", e); }
         if (!temporary.renameTo(request)) { temporary.delete(); throw new IllegalStateException("Cannot atomically publish Hyprland request"); }
         appendLogLine(logFile(), "APKARCHY_HYPRLAND_LAUNCH_REQUESTED id=" + id + " requested_uid=1000");
+        return id;
+    }
+
+    /** Requests a graceful compositor stop; the streamer's inotify watch wakes without polling. */
+    public String requestHyprlandStop() {
+        Process active = process;
+        if (active == null || !active.isAlive()) throw new IllegalStateException("The UML guest is not running");
+        File hostfs = new File(new File(getFilesDir(), "uml-runtime"), "hostfs");
+        if (!new File(hostfs, "apkarchy-hyprland-service-ready").isFile())
+            throw new IllegalStateException("Hyprland watcher is not installed");
+        if (!new File(hostfs, "apkarchy-hyprland.running").isFile())
+            throw new IllegalStateException("No Hyprland session is running");
+        File stop = new File(hostfs, "apkarchy-hyprland.stop");
+        if (stop.exists()) throw new IllegalStateException("A Hyprland stop request is already pending");
+        String id = "hyprland-stop-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
+        File temporary = new File(hostfs, stop.getName() + ".tmp");
+        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+            output.write(("format=apkarchy-hyprland-stop-v1\\nid=" + id + "\\n").getBytes(StandardCharsets.UTF_8));
+            output.getFD().sync();
+            setHostfsMode(temporary, false);
+        } catch (IOException e) { throw new IllegalStateException("Cannot prepare Hyprland stop request", e); }
+        if (!temporary.renameTo(stop)) { temporary.delete(); throw new IllegalStateException("Cannot publish Hyprland stop request atomically"); }
+        appendLogLine(logFile(), "APKARCHY_HYPRLAND_STOP_REQUESTED id=" + id + " guest_kept_running=true");
         return id;
     }
 
@@ -1741,8 +1766,8 @@ public final class UmlService extends Service {
     }
 
     private void stageHyprlandFirstFrame(File hostfsDir, File log) throws IOException {
-        stageAsset("debai-wl/wayland-image-forwarder",
-                new File(hostfsDir, "apkarchy-wayland-image-forwarder"), true);
+        stageAsset("debai-wl/apkarchy-wayland-frame-streamer",
+                new File(hostfsDir, "apkarchy-wayland-frame-streamer"), true);
         stageAsset("debai-wl/hyprland-first-frame.sh",
                 new File(hostfsDir, "apkarchy-hyprland-first-frame.sh"), true);
         stageAsset("debai-wl/apkarchy-shm-runtime.tgz",
@@ -1752,6 +1777,8 @@ public final class UmlService extends Service {
         setHostfsDirectoryMode(hostfsDir);
         appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
                 + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
+                + " streamer=/mnt/apkarchy-hostfs/apkarchy-wayland-frame-streamer"
+                + " capture=zwlr_screencopy_manager_v1 copy_with_damage=true cap_fps=30"
                 + " runtime=/var/tmp/apkarchy-hyprland"
                 + " manual=true rootfs_mutation=false device_test_pending=true");
     }

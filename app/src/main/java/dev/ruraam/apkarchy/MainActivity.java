@@ -126,6 +126,18 @@ public final class MainActivity extends Activity {
         });
         root.addView(launchHyprland);
 
+        Button stopHyprland = new Button(this);
+        stopHyprland.setText("Arrêter Hyprland");
+        stopHyprland.setOnClickListener(v -> {
+            if (umlService == null) { Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show(); return; }
+            try {
+                String request = umlService.requestHyprlandStop();
+                Toast.makeText(this, "Arrêt Hyprland " + request + " demandé", Toast.LENGTH_LONG).show();
+                followTail = true; refresh();
+            } catch (RuntimeException e) { Toast.makeText(this, "Hyprland : " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+        });
+        root.addView(stopHyprland);
+
         graphicsSurface = new SurfaceView(this);
         graphicsSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
         graphicsSurface.getHolder().addCallback(surfaceCallback);
@@ -497,6 +509,9 @@ public final class MainActivity extends Activity {
     private void copyLog() {
         File log = new File(getFilesDir(), "logs/uml.log");
         String text = readLog(log);
+        String streamText = readLog(new File(getFilesDir(), "uml-runtime/hostfs/apkarchy-hyprland.output"));
+        if (!streamText.isEmpty()) text += (text.isEmpty() ? "" : "\\n\\n")
+                + "=== Hyprland frame stream (HostFS) ===\\n" + streamText;
         if (text.isEmpty()) {
             Toast.makeText(this, "Aucun journal à copier", Toast.LENGTH_SHORT).show();
             return;

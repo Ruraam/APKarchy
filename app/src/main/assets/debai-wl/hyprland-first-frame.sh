@@ -14,11 +14,12 @@ fail() {
 }
 
 [[ "$UID_NOW" != 0 ]] || fail "run-as-existing-unprivileged-user-not-root"
-for command in tar sha256sum grim dbus-run-session timeout find; do
+for command in dbus-run-session timeout find stat awk grep sed head tail ls seq; do
   command -v "$command" >/dev/null 2>&1 || fail "missing-command-$command"
 done
 [[ -S "$AGENT_SOCKET" ]] || fail "debai-wayland-agent-not-listening"
-[[ -x "$SHM_PREFIX/apkarchy-wayland-image-forwarder" ]] || fail "image-forwarder-not-installed"
+readonly STREAMER="$HOSTFS/apkarchy-wayland-frame-streamer"
+[[ -x "$STREAMER" ]] || fail "continuous-frame-streamer-not-staged"
 [[ -x "$SHM_PREFIX/bin/Hyprland" ]] || fail "patched-hyprland-runtime-not-installed"
 # Use a private volatile runtime directory. This avoids persistent rootfs
 # changes and does not depend on logind/PAM creating /run/user/<uid>.
@@ -73,12 +74,12 @@ find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print 2>/dev/null
 
 printf 'APKARCHY_HYPRLAND_SOFTWARE_START requested_uid=%s runtime=%s renderer=software\n' \
   "$UID_NOW" "$XDG_RUNTIME_DIR"
-printf 'APKARCHY_HYPRLAND_FRAME_PATH agent=%s capture=grim-ppm bridge=wayland-shm\n' "$AGENT_SOCKET"
+printf 'APKARCHY_HYPRLAND_FRAME_PATH agent=%s capture=zwlr_screencopy_manager_v1-copy_with_damage bridge=wayland-shm\n' "$AGENT_SOCKET"
 printf 'APKARCHY_HYPRLAND_ROOTFS_MUTATION=none\n'
 
-# Run the compositor in its own D-Bus session. The only output is headless;
-# grim captures that output as PPM and the bridge submits one wl_shm frame to
-# the already-qualified DebAI Wayland endpoint. No memfd or rootfs install.
+# Run the compositor in its own D-Bus session. Capture is damage-driven via
+# Hyprland's wlr-screencopy protocol; the bridge reuses wl_shm buffers and
+# forwards the latest frame at no more than 30 fps. No memfd or rootfs install.
 cat > "$LOG_DIR/hyprland-session.sh" <<'APKARCHY_SESSION'
 set -Eeuo pipefail
 hostfs=$1
@@ -246,22 +247,15 @@ if [[ -z "$output" && "$monitors_ready" == 1 ]]; then
     sleep 0.25
   done
 fi
-if [[ -n "$output" ]]; then
-  grim -t ppm -o "$output" "$log_dir/first-frame.ppm"
-  echo "APKARCHY_GRIM_OUTPUT_SELECTION=explicit output=$output"
-else
-  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FALLBACK=grim-default-output output-unknown"
-  grim -t ppm "$log_dir/first-frame.ppm"
-fi
-[[ -s "$log_dir/first-frame.ppm" ]] || {
-  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=grim-produced-empty-image" >&2
+[[ -n "$output" ]] || {
+  echo "APKARCHY_FRAME_STREAM_FAIL reason=headless-output-not-found" >&2
   exit 1
 }
-"$SHM_PREFIX/apkarchy-wayland-image-forwarder" --socket "$agent_socket" \
-  --image-file "$log_dir/first-frame.ppm" --timeout-ms 15000
-echo "APKARCHY_HYPRLAND_FIRST_FRAME_PASS output=$output socket=$socket image=$log_dir/first-frame.ppm"
-echo "Hyprland reste actif. Ctrl+C dans cette console arrête la session."
-wait "$hypr_pid"
+echo "APKARCHY_FRAME_STREAM_OUTPUT_SELECTION=explicit output=$output"
+"$STREAMER" --hyprland-socket "$socket" --agent-socket "$agent_socket" \
+  --output "$output" --stop-file "$hostfs/apkarchy-hyprland.stop" \
+  --hyprland-pid "$hypr_pid" --fps-cap 30
+echo "APKARCHY_HYPRLAND_SESSION_STOPPED source=ui guest_kept_running=true"
 APKARCHY_SESSION
 chmod 0700 "$LOG_DIR/hyprland-session.sh"
 dbus-run-session -- bash "$LOG_DIR/hyprland-session.sh" "$HOSTFS" "$AGENT_SOCKET" "$LOG_DIR" "$XDG_RUNTIME_DIR" "$SOCKET_BASELINE"

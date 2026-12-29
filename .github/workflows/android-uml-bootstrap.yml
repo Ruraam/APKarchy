@@ -46,7 +46,13 @@ jobs:
           set -Eeuo pipefail
           chmod +x scripts/build-shm-hyprland-arm64.sh
           scripts/build-shm-hyprland-arm64.sh
-      - name: Upload patched SHM runtime and provenance
+      - name: Build continuous Wayland frame streamer
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          chmod +x scripts/build-wayland-frame-streamer.sh
+          scripts/build-wayland-frame-streamer.sh
+      - name: Upload pinned SHM runtime and continuous streamer
         uses: actions/upload-artifact@v4
         with:
           name: apkarchy-shm-runtime
@@ -55,6 +61,8 @@ jobs:
             shm-runtime-output/shm-runtime.manifest
             shm-runtime-output/hyprland-ldd.txt
             shm-runtime-output/SHA256SUMS
+            shm-runtime-output/apkarchy-wayland-frame-streamer
+            shm-runtime-output/apkarchy-wayland-frame-streamer.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -98,6 +106,9 @@ jobs:
           grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'memfd_create=absent' app/src/main/assets/debai-wl/shm-runtime.manifest
           sha256sum -c <(awk -F= '$1 == "archive_sha256" {print $2 "  app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz"}' app/src/main/assets/debai-wl/shm-runtime.manifest)
+          (cd shm-runtime-output && sha256sum -c apkarchy-wayland-frame-streamer.sha256)
+          install -m 0755 shm-runtime-output/apkarchy-wayland-frame-streamer app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
+          test -x app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"

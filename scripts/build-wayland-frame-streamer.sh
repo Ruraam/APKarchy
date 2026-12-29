@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+readonly ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly OUT="${1:-$ROOT/shm-runtime-output}"
+readonly TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+for tool in wayland-scanner pkg-config cc readelf sha256sum; do
+  command -v "$tool" >/dev/null || { echo "Required streamer build tool missing: $tool" >&2; exit 1; }
+done
+pkg-config --exists wayland-client || { echo "libwayland-client development files are missing" >&2; exit 1; }
+mkdir -p "$OUT"
+wayland-scanner client-header "$ROOT/scripts/protocols/wlr-screencopy-unstable-v1.xml" "$TMP/wlr-screencopy-client-protocol.h"
+wayland-scanner private-code "$ROOT/scripts/protocols/wlr-screencopy-unstable-v1.xml" "$TMP/wlr-screencopy-client-protocol.c"
+cc -O2 -Wall -Wextra -Werror -I"$TMP" "$ROOT/scripts/wayland-frame-streamer.c" "$TMP/wlr-screencopy-client-protocol.c" $(pkg-config --cflags --libs wayland-client) -o "$OUT/apkarchy-wayland-frame-streamer"
+chmod 0755 "$OUT/apkarchy-wayland-frame-streamer"
+readelf -h "$OUT/apkarchy-wayland-frame-streamer" | grep -Fq 'AArch64'
+"$OUT/apkarchy-wayland-frame-streamer" --self-test
+sha256sum "$OUT/apkarchy-wayland-frame-streamer" > "$OUT/apkarchy-wayland-frame-streamer.sha256"
+printf 'APKARCHY_FRAME_STREAM_BUILD_PASS architecture=aarch64 cap_fps=30 buffers=2 latest_pending_bound=1\n'
