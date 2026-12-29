@@ -18,6 +18,8 @@
 #define MAX_OUTPUTS 16
 #define MAX_FRAME_BYTES (64u * 1024u * 1024u)
 #define MAX_DIMENSION 8192u
+/* 30 fps is a 33.3 ms presentation interval: half a 60 Hz display cadence.
+ * Damage capture remains event-driven; this cap bounds host-facing copies. */
 #define DEFAULT_FPS_CAP 30u
 #define METRICS_INTERVAL_NS 5000000000LL
 
@@ -61,7 +63,7 @@ struct app {
     uint32_t width, height, source_stride, source_format;
     size_t frame_bytes;
     struct zwlr_screencopy_frame_v1 *frame;
-    int frame_buffer_seen, frame_ready, frame_failed, waiting_for_release;
+    int frame_buffer_seen, frame_buffer_complete, frame_ready, frame_failed, waiting_for_release;
     int first_capture;
 
     struct wl_shm_pool *agent_pool;
@@ -80,6 +82,9 @@ struct app {
     int inotify_fd;
     int stop_watch;
     char stop_file[512];
+    char refresh_file[512];
+    int refresh_requested;
+    int force_capture;
     pid_t hyprland_pid;
     int fatal;
 };
@@ -145,7 +150,7 @@ static void capture_global(void *data, struct wl_registry *registry, uint32_t na
         wl_shm_add_listener(a->capture_shm, &shm_listener, a);
     } else if (!strcmp(interface, zwlr_screencopy_manager_v1_interface.name) && !a->screencopy) {
         uint32_t v = version < 3 ? version : 3;
-        if (v >= 2) {
+        if (v >= 3) {
             a->manager_version = v;
             a->screencopy = wl_registry_bind(registry, name,
                     &zwlr_screencopy_manager_v1_interface, v);
@@ -251,7 +256,8 @@ static void frame_linux_dmabuf(void *data, struct zwlr_screencopy_frame_v1 *fram
     (void)data; (void)frame; (void)format; (void)width; (void)height;
 }
 static void frame_buffer_done(void *data, struct zwlr_screencopy_frame_v1 *frame) {
-    (void)data; (void)frame;
+    (void)frame;
+    ((struct app *)data)->frame_buffer_complete = 1;
 }
 static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
     .buffer = frame_buffer, .flags = frame_flags, .ready = frame_ready,
@@ -311,13 +317,14 @@ static int make_agent_buffers(struct app *a) {
 static int start_capture(struct app *a, int with_damage) {
     if (a->fatal || a->frame || !a->capture_released) return -1;
     a->frame_buffer_seen = 0;
+    a->frame_buffer_complete = 0;
     a->frame_ready = 0;
     a->frame_failed = 0;
     a->frame = zwlr_screencopy_manager_v1_capture_output(a->screencopy, 0, a->output);
     if (!a->frame) return -1;
     zwlr_screencopy_frame_v1_add_listener(a->frame, &frame_listener, a);
     if (wl_display_roundtrip(a->capture_display) < 0 || a->fatal ||
-            !a->frame_buffer_seen || a->frame_failed) return -1;
+            !a->frame_buffer_seen || !a->frame_buffer_complete || a->frame_failed) return -1;
     if (!a->capture_buffer && make_capture_buffer(a) < 0) return -1;
     if (with_damage)
         zwlr_screencopy_frame_v1_copy_with_damage(a->frame, a->capture_buffer);
@@ -338,12 +345,16 @@ static void copy_to_latest(struct app *a) {
     for (uint32_t y = 0; y < a->height; y++) {
         const uint8_t *source_row = src + (size_t)y * a->source_stride;
         uint8_t *destination_row = a->latest + (size_t)y * dst_stride;
-        for (uint32_t x = 0; x < a->width; x++) {
-            size_t pixel = (size_t)x * 4u;
-            destination_row[pixel] = source_row[pixel];
-            destination_row[pixel + 1u] = source_row[pixel + 1u];
-            destination_row[pixel + 2u] = source_row[pixel + 2u];
-            destination_row[pixel + 3u] = 0;
+        if (a->source_format == WL_SHM_FORMAT_XRGB8888) {
+            memcpy(destination_row, source_row, dst_stride);
+        } else {
+            for (uint32_t x = 0; x < a->width; x++) {
+                size_t pixel = (size_t)x * 4u;
+                destination_row[pixel] = source_row[pixel];
+                destination_row[pixel + 1u] = source_row[pixel + 1u];
+                destination_row[pixel + 2u] = source_row[pixel + 2u];
+                destination_row[pixel + 3u] = 0;
+            }
         }
     }
 }
@@ -453,15 +464,25 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
             wl_display_cancel_read(a->capture_display);
             return -1;
         }
-    wl_display_flush(a->capture_display);
-    wl_display_flush(a->agent_display);
+    int capture_flush = wl_display_flush(a->capture_display);
+    int capture_flush_errno = errno;
+    int agent_flush = wl_display_flush(a->agent_display);
+    int agent_flush_errno = errno;
+    if ((capture_flush < 0 && capture_flush_errno != EAGAIN) ||
+            (agent_flush < 0 && agent_flush_errno != EAGAIN)) {
+        wl_display_cancel_read(a->capture_display);
+        wl_display_cancel_read(a->agent_display);
+        return -1;
+    }
     struct pollfd fds[3] = {
-        { .fd = wl_display_get_fd(a->capture_display), .events = POLLIN },
-        { .fd = wl_display_get_fd(a->agent_display), .events = POLLIN },
+        { .fd = wl_display_get_fd(a->capture_display),
+          .events = (short)(POLLIN | (capture_flush < 0 ? POLLOUT : 0)) },
+        { .fd = wl_display_get_fd(a->agent_display),
+          .events = (short)(POLLIN | (agent_flush < 0 ? POLLOUT : 0)) },
         { .fd = a->inotify_fd, .events = POLLIN }
     };
     int rc;
-    do { rc = poll(fds, 3, timeout_ms); } while (rc < 0 && errno == EINTR && !stop_signal);
+    do { rc = poll(fds, 3, timeout_ms); } while (rc < 0 && errno == EINTR);
     if (rc < 0) {
         wl_display_cancel_read(a->capture_display);
         wl_display_cancel_read(a->agent_display);
@@ -476,14 +497,25 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
     if (fds[1].revents & POLLIN) {
         if (wl_display_read_events(a->agent_display) < 0) return -1;
     } else wl_display_cancel_read(a->agent_display);
+    if (fds[0].revents & POLLOUT) wl_display_flush(a->capture_display);
+    if (fds[1].revents & POLLOUT) wl_display_flush(a->agent_display);
     if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL) ||
             fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
     if (fds[2].revents & POLLIN) {
-        char events[4096];
-        while (read(a->inotify_fd, events, sizeof(events)) > 0) { }
-        if (access(a->stop_file, F_OK) == 0) {
-            fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui\n");
-            stop_signal = 1;
+        union { struct inotify_event align; char bytes[4096]; } events;
+        ssize_t count;
+        while ((count = read(a->inotify_fd, events.bytes, sizeof(events.bytes))) > 0) {
+            size_t offset = 0;
+            while (offset + sizeof(struct inotify_event) <= (size_t)count) {
+                struct inotify_event *event = (struct inotify_event *)(events.bytes + offset);
+                if (event->len && !strcmp(event->name, "apkarchy-hyprland.stop")) {
+                    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui\n");
+                    stop_signal = 1;
+                } else if (event->len && !strcmp(event->name, "apkarchy-hyprland.refresh")) {
+                    a->refresh_requested = 1;
+                }
+                offset += sizeof(struct inotify_event) + event->len;
+            }
         }
     }
     if (wl_display_dispatch_pending(a->capture_display) < 0 ||
@@ -517,7 +549,7 @@ static int setup_capture(struct app *a, const char *socket_path) {
     wl_registry_add_listener(a->capture_registry, &capture_registry_listener, a);
     if (wl_display_roundtrip(a->capture_display) < 0 ||
             wl_display_roundtrip(a->capture_display) < 0) return -1;
-    if (!a->capture_shm || !a->screencopy || choose_output(a) < 0) return -1;
+    if (!a->capture_shm || !a->screencopy || a->manager_version < 3 || choose_output(a) < 0) return -1;
     const char *selected_name = "single-headless-output";
     for (unsigned i = 0; i < a->output_count; i++)
         if (a->outputs[i].proxy == a->output && a->outputs[i].name[0])
@@ -546,24 +578,33 @@ static int setup_stop_watch(struct app *a) {
     char *slash = strrchr(directory, '/');
     if (!slash) return -1;
     *slash = '\0';
+    snprintf(a->refresh_file, sizeof(a->refresh_file), "%s/apkarchy-hyprland.refresh", directory);
     a->stop_watch = inotify_add_watch(a->inotify_fd, directory, IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE);
     return a->stop_watch < 0 ? -1 : 0;
 }
 
 static int self_test(void) {
-    int pending = 0, value = 0;
-    unsigned drops = 0;
-    const int incoming[] = {11, 12, 13};
-    for (unsigned i = 0; i < sizeof(incoming) / sizeof(incoming[0]); i++) {
-        if (pending) drops++;
-        value = incoming[i];
-        pending = 1;
-    }
-    if (!pending || value != 13 || drops != 2) return 1;
-    pending = 0;
-    if (pending) return 1;
-    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%u cap_fps=%u\n",
-            drops, DEFAULT_FPS_CAP);
+    struct app a;
+    memset(&a, 0, sizeof(a));
+    uint8_t capture[4] = {11, 22, 33, 0};
+    uint8_t latest[4] = {0};
+    a.capture_mapping = capture;
+    a.latest = latest;
+    a.width = 1;
+    a.height = 1;
+    a.source_stride = 4;
+    a.source_format = WL_SHM_FORMAT_XRGB8888;
+    a.frame_bytes = 4;
+    a.fps_cap = DEFAULT_FPS_CAP;
+    accept_capture(&a);
+    capture[0] = 12;
+    accept_capture(&a);
+    capture[0] = 13;
+    accept_capture(&a);
+    if (!a.latest_pending || latest[0] != 13 || a.drops != 2 ||
+            frame_interval_ns(&a) != 33333333LL) return 1;
+    fprintf(stdout, "APKARCHY_FRAME_STREAM_SELF_TEST_PASS latest_frame_wins=1 pending_bound=1 drops=%llu cap_fps=%u\n",
+            (unsigned long long)a.drops, DEFAULT_FPS_CAP);
     return 0;
 }
 
@@ -594,11 +635,20 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     if (access(a.stop_file, F_OK) == 0) {
-        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=stale-stop-request\n");
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui-before-start\n");
+        return 0;
+    }
+    if (setup_stop_watch(&a) < 0) {
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=stop-watch-setup errno=%d\n", errno);
         return 1;
     }
-    if (setup_stop_watch(&a) < 0 || access(a.stop_file, F_OK) == 0 ||
-            setup_capture(&a, capture_socket) < 0 || setup_agent(&a, agent_socket) < 0) {
+    if (access(a.stop_file, F_OK) == 0) {
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_STOP_REQUESTED source=ui-during-startup\n");
+        close(a.inotify_fd);
+        return 0;
+    }
+    if (access(a.refresh_file, F_OK) == 0) a.refresh_requested = 1;
+    if (setup_capture(&a, capture_socket) < 0 || setup_agent(&a, agent_socket) < 0) {
         fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=wayland-setup errno=%d\n", errno);
         return 1;
     }
@@ -614,11 +664,25 @@ int main(int argc, char **argv) {
             a.fps_cap, a.requested_output[0] ? a.requested_output : "headless", a.width, a.height,
             a.frame_bytes, OUTPUT_BUFFER_COUNT);
 
-    int64_t last_sample = monotonic_ns();
+    int64_t stream_started = monotonic_ns();
+    int64_t last_sample = stream_started;
     uint64_t last_capture = 0, last_present = 0, hypr_ticks = 0;
     int64_t hypr_wall = 0, self_wall = 0;
     double self_cpu = 0.0;
     while (!stop_signal && !a.fatal) {
+        if (a.refresh_requested) {
+            a.refresh_requested = 0;
+            a.force_capture = 1;
+            fprintf(stderr, "APKARCHY_FRAME_STREAM_REFRESH_REQUESTED source=android-surface-ready\n");
+            if (a.frame && !a.frame_ready) {
+                zwlr_screencopy_frame_v1_destroy(a.frame);
+                a.frame = NULL;
+                a.frame_failed = 0;
+                a.waiting_for_release = 1;
+            } else if (!a.frame && a.capture_released) {
+                a.waiting_for_release = 1;
+            }
+        }
         if (a.frame_ready) {
             accept_capture(&a);
             zwlr_screencopy_frame_v1_destroy(a.frame);
@@ -633,7 +697,9 @@ int main(int argc, char **argv) {
         }
         if (a.capture_released && a.waiting_for_release) {
             a.waiting_for_release = 0;
-            if (start_capture(&a, 1) < 0) {
+            int force_full_capture = a.force_capture;
+            a.force_capture = 0;
+            if (start_capture(&a, force_full_capture ? 0 : 1) < 0) {
                 fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=next-damage-capture errno=%d\n", errno);
                 a.fatal = 1;
                 break;
@@ -655,8 +721,11 @@ int main(int argc, char **argv) {
         emit_metrics(&a, &last_sample, &last_capture, &last_present,
                 &hypr_ticks, &hypr_wall, &self_cpu, &self_wall);
     }
-    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOPPED reason=%s captures=%llu presents=%llu drops=%llu\n",
-            a.fatal ? "error" : "ui-request-or-signal",
+    double total_seconds = (double)(monotonic_ns() - stream_started) / 1000000000.0;
+    if (total_seconds < 0.001) total_seconds = 0.001;
+    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOPPED reason=%s elapsed_s=%.2f capture_fps=%.2f present_fps=%.2f captures=%llu presents=%llu drops=%llu\n",
+            a.fatal ? "error" : "ui-request-or-signal", total_seconds,
+            (double)a.capture_count / total_seconds, (double)a.present_count / total_seconds,
             (unsigned long long)a.capture_count, (unsigned long long)a.present_count,
             (unsigned long long)a.drops);
     if (a.frame) zwlr_screencopy_frame_v1_destroy(a.frame);

@@ -216,8 +216,10 @@ public final class UmlService extends Service {
         File request = new File(hostfs, "apkarchy-hyprland.request");
         File running = new File(hostfs, "apkarchy-hyprland.running");
         File stop = new File(hostfs, "apkarchy-hyprland.stop");
+        File refresh = new File(hostfs, "apkarchy-hyprland.refresh");
         if (request.exists() || running.exists()) throw new IllegalStateException("A Hyprland request is already pending");
         if (stop.exists() && !stop.delete()) throw new IllegalStateException("Cannot clear the previous Hyprland stop request");
+        if (refresh.exists() && !refresh.delete()) throw new IllegalStateException("Cannot clear the previous Hyprland refresh request");
         String id = "hyprland-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
         File temporary = new File(hostfs, request.getName() + ".tmp");
         try (FileOutputStream output = new FileOutputStream(temporary, false)) {
@@ -243,13 +245,36 @@ public final class UmlService extends Service {
         String id = "hyprland-stop-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
         File temporary = new File(hostfs, stop.getName() + ".tmp");
         try (FileOutputStream output = new FileOutputStream(temporary, false)) {
-            output.write(("format=apkarchy-hyprland-stop-v1\\nid=" + id + "\\n").getBytes(StandardCharsets.UTF_8));
+            output.write(("format=apkarchy-hyprland-stop-v1\nid=" + id + "\n").getBytes(StandardCharsets.UTF_8));
             output.getFD().sync();
             setHostfsMode(temporary, false);
         } catch (IOException e) { throw new IllegalStateException("Cannot prepare Hyprland stop request", e); }
         if (!temporary.renameTo(stop)) { temporary.delete(); throw new IllegalStateException("Cannot publish Hyprland stop request atomically"); }
         appendLogLine(logFile(), "APKARCHY_HYPRLAND_STOP_REQUESTED id=" + id + " guest_kept_running=true");
         return id;
+    }
+
+    /** Requests one forced screencopy after the Android Surface/Presenter is ready again. */
+    public void requestHyprlandRefresh() {
+        Process active = process;
+        if (active == null || !active.isAlive()) return;
+        File hostfs = new File(new File(getFilesDir(), "uml-runtime"), "hostfs");
+        if (!new File(hostfs, "apkarchy-hyprland-service-ready").isFile()
+                || !new File(hostfs, "apkarchy-hyprland.running").isFile()) return;
+        File refresh = new File(hostfs, "apkarchy-hyprland.refresh");
+        String id = "hyprland-refresh-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
+        File temporary = new File(hostfs, refresh.getName() + ".tmp");
+        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+            output.write(("format=apkarchy-hyprland-refresh-v1\nid=" + id + "\n").getBytes(StandardCharsets.UTF_8));
+            output.getFD().sync();
+            setHostfsMode(temporary, false);
+            Os.rename(temporary.getAbsolutePath(), refresh.getAbsolutePath());
+        } catch (IOException | android.system.ErrnoException e) {
+            temporary.delete();
+            appendLogLine(logFile(), "APKARCHY_HYPRLAND_REFRESH_REQUEST_FAILED id=" + id + " error=" + e);
+            return;
+        }
+        appendLogLine(logFile(), "APKARCHY_HYPRLAND_REFRESH_REQUESTED id=" + id + " reason=android-surface-ready");
     }
 
     public String requestP4Probe(int frames) {
@@ -356,7 +381,7 @@ public final class UmlService extends Service {
     }
 
     private static String valueAfterLine(String text, String prefix) {
-        for (String line : text.split("\\r?\\n")) {
+        for (String line : text.split("\\r?\n")) {
             if (line.startsWith(prefix)) return line.substring(prefix.length()).trim();
         }
         return "";
@@ -981,7 +1006,7 @@ public final class UmlService extends Service {
                     + "set -eu\n"
                     + "HOST=/mnt/apkarchy-hostfs\n"
                     + "RESULT=$HOST/apkarchy-maintenance.result\n"
-                    + "trap 'rc=$?; if [ \"$rc\" -ne 0 ]; then printf \"result=error code=%s\\n\" \"$rc\" > \"$RESULT\"; sync; fi' EXIT\n"
+                    + "trap 'rc=$?; if [ \"$rc\" -ne 0 ]; then printf \"result=error code=%s\n\" \"$rc\" > \"$RESULT\"; sync; fi' EXIT\n"
                     + "UNIT=/etc/systemd/system/apkarchy-debai-agent.service\n"
                     + "[ -f \"$UNIT\" ] || exit 20\n"
                     + "grep -Fq '/usr/local/lib/apkarchy/debai-wl-agent' \"$UNIT\" || exit 21\n"
@@ -989,7 +1014,7 @@ public final class UmlService extends Service {
                     + "! grep -q '^ConditionKernelCommandLine=' \"$UNIT\" || exit 22\n"
                     + "[ -L /etc/systemd/system/multi-user.target.wants/apkarchy-debai-agent.service ] || exit 23\n"
                     + "sync\n"
-                    + "printf 'result=ok\\n' > \"$RESULT\"\n"
+                    + "printf 'result=ok\n' > \"$RESULT\"\n"
                     + "sync\n"
                     + "echo APKARCHY_ROOTFS_PATCH_OK > /dev/console 2>/dev/null || true\n"
                     ;
@@ -1405,7 +1430,7 @@ public final class UmlService extends Service {
 
 
     private static boolean hasAgentMaintenanceResult(String result) {
-        for (String line : result.split("\\r?\\n")) {
+        for (String line : result.split("\\r?\n")) {
             if ("result=deployed".equals(line) || "result=already-current".equals(line)
                     || "result=rolled-back".equals(line) || "result=error".equals(line)) return true;
         }
@@ -1901,7 +1926,7 @@ public final class UmlService extends Service {
                     }
                 }
                 try (FileOutputStream out = new FileOutputStream(audit, true)) {
-                    out.write((line + "\\n").getBytes(StandardCharsets.UTF_8));
+                    out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
                     out.getFD().sync();
                 }
             } catch (Exception e) {
