@@ -582,11 +582,17 @@ static int setup_stop_watch(struct app *a) {
     a->inotify_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (a->inotify_fd < 0) return -1;
     char directory[512];
-    snprintf(directory, sizeof(directory), "%s", a->stop_file);
+    size_t stop_length = strnlen(a->stop_file, sizeof(a->stop_file));
+    if (!stop_length || stop_length >= sizeof(directory)) return -1;
+    memcpy(directory, a->stop_file, stop_length + 1);
     char *slash = strrchr(directory, '/');
     if (!slash) return -1;
     *slash = '\0';
-    snprintf(a->refresh_file, sizeof(a->refresh_file), "%s/apkarchy-hyprland.refresh", directory);
+    static const char refresh_suffix[] = "/apkarchy-hyprland.refresh";
+    size_t directory_length = strlen(directory);
+    if (directory_length + sizeof(refresh_suffix) > sizeof(a->refresh_file)) return -1;
+    memcpy(a->refresh_file, directory, directory_length);
+    memcpy(a->refresh_file + directory_length, refresh_suffix, sizeof(refresh_suffix));
     a->stop_watch = inotify_add_watch(a->inotify_fd, directory, IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE);
     return a->stop_watch < 0 ? -1 : 0;
 }
@@ -601,16 +607,18 @@ static void check_hostfs_requests(struct app *a) {
     while (fgets(line, sizeof(line), file)) {
         if (!strncmp(line, "format=", 7)) {
             line[strcspn(line, "\r\n")] = '\0';
-            snprintf(format, sizeof(format), "%s", line + 7);
+            size_t length = strlen(line + 7);
+            if (length < sizeof(format)) memcpy(format, line + 7, length + 1);
         } else if (!strncmp(line, "id=", 3)) {
             line[strcspn(line, "\r\n")] = '\0';
-            snprintf(id, sizeof(id), "%s", line + 3);
+            size_t length = strlen(line + 3);
+            if (length < sizeof(id)) memcpy(id, line + 3, length + 1);
         }
     }
     fclose(file);
     if (!strcmp(format, "apkarchy-hyprland-refresh-v1") && id[0] &&
             strcmp(id, a->last_refresh_id)) {
-        snprintf(a->last_refresh_id, sizeof(a->last_refresh_id), "%s", id);
+        memcpy(a->last_refresh_id, id, strlen(id) + 1);
         a->refresh_requested = 1;
     }
 }
