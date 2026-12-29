@@ -18,3 +18,12 @@ Les deux étages sont énormes : rendu logiciel ~250 ms par frame output
 (~3,4 renders/s), readback glReadPixels ~100 ms par capture (~1/s).
 Le rendu domine le temps CPU total, le readback domine par frame capturée.
 Ni streamer, ni agent, ni transport ne sont le mur.
+
+## Lot optimisation rendu 1 (CI #359, 4bc918d, 18:47 CET)
+Echelle 1 (generateur passe 1920x1080, preuve d'application), animations/
+blur/ombres coupes, LP_NUM_THREADS=4. Resultat : render_avg_ms 258-338
+(pire, surface generateur doublee), readpixels_avg_ms 89-116, capture
+0,91-0,99 fps, Hyprland 280-293 % CPU. Aucun gain : ni l'echelle, ni les
+effets, ni les threads llvmpipe ne sont la cause. Le cout est fondamental
+au rendu logiciel sous UML a cette resolution, ou dans une attente incluse
+dans la fenetre mesuree renderMonitor.
