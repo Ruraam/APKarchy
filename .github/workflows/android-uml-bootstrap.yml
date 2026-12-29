@@ -104,7 +104,7 @@ jobs:
             bash -c '\''set -u; test -n "$STREAMER"; test -n "$SHM_PREFIX"'\''
           '
           grep -Fq 'hyprctl_bin=${APKARCHY_HYPRCTL:?APKARCHY_HYPRCTL must be exported by launcher}' /tmp/hyprland-session.sh
-          grep -Fq '^fail() {' /tmp/hyprland-session.sh
+          grep -Fq 'fail() {' /tmp/hyprland-session.sh
           echo APKARCHY_SESSION_ENV_CONTRACT_OK
           echo APKARCHY_SCRIPT_SYNTAX_OK
           echo APKARCHY_SCRIPT_SYNTAX_CHECK=external-and-session
