@@ -69,6 +69,14 @@ jobs:
     steps:
       - name: Checkout APKarchy
         uses: actions/checkout@v4
+      - name: Syntax-check Hyprland first-frame scripts
+        run: |
+          set -Eeuo pipefail
+          bash -n app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          awk '/<<.APKARCHY_SESSION./ {f=1; next} /^APKARCHY_SESSION$/ {f=0} f' app/src/main/assets/debai-wl/hyprland-first-frame.sh > /tmp/hyprland-session.sh
+          test -s /tmp/hyprland-session.sh
+          bash -n /tmp/hyprland-session.sh
+          echo APKARCHY_SCRIPT_SYNTAX_OK
       - name: Download patched SHM runtime
         if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
         uses: actions/download-artifact@v4
@@ -537,7 +545,7 @@ jobs:
           check "APK file exists and is non-empty" test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
           check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          check "APK versionCode is 7" grep -Fq "versionCode='7'" package-badging.txt
+          check "APK versionCode is 8" grep -Fq "versionCode='8'" package-badging.txt
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
             printf 'ASSERTION PASS: APK signature cryptographic verification\n'
             PASS=$((PASS + 1))

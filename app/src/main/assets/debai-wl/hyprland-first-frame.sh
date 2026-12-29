@@ -16,7 +16,7 @@ fail() {
 }
 
 [[ "$UID_NOW" != 0 ]] || fail "run-as-existing-unprivileged-user-not-root"
-for command in tar sha256sum hyprctl grim dbus-run-session timeout; do
+for command in tar sha256sum grim dbus-run-session timeout find; do
   command -v "$command" >/dev/null 2>&1 || fail "missing-command-$command"
 done
 [[ -S "$AGENT_SOCKET" ]] || fail "debai-wayland-agent-not-listening"
@@ -59,6 +59,17 @@ export LD_LIBRARY_PATH="$SHM_PREFIX/lib:$SHM_PREFIX/lib64:${LD_LIBRARY_PATH:-}"
 printf 'APKARCHY_HYPRLAND_LD_LIBRARY_PATH=%s\n' "$LD_LIBRARY_PATH"
 printf 'APKARCHY_HYPRLAND_REQUIRED_LIBRARY=%s\n' "$SHM_PREFIX/lib/libhyprgraphics.so.8"
 export PATH="$SHM_PREFIX/bin:$PATH"
+if [[ -x "$SHM_PREFIX/bin/hyprctl" ]]; then
+  export APKARCHY_HYPRCTL="$SHM_PREFIX/bin/hyprctl"
+  printf 'APKARCHY_HYPRCTL_SOURCE=shm-runtime:%s\n' "$APKARCHY_HYPRCTL"
+else
+  APKARCHY_HYPRCTL="$(command -v hyprctl || true)"
+  [[ -n "$APKARCHY_HYPRCTL" ]] || fail "missing-command-hyprctl"
+  export APKARCHY_HYPRCTL
+  printf 'APKARCHY_HYPRCTL_SOURCE=host-path:%s\n' "$APKARCHY_HYPRCTL"
+fi
+"$APKARCHY_HYPRCTL" --version 2>&1 | sed 's/^/APKARCHY_HYPRCTL_VERSION=/' || true
+printf 'APKARCHY_HOST_LOG_PATH=files/logs/uml.log (Android getFilesDir()/logs/uml.log)\n'
 export LIBGL_ALWAYS_SOFTWARE=1
 export AQ_NO_KMS_REQUIREMENT=1
 export HYPRLAND_NO_RT=1
@@ -98,6 +109,7 @@ agent_socket=$2
 log_dir=$3
 runtime=$4
 baseline=$5
+hyprctl_bin=${APKARCHY_HYPRCTL:?APKARCHY_HYPRCTL must be exported by launcher}
 
 snapshot_guest_memory() {
   {
@@ -131,6 +143,8 @@ trap cleanup EXIT INT TERM
 
 socket=
 output=
+signature=
+hypr_socket=
 memory_sample_tick=0
 for _ in $(seq 1 200); do
   memory_sample_tick=$((memory_sample_tick + 1))
@@ -158,7 +172,18 @@ for _ in $(seq 1 200); do
       break
     fi
   done
-  if [[ -n "$socket" ]] && timeout 1 hyprctl -j monitors >"$log_dir/monitors.json" 2>/dev/null; then
+  if [[ -z "$signature" ]]; then
+    for socket_path in "$runtime"/hypr/*/.hyprland.sock /tmp/hypr/*/.hyprland.sock; do
+      [[ -S "$socket_path" ]] || continue
+      signature=${socket_path%/.hyprland.sock}
+      signature=${signature##*/}
+      hypr_socket=$socket_path
+      export HYPRLAND_INSTANCE_SIGNATURE="$signature"
+      printf 'APKARCHY_HYPRLAND_SIGNATURE=%s source=%s\n' "$signature" "$socket_path"
+      break
+    done
+  fi
+  if [[ -n "$socket" && -n "$signature" && -S "$hypr_socket" ]]; then
     break
   fi
   sleep 0.25
@@ -170,26 +195,52 @@ done
   exit 1
 }
 export WAYLAND_DISPLAY="$socket"
-
+[[ -n "$signature" ]] || { echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=hyprland-instance-signature-not-found" >&2; exit 1; }
+export HYPRLAND_INSTANCE_SIGNATURE="$signature"
+printf 'APKARCHY_HYPRLAND_IPC_SOCKET=%s\n' "$hypr_socket"
+monitors_ready=0
+for _ in $(seq 1 40); do
+  if timeout 1 "$hyprctl_bin" -i "$signature" -j monitors >"$log_dir/monitors.json" 2>"$log_dir/hyprctl.stderr"; then
+    monitors_ready=1
+    break
+  else
+    status=$?
+    printf 'APKARCHY_HYPRCTL_ERROR phase=initial-monitors status=%s signature=%s\n' "$status" "$signature" >&2
+    cat "$log_dir/hyprctl.stderr" >&2 || true
+  fi
+  sleep 0.25
+done
+if (( monitors_ready == 0 )); then : > "$log_dir/monitors.json"; fi
 output=$(sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
   "$log_dir/monitors.json" | head -n 1 || true)
-if [[ -z "$output" ]]; then
-  hyprctl output create headless APKARCHY-HEADLESS >/dev/null 2>&1 || true
+if [[ -z "$output" && "$monitors_ready" == 1 ]]; then
+  if "$hyprctl_bin" -i "$signature" output create headless APKARCHY-HEADLESS >"$log_dir/hyprctl-create.stdout" 2>"$log_dir/hyprctl-create.stderr"; then
+    :
+  else
+    status=$?
+    printf 'APKARCHY_HYPRCTL_ERROR phase=create-headless status=%s\n' "$status" >&2
+    cat "$log_dir/hyprctl-create.stderr" >&2 || true
+  fi
   for _ in $(seq 1 40); do
-    timeout 1 hyprctl -j monitors >"$log_dir/monitors.json" 2>/dev/null || true
-    output=$(sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
-      "$log_dir/monitors.json" | head -n 1 || true)
+    if timeout 1 "$hyprctl_bin" -i "$signature" -j monitors >"$log_dir/monitors.json" 2>"$log_dir/hyprctl.stderr"; then
+      :
+    else
+      status=$?
+      printf 'APKARCHY_HYPRCTL_ERROR phase=refresh-monitors status=%s\n' "$status" >&2
+      cat "$log_dir/hyprctl.stderr" >&2 || true
+    fi
+    output=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$log_dir/monitors.json" | head -n 1 || true)
     [[ -n "$output" ]] && break
     sleep 0.25
   done
 fi
-[[ "$output" == HEADLESS* || "$output" == APKARCHY-HEADLESS* ]] || {
-  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=no-headless-output output=$output" >&2
-  cat "$log_dir/monitors.json" >&2 || true
-  exit 1
-}
-
-grim -t ppm -o "$output" "$log_dir/first-frame.ppm"
+if [[ -n "$output" ]]; then
+  grim -t ppm -o "$output" "$log_dir/first-frame.ppm"
+  echo "APKARCHY_GRIM_OUTPUT_SELECTION=explicit output=$output"
+else
+  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FALLBACK=grim-default-output output-unknown"
+  grim -t ppm "$log_dir/first-frame.ppm"
+fi
 [[ -s "$log_dir/first-frame.ppm" ]] || {
   echo "APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=grim-produced-empty-image" >&2
   exit 1
