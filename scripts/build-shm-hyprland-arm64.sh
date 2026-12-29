@@ -4,8 +4,8 @@ set -Eeuo pipefail
 readonly AQUAMARINE_REPO=https://github.com/Ruraam/aquamarine.git
 readonly AQUAMARINE_COMMIT=886f6322db9b3f02f15e4e790ddc7616221dc5cc
 readonly HYPRLAND_REPO=https://github.com/Ruraam/Hyprland.git
-readonly HYPRLAND_COMMIT=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f
-readonly RELEASE_TAG="shm-runtime-aq-${AQUAMARINE_COMMIT:0:8}-hy-${HYPRLAND_COMMIT:0:8}-r3"
+readonly HYPRLAND_COMMIT=91efa824a02a2c14436b661642be8ad6e1613811
+readonly RELEASE_TAG="shm-runtime-aq-${AQUAMARINE_COMMIT:0:8}-hy-${HYPRLAND_COMMIT:0:8}-r4"
 readonly PREFIX=/mnt/apkarchy-hostfs/apkarchy-shm-runtime
 readonly STAGE="${RUNNER_TEMP:-/tmp}/apkarchy-shm-stage"
 readonly OUT="${APKARCHY_SHM_OUTPUT_DIR:-shm-runtime-output}"
