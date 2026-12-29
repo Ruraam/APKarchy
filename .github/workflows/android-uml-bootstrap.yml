@@ -210,6 +210,8 @@ jobs:
           install -m 0755 scripts/p4-probe-watch.sh app/src/main/assets/debai-wl/p4-probe-watch.sh
           install -m 0644 scripts/apkarchy-p4-probe-watch.service app/src/main/assets/debai-wl/apkarchy-p4-probe-watch.service
           cmp scripts/p4-probe-watch.sh app/src/main/assets/debai-wl/p4-probe-watch.sh
+          grep -Fq 'apkarchy-wayland-frame-streamer' scripts/p4-probe-watch.sh
+          ! grep -Fq 'apkarchy-wayland-image-forwarder' scripts/p4-probe-watch.sh
           cmp scripts/apkarchy-p4-probe-watch.service app/src/main/assets/debai-wl/apkarchy-p4-probe-watch.service
           unzip -p "$APK" lib/arm64-v8a/libdebaivhost.so > app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
           for asset in debai-wl-agent wayland-probe wayland-image-forwarder g2-keymap.xkb agent.manifest; do
@@ -609,7 +611,7 @@ jobs:
           check "APK file exists and is non-empty" test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
           check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          check "APK versionCode is 12" grep -Fq "versionCode='12'" package-badging.txt
+          check "APK versionCode is 13" grep -Fq "versionCode='13'" package-badging.txt
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
             printf 'ASSERTION PASS: APK signature cryptographic verification\n'
             PASS=$((PASS + 1))
