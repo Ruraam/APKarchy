@@ -27,3 +27,15 @@ blur/ombres coupes, LP_NUM_THREADS=4. Resultat : render_avg_ms 258-338
 effets, ni les threads llvmpipe ne sont la cause. Le cout est fondamental
 au rendu logiciel sous UML a cette resolution, ou dans une attente incluse
 dans la fenetre mesuree renderMonitor.
+
+## Sous-étages r5 (2026-12-29 20:53, Hyprland df8952b, CI #362)
+PERF2 sous charge : prepare_damage 1,4-3,6 ms, windows 0,08-0,16 ms,
+layers_cursor 0,13-0,27 ms, commit_present 243-356 ms (~99 % du rendu).
+Render avg 245-359 ms, readpixels 76-119 ms, capture 0,72-1,20 fps,
+Hyprland 256-286 % CPU, streamer 2-3,6 %, drops 0, slots 0/2.
+Générateur 1920x1080 attempted 3488 committed 550 missed 3050, 60,001 s.
+Verdict : composition clients quasi gratuite, tout part dans
+commit/présentation llvmpipe (flush/finish + copie framebuffer SHM).
+GL_RENDERER non présent dans le journal transmis.
+Suite : cap GPU Xclipse T0-T4 (étude docs/audits-muse@4e58902),
+llvmpipe repli tout matériel, optimisation logicielle revue plus tard.
