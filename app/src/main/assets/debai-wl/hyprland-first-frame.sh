@@ -191,10 +191,16 @@ for _ in $(seq 1 200); do
       fi
     fi
   fi
-  if [[ -n "$socket" && -n "$signature" && -S "$hypr_socket" ]]; then
-    break
+  # The journal can announce the instance before Hyprland creates its IPC
+  # endpoint. Keep waiting for the real socket instead of treating the
+  # signature alone as readiness.
+  if [[ -n "$signature" && ! -S "$hypr_socket" ]]; then
+    candidate="$runtime/hypr/$signature/.socket.sock"
+    if [[ -S "$candidate" ]]; then
+      hypr_socket=$candidate
+    fi
   fi
-  if [[ -n "$socket" && -n "$signature" ]]; then
+  if [[ -n "$socket" && -n "$signature" && -S "$hypr_socket" ]]; then
     break
   fi
   sleep 0.25
@@ -210,16 +216,19 @@ if [[ -z "$socket" ]]; then
   exit 1
 fi
 export WAYLAND_DISPLAY="$socket"
-if [[ -n "$signature" ]]; then
+if [[ -n "$signature" && -S "$hypr_socket" ]]; then
   export HYPRLAND_INSTANCE_SIGNATURE="$signature"
-  printf 'APKARCHY_HYPRLAND_IPC_SOCKET=%s\n' "${hypr_socket:-not-found}"
+  printf 'APKARCHY_HYPRLAND_IPC_SOCKET=%s\n' "$hypr_socket"
 else
   unset HYPRLAND_INSTANCE_SIGNATURE || true
-  printf 'APKARCHY_HYPRLAND_SIGNATURE_UNAVAILABLE=1 source=socket-and-log-discovery-exhausted; IPC=skipped\n'
+  signature=
+  hypr_socket=
+  echo "APKARCHY_HYPRLAND_IPC_TIMEOUT=1 waited_for=$runtime/hypr/<signature>/.socket.sock"
   echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_BEGIN path=$runtime/hypr/"
   ls -la "$runtime/hypr/" || true
   find "$runtime/hypr/" -maxdepth 3 -printf '%y %p\n' || true
   echo "APKARCHY_HYPRLAND_RUNTIME_HYPR_LISTING_END"
+  echo "APKARCHY_HYPRLAND_FIRST_FRAME_FALLBACK=grim-after-ipc-timeout"
 fi
 monitors_ready=0
 if [[ -n "$signature" && -S "$hypr_socket" ]]; then
