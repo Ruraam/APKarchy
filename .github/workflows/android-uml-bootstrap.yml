@@ -91,6 +91,7 @@ jobs:
           bash -n /tmp/hyprland-session.sh
           # Assert the real launcher declarations survive the child-shell boundary.
           awk '
+            /^readonly HOSTFS=/ { print; next }
             /^readonly SHM_PREFIX=/ { print; next }
             /^readonly STREAMER=/ { print; next }
             /^export SHM_PREFIX$/ { print; next }
@@ -101,8 +102,10 @@ jobs:
           bash -c '
             set -Eeuo pipefail
             source /tmp/hyprland-launcher-env.sh
-            bash -c '\''set -u; test -n "$STREAMER"; test -n "$SHM_PREFIX"'\''
+            export APKARCHY_HYPRCTL=/tmp/apkarchy-test-hyprctl
+            bash -c '\''set -u; test -n "$STREAMER"; test -n "$SHM_PREFIX"; test -n "$APKARCHY_HYPRCTL"'\''
           '
+          grep -Fq 'export APKARCHY_HYPRCTL' app/src/main/assets/debai-wl/hyprland-first-frame.sh
           grep -Fq 'hyprctl_bin=${APKARCHY_HYPRCTL:?APKARCHY_HYPRCTL must be exported by launcher}' /tmp/hyprland-session.sh
           grep -Fq 'fail() {' /tmp/hyprland-session.sh
           echo APKARCHY_SESSION_ENV_CONTRACT_OK
