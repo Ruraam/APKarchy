@@ -28,7 +28,7 @@ ldd "$OUT/apkarchy-fps-damage-generator" > "$OUT/apkarchy-fps-damage-generator-l
 grep -Fq 'libwayland-client.so' "$OUT/apkarchy-wayland-frame-streamer-ldd.txt"
 grep -Fq 'libwayland-client.so' "$OUT/apkarchy-fps-damage-generator-ldd.txt"
 grep -Fq 'wl_surface_damage(g->surface, 0, 0, (int32_t)g->width, (int32_t)g->height)' "$ROOT/scripts/wayland-fps-damage-generator.c"
-grep -Fq 'target_fps=60' "$ROOT/scripts/wayland-fps-damage-generator.c"
+grep -Fq 'unsigned target_fps = 60;' "$ROOT/scripts/wayland-fps-damage-generator.c"
 SELF_TEST_OUTPUT="$("$OUT/apkarchy-wayland-frame-streamer" --self-test)"
 printf '%s\n' "$SELF_TEST_OUTPUT"
 grep -Fq 'shm_storage=xdg-runtime-dir' <<< "$SELF_TEST_OUTPUT"
