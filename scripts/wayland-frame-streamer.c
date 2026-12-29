@@ -674,7 +674,8 @@ static int setup_agent(struct app *a, const char *socket_path) {
     if (wl_display_roundtrip(a->agent_display) < 0) return -1;
     if (!a->agent_shm || !a->compositor) return -1;
     a->surface = wl_compositor_create_surface(a->compositor);
-    return a->surface ? 0 : -1;
+    if (!a->surface) return -1;
+    return wl_display_roundtrip(a->agent_display);
 }
 
 static int setup_stop_watch(struct app *a) {
