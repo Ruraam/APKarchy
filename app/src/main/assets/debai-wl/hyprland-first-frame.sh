@@ -53,6 +53,7 @@ else
 fi
 printf 'APKARCHY_HOST_LOG_PATH=files/logs/uml.log (Android getFilesDir()/logs/uml.log)\n'
 export LIBGL_ALWAYS_SOFTWARE=1
+export LP_NUM_THREADS=4
 export AQ_NO_KMS_REQUIREMENT=1
 export HYPRLAND_NO_RT=1
 export HYPRLAND_NO_SD_NOTIFY=1
@@ -72,6 +73,12 @@ require("default.hypr.looknfeel")
 require("default.hypr.software-rendering")
 -- Diagnostic r4: Hyprland disables file logs by default; PERF lines need them.
 hl.config({ debug = { disable_logs = false, enable_stdout_logs = true } })
+-- Optimisation rendu lot 1 (mesure PERF 2026-12-29 : render 214-318 ms)
+hl.monitor({ output = "APKARCHY-HEADLESS", mode = "1920x1080@60", position = "0x0", scale = "1" })
+hl.config({
+  animations = { enabled = false },
+  decoration = { blur = { enabled = false }, shadow = { enabled = false } },
+})
 LUA
 
 readonly SOCKET_BASELINE="$LOG_DIR/wayland-sockets-before.txt"
