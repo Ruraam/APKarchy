@@ -49,6 +49,8 @@ public final class UmlService extends Service {
     public static final String ACTION_ROLLBACK_AGENT = "dev.ruraam.apkarchy.action.ROLLBACK_AGENT";
     public static final String ACTION_INSTALL_P4_PROBE_SUPPORT = "dev.ruraam.apkarchy.action.INSTALL_P4_PROBE_SUPPORT";
     public static final String ACTION_ROLLBACK_P4_PROBE_SUPPORT = "dev.ruraam.apkarchy.action.ROLLBACK_P4_PROBE_SUPPORT";
+    public static final String ACTION_INSTALL_HYPRLAND_WATCHER = "dev.ruraam.apkarchy.action.INSTALL_HYPRLAND_WATCHER";
+    private static final long REQUIRED_ROOTFS_BYTES = 19793969152L;
     static final String PREFS = "uml-runtime";
     private static final String TAG = "APKarchy-UML";
     static final long AGENT_MAINTENANCE_TIMEOUT_SECONDS = 240L;
@@ -203,6 +205,26 @@ public final class UmlService extends Service {
                 + " guest_slots_in_flight=" + p4Metrics.guestSlotsInFlight());
         p4Metrics.finishCampaign();
         logPresentation(p4Metrics.snapshot("campaign-end-error"));
+    }
+
+    /** Queues a validated request for the root-owned watcher to launch Hyprland as alarm (UID 1000). */
+    public String requestHyprlandLaunch() {
+        Process active = process;
+        if (active == null || !active.isAlive()) throw new IllegalStateException("Start the UML guest first");
+        File hostfs = new File(new File(getFilesDir(), "uml-runtime"), "hostfs");
+        if (!new File(hostfs, "apkarchy-hyprland-service-ready").isFile()) throw new IllegalStateException("Hyprland watcher is not installed");
+        File request = new File(hostfs, "apkarchy-hyprland.request");
+        File running = new File(hostfs, "apkarchy-hyprland.running");
+        if (request.exists() || running.exists()) throw new IllegalStateException("A Hyprland request is already pending");
+        String id = "hyprland-" + activeGuestSessionEpoch + "-" + SystemClock.elapsedRealtime();
+        File temporary = new File(hostfs, request.getName() + ".tmp");
+        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+            output.write(("format=apkarchy-hyprland-launch-v1\nid=" + id + "\n").getBytes(StandardCharsets.UTF_8));
+            output.getFD().sync();
+        } catch (IOException e) { throw new IllegalStateException("Cannot prepare Hyprland request", e); }
+        if (!temporary.renameTo(request)) { temporary.delete(); throw new IllegalStateException("Cannot atomically publish Hyprland request"); }
+        appendLogLine(logFile(), "APKARCHY_HYPRLAND_LAUNCH_REQUESTED id=" + id + " requested_uid=1000");
+        return id;
     }
 
     public String requestP4Probe(int frames) {
@@ -492,9 +514,10 @@ public final class UmlService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_INSTALL_P4_PROBE_SUPPORT.equals(action)
-                || ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)) {
+                || ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)
+                || ACTION_INSTALL_HYPRLAND_WATCHER.equals(action)) {
             Process current = process;
-            if (!BuildConfig.DEBUG || agentMaintenancePending || guestStartPending
+            if (agentMaintenancePending || guestStartPending
                     || (current != null && current.isAlive())) {
                 appendLogLine(logFile(), "APKARCHY_P4_PROBE_MAINTENANCE_REFUSED=guest-or-maintenance-active");
                 return START_NOT_STICKY;
@@ -685,7 +708,7 @@ public final class UmlService extends Service {
             if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
                 stageWaylandProbe(command.hostfsDir, log);
                 stageHyprlandFirstFrame(command.hostfsDir, log);
-                if (BuildConfig.DEBUG) stageP4ProbeSupport(command.hostfsDir, log);
+                stageP4ProbeSupport(command.hostfsDir, log);
             }
 
             StringBuilder prelude = new StringBuilder();
@@ -1040,7 +1063,7 @@ public final class UmlService extends Service {
         Thread reader = null;
         boolean completed = false;
         try {
-            if (!BuildConfig.DEBUG) throw new IllegalStateException("P4 probe support is debug-only");
+            // Shared watcher deployment: Hyprland is production-visible; P4 requests remain debug-gated.
             appendSessionHeader(log);
             appendLogLine(log, "APKARCHY_P4_PROBE_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "install"));
             File guest = new File(new File(getFilesDir(), "guest"), "rootfs.btrfs");
@@ -1050,6 +1073,7 @@ public final class UmlService extends Service {
                 throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed");
             }
             long rootfsBytesBefore = guest.length();
+            if (rootfsBytesBefore != REQUIRED_ROOTFS_BYTES) throw new IllegalStateException("Rootfs size guard mismatch: expected " + REQUIRED_ROOTFS_BYTES + " got " + rootfsBytesBefore);
             String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
                     .trim().toLowerCase(Locale.US);
             if (!expected.equals(installed)) throw new IllegalStateException("Rootfs release marker mismatch");
@@ -1710,9 +1734,8 @@ public final class UmlService extends Service {
             }
             output.getFD().sync();
         }
-        if (!probe.setExecutable(true, false)) {
-            throw new IOException("Cannot mark staged Wayland probe executable: " + probe);
-        }
+        setHostfsMode(probe, true);
+        setHostfsDirectoryMode(hostfsDir);
         appendLogLine(log, "APKARCHY_WL_PROBE_STAGED=1 path=/mnt/apkarchy-hostfs/apkarchy-wayland-probe bytes="
                 + probe.length());
     }
@@ -1726,6 +1749,7 @@ public final class UmlService extends Service {
                 new File(hostfsDir, "apkarchy-shm-runtime.tar.gz"), false);
         stageAsset("debai-wl/shm-runtime.manifest",
                 new File(hostfsDir, "apkarchy-shm-runtime.manifest"), false);
+        setHostfsDirectoryMode(hostfsDir);
         appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
                 + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
                 + " runtime=/mnt/apkarchy-hostfs/apkarchy-shm-runtime"
@@ -1736,6 +1760,7 @@ public final class UmlService extends Service {
         stageAsset("debai-wl/p4-probe-watch.sh", new File(hostfsDir, "apkarchy-p4-probe-watch.sh"), true);
         stageAsset("debai-wl/apkarchy-p4-probe-watch.service",
                 new File(hostfsDir, "apkarchy-p4-probe-watch.service"), false);
+        setHostfsDirectoryMode(hostfsDir);
         appendLogLine(log, "APKARCHY_P4_PROBE_SUPPORT_STAGED=1 debug_only=true"
                 + " deployment=maintenance-required watcher=apkarchy-p4-probe-watch.service");
     }
@@ -1748,9 +1773,18 @@ public final class UmlService extends Service {
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             output.getFD().sync();
         }
-        if (executable && !destination.setExecutable(true, false)) {
-            throw new IOException("Cannot mark staged asset executable: " + destination);
-        }
+        setHostfsMode(destination, executable);
+    }
+
+    private static void setHostfsMode(File file, boolean executable) throws IOException {
+        if (!file.setReadable(true, false) || !file.setWritable(true, false) || !file.setExecutable(executable, false))
+            throw new IOException("Cannot set HostFS mode " + (executable ? "0755" : "0644") + ": " + file);
+    }
+
+    private static void setHostfsDirectoryMode(File directory) throws IOException {
+        if (!directory.setReadable(true, false) || !directory.setWritable(true, false) || !directory.setExecutable(true, false))
+            throw new IOException("Cannot set HostFS directory mode 0755: " + directory);
+    }
     }
 
     private static void resetHostfs(File runtimeDir) throws IOException {
@@ -1760,6 +1794,7 @@ public final class UmlService extends Service {
             deleteRecursively(hostfs);
         }
         makeDirectory(hostfs);
+        setHostfsDirectoryMode(hostfs);
         String[] entries = hostfs.list();
         if (entries == null || entries.length != 0) {
             throw new IllegalStateException("UML hostfs directory must be empty: " + hostfs);

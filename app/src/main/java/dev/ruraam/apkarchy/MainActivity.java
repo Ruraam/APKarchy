@@ -102,6 +102,30 @@ public final class MainActivity extends Activity {
         title.setTextSize(22);
         root.addView(title);
 
+        Button installHyprlandWatcher = new Button(this);
+        installHyprlandWatcher.setText("Installer le watcher Hyprland");
+        installHyprlandWatcher.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Maintenance du watcher Hyprland")
+                .setMessage("Installe le watcher dans le rootfs existant via le canal K5 de maintenance, avec sauvegarde et retour arrière. Le système invité doit être arrêté. Cette action est distincte du lancement de Hyprland.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Installer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_INSTALL_HYPRLAND_WATCHER);
+                    startForegroundService(intent); followTail = true; refresh();
+                }).show());
+        root.addView(installHyprlandWatcher);
+
+        Button launchHyprland = new Button(this);
+        launchHyprland.setText("Lancer Hyprland");
+        launchHyprland.setOnClickListener(v -> {
+            if (umlService == null) { Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show(); return; }
+            try {
+                String request = umlService.requestHyprlandLaunch();
+                Toast.makeText(this, "Demande Hyprland " + request + " envoyée", Toast.LENGTH_LONG).show();
+                followTail = true; refresh();
+            } catch (RuntimeException e) { Toast.makeText(this, "Hyprland : " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+        });
+        root.addView(launchHyprland);
+
         graphicsSurface = new SurfaceView(this);
         graphicsSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
         graphicsSurface.getHolder().addCallback(surfaceCallback);

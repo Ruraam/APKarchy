@@ -387,8 +387,9 @@ jobs:
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-probe scripts/wayland-probe.c
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-image-forwarder scripts/wayland-image-forwarder.c
           install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
-          install -m 755 scripts/p4-probe-watch.sh app/src/debug/assets/debai-wl/p4-probe-watch.sh
-          install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/debug/assets/debai-wl/apkarchy-p4-probe-watch.service
+          install -m 755 scripts/p4-probe-watch.sh app/src/main/assets/debai-wl/p4-probe-watch.sh
+          install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/main/assets/debai-wl/apkarchy-p4-probe-watch.service
+          bash -n app/src/main/assets/debai-wl/p4-probe-watch.sh
           bash -n app/src/main/assets/debai-wl/hyprland-first-frame.sh
           bash -n scripts/test-wayland-probe.sh
           # Generate provenance from the exact pinned source and the binary just built.
@@ -546,7 +547,7 @@ jobs:
           check "APK file exists and is non-empty" test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
           check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          check "APK versionCode is 10" grep -Fq "versionCode='10'" package-badging.txt
+          check "APK versionCode is 11" grep -Fq "versionCode='11'" package-badging.txt
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
             printf 'ASSERTION PASS: APK signature cryptographic verification\n'
             PASS=$((PASS + 1))
