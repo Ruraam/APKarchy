@@ -154,8 +154,8 @@ jobs:
           install -m 0644 shm-runtime-output/apkarchy-shm-runtime.tar.gz app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz
           install -m 0644 shm-runtime-output/shm-runtime.manifest app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' app/src/main/assets/debai-wl/shm-runtime.manifest
-          grep -Fq 'hyprland_commit=c94ca9b5d596b00e1d30559a7ec8c8c069fc4b7f' app/src/main/assets/debai-wl/shm-runtime.manifest
-          grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-c94ca9b5-r3' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fq 'hyprland_commit=91efa824a02a2c14436b661642be8ad6e1613811' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-91efa824-r4' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' app/src/main/assets/debai-wl/shm-runtime.manifest
           grep -Fq 'memfd_create=absent' app/src/main/assets/debai-wl/shm-runtime.manifest
@@ -768,7 +768,7 @@ jobs:
             check "SHM archive contains HostFS Hyprland binary" grep -Fxq 'apkarchy-shm-runtime/bin/Hyprland' "$VERIFY_DIR/shm/archive-entries.txt"
             check "SHM archive contains Aquamarine shared library" grep -Eq '^apkarchy-shm-runtime/lib/libaquamarine\.so' "$VERIFY_DIR/shm/archive-entries.txt"
             check "SHM archive contains Hyprland dependency libhyprgraphics.so.8" grep -Fxq 'apkarchy-shm-runtime/lib/libhyprgraphics.so.8' "$VERIFY_DIR/shm/archive-entries.txt"
-            check "SHM manifest pins dependency-closure release" grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-c94ca9b5-r3' "$VERIFY_DIR/shm/manifest"
+            check "SHM manifest pins dependency-closure release" grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-91efa824-r4' "$VERIFY_DIR/shm/manifest"
             check "SHM manifest declares bundled Hyprland dependency closure" grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' "$VERIFY_DIR/shm/manifest"
           fi
           check_apk_entry "P4 probe watcher is packaged" 'assets/debai-wl/p4-probe-watch.sh'
