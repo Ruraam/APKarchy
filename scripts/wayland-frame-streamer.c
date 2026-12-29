@@ -756,10 +756,13 @@ static int read_measurement_request(struct app *a, unsigned *cap_out, unsigned *
     unsigned cap = 0, duration = 0;
     while (fgets(line, sizeof(line), file)) {
         line[strcspn(line, "\r\n")] = '\0';
-        if (!strncmp(line, "format=", 7))
-            snprintf(format, sizeof(format), "%s", line + 7);
-        else if (!strncmp(line, "id=", 3))
-            snprintf(id, sizeof(id), "%s", line + 3);
+        if (!strncmp(line, "format=", 7)) {
+            size_t length = strlen(line + 7);
+            if (length < sizeof(format)) memcpy(format, line + 7, length + 1);
+        } else if (!strncmp(line, "id=", 3)) {
+            size_t length = strlen(line + 3);
+            if (length < sizeof(id)) memcpy(id, line + 3, length + 1);
+        }
         else if (!strncmp(line, "fps_cap=", 8))
             cap = (unsigned)strtoul(line + 8, NULL, 10);
         else if (!strncmp(line, "duration_seconds=", 17))
