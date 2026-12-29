@@ -75,7 +75,7 @@ struct app {
     uint8_t *latest;
     int latest_pending;
     uint64_t latest_sequence;
-    uint64_t capture_count, present_count, drops;
+    uint64_t capture_count, present_count, drops, releases_total;
     uint64_t interval_capture, interval_present;
     uint64_t damage_events;
     unsigned fps_cap;
@@ -226,6 +226,7 @@ static void present_buffer_release(void *data, struct wl_buffer *buffer) {
     (void)buffer;
     struct present_slot *slot = data;
     slot->busy = 0;
+    slot->app->releases_total++;
 }
 static const struct wl_buffer_listener present_buffer_listener = {
     .release = present_buffer_release
@@ -290,6 +291,24 @@ static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
     .linux_dmabuf = frame_linux_dmabuf, .buffer_done = frame_buffer_done
 };
 
+static int flush_and_roundtrip(struct wl_display *display, const char *label) {
+    int flush_result = wl_display_flush(display);
+    if (flush_result < 0 && errno != EAGAIN) {
+        int saved_errno = errno;
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=%s-flush errno=%d\n", label, saved_errno);
+        errno = saved_errno;
+        return -1;
+    }
+    if (wl_display_roundtrip(display) < 0) {
+        int saved_errno = errno;
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=%s-roundtrip errno=%d\n", label, saved_errno);
+        errno = saved_errno;
+        return -1;
+    }
+    fprintf(stderr, "APKARCHY_FRAME_STREAM_SHM_POOL_READY pool=%s\n", label);
+    return 0;
+}
+
 static int make_capture_buffer(struct app *a, int *system_errno_out) {
     size_t bytes = (size_t)a->source_stride * a->height;
     int fd = -1;
@@ -305,13 +324,21 @@ static int make_capture_buffer(struct app *a, int *system_errno_out) {
             (int)a->source_stride, a->source_format);
     wl_shm_pool_destroy(pool);
     if (!a->capture_buffer) { munmap(mapping, bytes); close(fd); return -1; }
+    wl_buffer_add_listener(a->capture_buffer, &capture_buffer_listener, a);
+    if (flush_and_roundtrip(a->capture_display, "capture-shm-pool") < 0) {
+        int saved_errno = errno;
+        wl_buffer_destroy(a->capture_buffer);
+        a->capture_buffer = NULL;
+        munmap(mapping, bytes);
+        close(fd);
+        errno = saved_errno;
+        *system_errno_out = saved_errno;
+        return -1;
+    }
     a->capture_mapping = mapping;
     a->capture_mapping_size = bytes;
-    a->capture_fd = fd;
-    wl_buffer_add_listener(a->capture_buffer, &capture_buffer_listener, a);
-    wl_display_flush(a->capture_display);
-    close(a->capture_fd);
     a->capture_fd = -1;
+    close(fd);
     return 0;
 }
 
@@ -332,7 +359,8 @@ static int make_agent_buffers(struct app *a) {
         if (!slot->buffer) return -1;
         wl_buffer_add_listener(slot->buffer, &present_buffer_listener, slot);
     }
-    wl_display_flush(a->agent_display);
+    if (flush_and_roundtrip(a->agent_display, "agent-shm-pool") < 0)
+        return -1;
     close(a->agent_fd);
     a->agent_fd = -1;
     a->latest = malloc(one);
@@ -392,6 +420,13 @@ static int free_present_slot(struct app *a) {
     return -1;
 }
 
+static unsigned occupied_present_slots(const struct app *a) {
+    unsigned occupied = 0;
+    for (int i = 0; i < OUTPUT_BUFFER_COUNT; i++)
+        if (a->present[i].busy) occupied++;
+    return occupied;
+}
+
 static void copy_to_latest(struct app *a) {
     const uint8_t *src = a->capture_mapping;
     size_t dst_stride = (size_t)a->width * 4u;
@@ -431,7 +466,13 @@ static void present_latest(struct app *a, int64_t now) {
     a->present_count++;
     a->interval_present++;
     a->next_present_ns = now + frame_interval_ns(a);
-    wl_display_flush(a->agent_display);
+    int flush_result = wl_display_flush(a->agent_display);
+    if (flush_result < 0 && errno != EAGAIN) {
+        int saved_errno = errno;
+        fprintf(stderr, "APKARCHY_FRAME_STREAM_FAIL reason=present-flush errno=%d\n", saved_errno);
+        a->fatal = 1;
+        errno = saved_errno;
+    }
 }
 
 static void accept_capture(struct app *a) {
@@ -499,11 +540,12 @@ static void emit_metrics(struct app *a, int64_t *last_sample,
         *self_wall_previous = now;
     }
     double hypr_cpu = process_cpu_percent(a->hyprland_pid, hypr_ticks, hypr_wall, now);
-    fprintf(stderr, "APKARCHY_FRAME_STREAM_METRICS interval_s=%.2f capture_fps=%.2f present_fps=%.2f forwarder_cpu_pct=%.2f hyprland_cpu_pct=%.2f drops_total=%llu capture_total=%llu present_total=%llu damage_events=%llu frame_bytes=%zu cap_fps=%u\n",
+    fprintf(stderr, "APKARCHY_FRAME_STREAM_METRICS interval_s=%.2f capture_fps=%.2f present_fps=%.2f forwarder_cpu_pct=%.2f hyprland_cpu_pct=%.2f drops_total=%llu capture_total=%llu present_total=%llu releases_total=%llu slots_occupied=%u/%u damage_events=%llu frame_bytes=%zu cap_fps=%u\n",
             seconds, capture_fps, present_fps, self_cpu, hypr_cpu,
             (unsigned long long)a->drops, (unsigned long long)a->capture_count,
-            (unsigned long long)a->present_count, (unsigned long long)a->damage_events,
-            a->frame_bytes, a->fps_cap);
+            (unsigned long long)a->present_count, (unsigned long long)a->releases_total,
+            occupied_present_slots(a), OUTPUT_BUFFER_COUNT,
+            (unsigned long long)a->damage_events, a->frame_bytes, a->fps_cap);
     *last_sample = now;
     *last_capture = a->capture_count;
     *last_present = a->present_count;
@@ -555,8 +597,14 @@ static int dispatch_pair(struct app *a, int timeout_ms) {
     if (fds[1].revents & POLLIN) {
         if (wl_display_read_events(a->agent_display) < 0) return -1;
     } else wl_display_cancel_read(a->agent_display);
-    if (fds[0].revents & POLLOUT) wl_display_flush(a->capture_display);
-    if (fds[1].revents & POLLOUT) wl_display_flush(a->agent_display);
+    if (fds[0].revents & POLLOUT) {
+        int flush_result = wl_display_flush(a->capture_display);
+        if (flush_result < 0 && errno != EAGAIN) return -1;
+    }
+    if (fds[1].revents & POLLOUT) {
+        int flush_result = wl_display_flush(a->agent_display);
+        if (flush_result < 0 && errno != EAGAIN) return -1;
+    }
     if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL) ||
             fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
     if (fds[2].revents & POLLIN) {
@@ -837,11 +885,12 @@ int main(int argc, char **argv) {
     }
     double total_seconds = (double)(monotonic_ns() - stream_started) / 1000000000.0;
     if (total_seconds < 0.001) total_seconds = 0.001;
-    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOPPED reason=%s elapsed_s=%.2f capture_fps=%.2f present_fps=%.2f captures=%llu presents=%llu drops=%llu\n",
+    fprintf(stderr, "APKARCHY_FRAME_STREAM_STOPPED reason=%s elapsed_s=%.2f capture_fps=%.2f present_fps=%.2f captures=%llu presents=%llu drops=%llu releases_total=%llu slots_occupied=%u/%u\n",
             a.fatal ? "error" : "ui-request-or-signal", total_seconds,
             (double)a.capture_count / total_seconds, (double)a.present_count / total_seconds,
             (unsigned long long)a.capture_count, (unsigned long long)a.present_count,
-            (unsigned long long)a.drops);
+            (unsigned long long)a.drops, (unsigned long long)a.releases_total,
+            occupied_present_slots(&a), OUTPUT_BUFFER_COUNT);
     if (a.frame) zwlr_screencopy_frame_v1_destroy(a.frame);
     if (a.capture_buffer) wl_buffer_destroy(a.capture_buffer);
     if (a.surface) wl_surface_destroy(a.surface);
