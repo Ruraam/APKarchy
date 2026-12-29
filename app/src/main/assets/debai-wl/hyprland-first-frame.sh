@@ -91,7 +91,7 @@ printf 'APKARCHY_HYPRLAND_ROOTFS_MUTATION=none\n'
 # Run the compositor in its own D-Bus session. The only output is headless;
 # grim captures that output as PPM and the bridge submits one wl_shm frame to
 # the already-qualified DebAI Wayland endpoint. No memfd or rootfs install.
-dbus-run-session -- bash -c '
+cat > "$LOG_DIR/hyprland-session.sh" <<'APKARCHY_SESSION'
 set -Eeuo pipefail
 hostfs=$1
 agent_socket=$2
@@ -199,4 +199,6 @@ grim -t ppm -o "$output" "$log_dir/first-frame.ppm"
 echo "APKARCHY_HYPRLAND_FIRST_FRAME_PASS output=$output socket=$socket image=$log_dir/first-frame.ppm"
 echo "Hyprland reste actif. Ctrl+C dans cette console arrête la session."
 wait "$hypr_pid"
-' apkarchy-hyprland "$HOSTFS" "$AGENT_SOCKET" "$LOG_DIR" "$XDG_RUNTIME_DIR" "$SOCKET_BASELINE"
+APKARCHY_SESSION
+chmod 0700 "$LOG_DIR/hyprland-session.sh"
+dbus-run-session -- bash "$LOG_DIR/hyprland-session.sh" "$HOSTFS" "$AGENT_SOCKET" "$LOG_DIR" "$XDG_RUNTIME_DIR" "$SOCKET_BASELINE"
