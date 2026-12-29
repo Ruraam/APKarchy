@@ -2,7 +2,8 @@
 
 Date : 2026-12-29  
 Base de travail : `work/shm-first-frame-integration-2026-12-28` à `478b54b` (APK v11).  
-Cible : APK v12 / `versionCode=12`.
+Cible : APK v12 / `versionCode=12`.  
+Commit d'implémentation : `a96a326b6a5f357f672a891542c492ff3d258e7a`.
 
 ## Protocole retenu et preuve
 
