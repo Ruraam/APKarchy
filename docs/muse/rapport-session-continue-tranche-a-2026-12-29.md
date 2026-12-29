@@ -3,7 +3,7 @@
 Date : 2026-12-29  
 Base de travail : `work/shm-first-frame-integration-2026-12-28` à `478b54b` (APK v11).  
 Cible : APK v12 / `versionCode=12`.  
-Commit d'implémentation : `a96a326b6a5f357f672a891542c492ff3d258e7a`.
+Commit de l'implémentation : `a96a326b6a5f357f672a891542c492ff3d258e7a`.\nCorrectif HostFS final : `f7c6e4e4920113a4d8a028015da644fd86317525`.
 
 ## Protocole retenu et preuve
 
@@ -35,7 +35,7 @@ Le flux normal réarme `copy_with_damage` après chaque frame : il attend le pro
 ## Arrêt, reprise et relance
 
 - Le bouton « Arrêter Hyprland » publie `apkarchy-hyprland.stop` par renommage atomique.
-- inotify réveille le streamer ; le script de session termine Hyprland proprement via son trap. Le guest UML reste actif.
+- inotify peut réveiller le streamer immédiatement ; le contrôle HostFS à 250 ms couvre aussi les modifications Android non propagées. Le script de session termine Hyprland proprement via son trap. Le guest UML reste actif.
 - À la prochaine demande de lancement, l'UI efface les demandes stop/refresh périmées.
 - Le watcher vérifie le marqueur SHA-256 du runtime r3 dans `/var/tmp/apkarchy-hyprland` et réutilise le runtime si le manifeste et le hash correspondent ; aucune ré-extraction en cas de relance valide.
 
