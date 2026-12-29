@@ -265,7 +265,15 @@ static int setup(struct generator *g, const char *socket_path, const char *outpu
     if (!g->registry) return -1;
     wl_registry_add_listener(g->registry, &registry_listener, g);
     if (wl_display_roundtrip(g->display) < 0) return -1;
-    if (!g->compositor || !g->shm || !g->wm_base || !g->xrgb_supported) { errno = ENOTSUP; return -1; }
+    /* wl_shm.format events are emitted after the bind, so they only
+     * arrive on the following roundtrip. */
+    if (wl_display_roundtrip(g->display) < 0) return -1;
+    if (!g->compositor || !g->shm || !g->wm_base || !g->xrgb_supported) {
+        fprintf(stderr, "APKARCHY_FPS_DAMAGE_MISSING compositor=%d shm=%d wm_base=%d xrgb8888=%d\n",
+                !!g->compositor, !!g->shm, !!g->wm_base, !!g->xrgb_supported);
+        errno = ENOTSUP;
+        return -1;
+    }
     g->output = find_output(g, output_name);
     if (!g->output || !g->output->proxy) { errno = ENODEV; return -1; }
 
