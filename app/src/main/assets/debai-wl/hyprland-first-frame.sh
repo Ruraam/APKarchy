@@ -252,6 +252,11 @@ fi
   echo "APKARCHY_FRAME_STREAM_FAIL reason=headless-output-not-found" >&2
   exit 1
 }
+# Diagnostic r4: PERF lines go to the Hyprland instance log, mirror them to
+# the HostFS journal so they are visible in the copied log.
+if [[ -n "$signature" ]]; then
+  ( tail -n +1 -F "$runtime/hypr/$signature/hyprland.log" 2>/dev/null | grep --line-buffered 'APKARCHY_HYPR_PERF' ) &
+fi
 echo "APKARCHY_FRAME_STREAM_OUTPUT_SELECTION=explicit output=$output"
 "$STREAMER" --hyprland-socket "$socket" --agent-socket "$agent_socket" \
   --output "$output" --stop-file "$hostfs/apkarchy-hyprland.stop" \
