@@ -33,12 +33,18 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
         private final SlotReleaser releaser;
         private final AtomicBoolean released = new AtomicBoolean();
 
+        private final P4MetricsCollector metrics;
+        private final Runnable onClosed;
+
         private Frame(DebaiSlotLayout.Frame layout, long frameSequence,
-                      DebaiMemoryMap.Lease lease, SlotReleaser releaser) {
+                      DebaiMemoryMap.Lease lease, SlotReleaser releaser,
+                      P4MetricsCollector metrics, Runnable onClosed) {
             this.layout = layout;
             this.frameSequence = frameSequence;
             this.lease = lease;
             this.releaser = releaser;
+            this.metrics = metrics;
+            this.onClosed = onClosed;
         }
 
         ParcelFileDescriptor duplicateDescriptor() throws IOException {
@@ -55,12 +61,18 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
         @Override public synchronized void close() {
             if (!released.compareAndSet(false, true)) return;
             RuntimeException releaseFailure = null;
+            boolean releasedSuccessfully = false;
             try {
                 releaser.release(layout.slotId, frameSequence);
+                releasedSuccessfully = true;
             } catch (RuntimeException e) {
                 releaseFailure = e;
             } finally {
-                lease.close();
+                try { lease.close(); }
+                finally {
+                    metrics.guestSlotReleased(frameSequence, releasedSuccessfully);
+                    onClosed.run();
+                }
             }
             if (releaseFailure != null) {
                 throw new IllegalStateException("DebAI slot release failed; slot remains unavailable", releaseFailure);
@@ -76,14 +88,21 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
     });
     private final SlotReleaser releaser;
     private final FrameListener listener;
+    private final P4MetricsCollector metrics;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicInteger inFlightSlots = new java.util.concurrent.atomic.AtomicInteger();
 
     DebaiMemoryBridge(SlotReleaser releaser, FrameListener listener) {
-        if (releaser == null || listener == null) {
+        this(releaser, listener, P4MetricsCollector.disabled());
+    }
+
+    DebaiMemoryBridge(SlotReleaser releaser, FrameListener listener, P4MetricsCollector metrics) {
+        if (releaser == null || listener == null || metrics == null) {
             throw new IllegalArgumentException("Slot releaser and frame listener are required");
         }
         this.releaser = releaser;
         this.listener = listener;
+        this.metrics = metrics;
     }
 
     @Override public void onMemoryRegion(ParcelFileDescriptor descriptor, long gpa,
@@ -101,20 +120,26 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
 
     @Override public void onSlot(long id, long gpa, long size, boolean contiguous,
                                  long hash, long flags, long frameSequence) {
+        metrics.bridgeSlotReceived(frameSequence);
         if (closed.get()) {
+            metrics.bridgeInvalid(frameSequence);
             releaseQuietly(id, frameSequence);
             return;
         }
         DebaiMemoryMap.Lease lease = memory.acquire(gpa, size);
         if (lease == null) {
-            reject(id, frameSequence, "slot is outside a unique registered guest-RAM region");
+            metrics.bridgeInvalid(frameSequence);
+            reject(id, frameSequence, "slot is outside a unique registered guest-RAM region", false);
             return;
         }
+        metrics.guestSlotAcquired(frameSequence);
+        inFlightSlots.incrementAndGet();
         try {
             slots.execute(() -> processSlot(id, gpa, size, contiguous, hash, flags, frameSequence, lease));
         } catch (RejectedExecutionException e) {
             lease.close();
-            reject(id, frameSequence, "slot processor is shutting down");
+            metrics.bridgeInvalid(frameSequence);
+            reject(id, frameSequence, "slot processor is shutting down", true);
         }
     }
 
@@ -123,7 +148,8 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                              DebaiMemoryMap.Lease lease) {
         if (closed.get()) {
             lease.close();
-            releaseQuietly(id, frameSequence);
+            metrics.bridgeInvalid(frameSequence);
+            releaseTracked(id, frameSequence);
             return;
         }
         Frame frame = null;
@@ -137,29 +163,50 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                         + Long.toHexString(expectedHash) + " actual=0x"
                         + Long.toHexString(actualHash));
             }
-            frame = new Frame(layout, frameSequence, lease, releaser);
+            frame = new Frame(layout, frameSequence, lease, releaser, metrics,
+                    () -> inFlightSlots.decrementAndGet());
+            metrics.bridgeValidated(frameSequence);
             if (closed.get()) {
+                metrics.bridgeReleasedWithoutSurface(frameSequence);
                 frame.close();
                 return;
             }
             listener.onFrame(frame);
             frame = null; // ownership transferred to the presenter
         } catch (Exception e) {
-            if (frame != null) frame.close();
-            else {
+            if (frame != null) {
+                metrics.dropped(frameSequence, "presenter-closed");
+                frame.close();
+            } else {
                 lease.close();
-                reject(id, frameSequence, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                metrics.bridgeInvalid(frameSequence);
+                reject(id, frameSequence, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), true);
             }
         }
     }
 
-    private void reject(long id, long frameSequence, String reason) {
+    private void reject(long id, long frameSequence, String reason, boolean acquired) {
         try {
             listener.onRejected(id, frameSequence, reason);
         } finally {
-            releaseQuietly(id, frameSequence);
+            if (acquired) releaseTracked(id, frameSequence);
+            else releaseQuietly(id, frameSequence);
         }
     }
+
+    private void releaseTracked(long id, long frameSequence) {
+        boolean success = false;
+        try { releaser.release(id, frameSequence); success = true; }
+        catch (RuntimeException e) {
+            listener.onFailure("Cannot return rejected DebAI slot " + id
+                    + " sequence " + frameSequence + ": " + e.getMessage());
+        } finally {
+            metrics.guestSlotReleased(frameSequence, success);
+            inFlightSlots.decrementAndGet();
+        }
+    }
+
+    int inFlightSlots() { return inFlightSlots.get(); }
 
     private void releaseQuietly(long id, long frameSequence) {
         try {

@@ -8,10 +8,16 @@ on:
       - fix/clean-k5-console-and-sigio
       - fix/guest-readiness-hostfs
       - feat/permanent-apk-signing
+      - work/shm-first-frame-integration-2026-12-28
+      - fix/apk-rootfs-patch-button
+      - fix/backend-vhost-event-id
+  pull_request:
+    types: [opened, reopened]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: read
 
 concurrency:
   group: apkarchy-android-uml-${{ github.ref }}
@@ -19,34 +25,149 @@ concurrency:
 
 jobs:
   build-guest:
+    if: ${{ ! (github.event_name == 'pull_request' && github.head_ref == 'work/shm-first-frame-integration-2026-12-28') && github.ref != 'refs/heads/fix/apk-rootfs-patch-button' && github.ref != 'refs/heads/fix/backend-event-id' && github.ref != 'refs/heads/fix/backend-vhost-event-id' && github.ref != 'refs/heads/feat/g2-p4-test-instrumentation' && github.ref != 'refs/heads/feat/hyprland-software-first-frame' && github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' }}
     permissions:
       contents: write
     uses: ./.github/workflows/build-arch-guest.yml
 
+  build-shm-runtime:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') || (github.event_name == 'pull_request' && github.head_ref == 'work/shm-first-frame-integration-2026-12-28')
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: lfdevs/archlinuxarm:base-devel
+    timeout-minutes: 180
+    steps:
+      - name: Checkout APKarchy
+        uses: actions/checkout@v4
+      - name: Build pinned Aquamarine and Hyprland for the ARM64 guest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          chmod +x scripts/build-shm-hyprland-arm64.sh
+          scripts/build-shm-hyprland-arm64.sh
+      - name: Build continuous Wayland frame streamer
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          chmod +x scripts/build-wayland-frame-streamer.sh
+          scripts/build-wayland-frame-streamer.sh
+      - name: Upload pinned SHM runtime and continuous streamer
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-shm-runtime
+          path: |
+            shm-runtime-output/apkarchy-shm-runtime.tar.gz
+            shm-runtime-output/shm-runtime.manifest
+            shm-runtime-output/hyprland-ldd.txt
+            shm-runtime-output/SHA256SUMS
+            shm-runtime-output/apkarchy-wayland-frame-streamer
+            shm-runtime-output/apkarchy-wayland-frame-streamer.sha256
+            shm-runtime-output/apkarchy-wayland-frame-streamer-ldd.txt
+            shm-runtime-output/apkarchy-fps-damage-generator
+            shm-runtime-output/apkarchy-fps-damage-generator.sha256
+            shm-runtime-output/apkarchy-fps-damage-generator-ldd.txt
+          if-no-files-found: error
+          retention-days: 14
+
   build-uml-apk:
-    needs: build-guest
+    if: always() && github.event_name != 'pull_request' && ((github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && needs.build-guest.result == 'skipped' && needs.build-shm-runtime.result == 'success') || (github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' && (needs.build-guest.result == 'success' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/g2-p4-test-instrumentation' || github.ref == 'refs/heads/feat/hyprland-software-first-frame')))
+    needs: [build-guest, build-shm-runtime]
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+      actions: read
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Checkout APKarchy
         uses: actions/checkout@v4
-      - name: Download pinned precompiled UML kernel release
-        env:
-          KERNEL_RELEASE_TAG: uml-kernel-k3-v1
+      - name: Syntax-check Hyprland first-frame scripts
         run: |
           set -Eeuo pipefail
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${KERNEL_RELEASE_TAG}"
-          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libuml.so" -o libuml.so
-          curl --fail --location --retry 5 --retry-all-errors "${BASE}/libumlstub.so" -o libumlstub.so
-          curl --fail --location --retry 5 --retry-all-errors "${BASE}/uml-binaries.sha256" -o uml-binaries.sha256
-          sha256sum -c uml-binaries.sha256
-          install -m 755 libuml.so app/src/main/jniLibs/arm64-v8a/libuml.so
-          install -m 755 libumlstub.so app/src/main/jniLibs/arm64-v8a/libumlstub.so
-          file app/src/main/jniLibs/arm64-v8a/*.so
-          sha256sum app/src/main/jniLibs/arm64-v8a/*.so > apkarchy-payload.sha256
+          bash -n app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          bash -n scripts/build-wayland-frame-streamer.sh
+          ! grep -qi 'grim' app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          ! grep -Fq 'memfd_create' scripts/wayland-frame-streamer.c
+          ! grep -Fq '"/run/' scripts/wayland-frame-streamer.c
+          awk '/<<.APKARCHY_SESSION./ {f=1; next} /^APKARCHY_SESSION$/ {f=0} f' app/src/main/assets/debai-wl/hyprland-first-frame.sh > /tmp/hyprland-session.sh
+          test -s /tmp/hyprland-session.sh
+          bash -n /tmp/hyprland-session.sh
+          # Assert the real launcher declarations survive the child-shell boundary.
+          awk '
+            /^readonly HOSTFS=/ { print; next }
+            /^readonly SHM_PREFIX=/ { print; next }
+            /^readonly STREAMER=/ { print; next }
+            /^readonly FPS_DAMAGE_GENERATOR=/ { print; next }
+            /^export SHM_PREFIX$/ { print; next }
+            /^export STREAMER$/ { print; next }
+            /^export FPS_DAMAGE_GENERATOR$/ { print; next }
+          ' app/src/main/assets/debai-wl/hyprland-first-frame.sh > /tmp/hyprland-launcher-env.sh
+          grep -Fqx 'export SHM_PREFIX' /tmp/hyprland-launcher-env.sh
+          grep -Fqx 'export STREAMER' /tmp/hyprland-launcher-env.sh
+          grep -Fqx 'export FPS_DAMAGE_GENERATOR' /tmp/hyprland-launcher-env.sh
+          bash -c '
+            set -Eeuo pipefail
+            source /tmp/hyprland-launcher-env.sh
+            export APKARCHY_HYPRCTL=/tmp/apkarchy-test-hyprctl
+            bash -c '\''set -u; test -n "$STREAMER"; test -n "$SHM_PREFIX"; test -n "$FPS_DAMAGE_GENERATOR"; test -n "$APKARCHY_HYPRCTL"'\''
+          '
+          grep -Fq 'export APKARCHY_HYPRCTL' app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          grep -Fq 'hyprctl_bin=${APKARCHY_HYPRCTL:?APKARCHY_HYPRCTL must be exported by launcher}' /tmp/hyprland-session.sh
+          grep -Fq 'fail() {' /tmp/hyprland-session.sh
+          grep -Fq ' --damage-generator "$FPS_DAMAGE_GENERATOR"' /tmp/hyprland-session.sh
+          ! grep -Fq 'memfd_create' scripts/wayland-fps-damage-generator.c
+          ! grep -Eiq 'XOpenDisplay|xcb_|X11' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'xdg_toplevel_set_fullscreen' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'owner_uid=%lu' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'xrgb_supported' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'owner_uid=%lu' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'ALARM_UID=1000' scripts/p4-probe-watch.sh
+          grep -Fq 'runuser -u alarm --' scripts/p4-probe-watch.sh
+          grep -Fq 'wl_surface_damage(g->surface, 0, 0, (int32_t)g->width, (int32_t)g->height)' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'attempted_frames=%llu committed_frames=%llu' scripts/wayland-fps-damage-generator.c
+          grep -Fq 'attempted_fps=%.2f committed_fps=%.2f' scripts/wayland-fps-damage-generator.c
+          grep -Fq ' --measurement-cap-max 60' /tmp/hyprland-session.sh
+          grep -Fq '#define DEFAULT_FPS_CAP 30u' scripts/wayland-frame-streamer.c
+          grep -Fq 'fps_cap > DEFAULT_FPS_CAP' scripts/wayland-frame-streamer.c
+          grep -Fq 'a.measurement_cap_max > 60u' scripts/wayland-frame-streamer.c
+          grep -Fq 'cap > a->measurement_cap_max' scripts/wayland-frame-streamer.c
+          grep -Fq 'measurement_request=1 cap_gate=30..60' scripts/wayland-frame-streamer.c
+          grep -Fq 'a->fps_cap = cap' scripts/wayland-frame-streamer.c
+          grep -Fq 'a->fps_cap = DEFAULT_FPS_CAP' scripts/wayland-frame-streamer.c
+          grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
+          grep -Fq 'versionCode = 20' app/build.gradle.kts
+          echo APKARCHY_SESSION_ENV_CONTRACT_OK
+          echo APKARCHY_SCRIPT_SYNTAX_OK
+          echo APKARCHY_SCRIPT_SYNTAX_CHECK=external-and-session
+      - name: Download patched SHM runtime
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-shm-runtime
+          path: shm-runtime-output
+      - name: Stage patched SHM runtime in APK assets
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        run: |
+          set -Eeuo pipefail
+          mkdir -p app/src/main/assets/debai-wl
+          install -m 0644 shm-runtime-output/apkarchy-shm-runtime.tar.gz app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz
+          install -m 0644 shm-runtime-output/shm-runtime.manifest app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fq 'aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fq 'hyprland_commit=df8952b1a3b0cc96ec5ce35aff8530b7e823eea2' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-df8952b-r5' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fxq 'hyprland_required_library=libhyprgraphics.so.8' app/src/main/assets/debai-wl/shm-runtime.manifest
+          grep -Fq 'memfd_create=absent' app/src/main/assets/debai-wl/shm-runtime.manifest
+          sha256sum -c <(awk -F= '$1 == "archive_sha256" {print $2 "  app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz"}' app/src/main/assets/debai-wl/shm-runtime.manifest)
+          (cd shm-runtime-output && sha256sum -c apkarchy-wayland-frame-streamer.sha256)
+          install -m 0755 shm-runtime-output/apkarchy-wayland-frame-streamer app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
+          test -x app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
+          install -m 0755 shm-runtime-output/apkarchy-fps-damage-generator app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          test -x app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          (cd shm-runtime-output && sha256sum -c apkarchy-fps-damage-generator.sha256)
+          cmp shm-runtime-output/apkarchy-fps-damage-generator app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          sha256sum scripts/wayland-fps-damage-generator.c scripts/protocols/xdg-shell.xml app/src/main/assets/debai-wl/apkarchy-fps-damage-generator > fps-measurement.sha256
       - name: Use preinstalled Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -56,36 +177,187 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - name: Checkout pinned DebAI G2 transport reference
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         uses: actions/checkout@v4
         with:
           repository: Ruraam/DebAI-Launcher
-          ref: dbde5f2197716c35aaef3b2b83bd1284fe17c20b
+          ref: 3f5d8fad1448e49d49bb0159df7f7d47f630fcf7
           path: reference/debai
           persist-credentials: false
-      - name: Verify pinned DebAI release ABI v2 source
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
+      - name: Verify pinned DebAI lot2 v3 transport source
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         run: |
           set -Eeuo pipefail
+          # v3 event-driven negotiation (v2 legacy kept for compat)
           grep -Fq '#define DEBAI_WL_VERSION 2' reference/debai/guest/debai-wl/debai_wl.h
-          grep -Fq 'DEBAI_WL_IOC_WAIT_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq '#define DEBAI_WL_VERSION_EVENT 3' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq 'DEBAI_WL_CAP_EVENT_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' reference/debai/guest/debai-wl/debai_wl.h
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
           grep -Fq 'DEBAI_WL_IOC_ACK_RELEASE' reference/debai/guest/debai-wl/debai_wl.h
-          grep -Fq 'CMD_RELEASE_WAIT: u32 = 3' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'CMD_GET_CAPS: u32 = 5' reference/debai/host/vhost/src/main.rs
           grep -Fq 'CMD_RELEASE_ACK: u32 = 4' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'CAP_EVENT_RELEASE' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'STATUS_RELEASE_NOTIFY' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'const STATUS_RELEASE_TERMINAL: u32 = 9;' reference/debai/host/vhost/src/main.rs
           grep -Fq 'slot2 ' reference/debai/host/vhost/src/main.rs
           grep -Fq 'release2' reference/debai/host/vhost/src/main.rs
           ! grep -Fq 'fgets(line, sizeof(line), stdin)' reference/debai/guest/debai-wl/agent.c
           ! grep -Fq 'fds[1].fd = 0' reference/debai/guest/debai-wl/agent.c
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' reference/debai/guest/debai-wl/agent.c
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' reference/debai/guest/debai-wl/agent.c
+          grep -Fq 'enum tx_ack_outcome' reference/debai/guest/debai-wl/agent.c
+          grep -Fq 'if (err == EALREADY) return TX_ACK_TERMINAL;' reference/debai/guest/debai-wl/agent.c
+          grep -Fq 'return TX_ACK_UNRESOLVED;' reference/debai/guest/debai-wl/agent.c
+          ! grep -Fq 'err == EALREADY || err == ESTALE' reference/debai/guest/debai-wl/agent.c
+          DRIVER_PATCH=reference/debai/patches/uml/debai-wl-g1.patch
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' "$DRIVER_PATCH"
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' "$DRIVER_PATCH"
+          grep -Fq 'DEBWL_STATUS_RELEASE_NOTIFY' "$DRIVER_PATCH"
+          grep -Fq '#define DEBWL_STATUS_RELEASE_TERMINAL 9' "$DRIVER_PATCH"
+          grep -Fq 'ret = -EALREADY;' "$DRIVER_PATCH"
+          grep -Fq '#define DEBWL_RELEASE_QUEUE_LEN (DEBAI_WL_MAX_SLOTS * 2)' "$DRIVER_PATCH"
+          grep -Fq 'held_event' "$DRIVER_PATCH"
+          grep -Fq '.poll = debwl_poll,' "$DRIVER_PATCH"
+          ! grep -Fq 'overflow_release' "$DRIVER_PATCH"
+          ! grep -Fq 'WARN_ON_ONCE' "$DRIVER_PATCH"
+          grep -Fq 'release_wait' "$DRIVER_PATCH"
+          grep -Fq 'return -ETIMEDOUT;' "$DRIVER_PATCH"
+          grep -Fq 'return -EPROTO;' "$DRIVER_PATCH"
+          VARIANT_SCRIPT=reference/debai/scripts/uml-kernel-variant.sh
+          grep -Fq 'git apply --check "$here/../patches/uml/debai-wl-g1.patch"' "$VARIANT_SCRIPT"
+          grep -Fq 'git apply "$here/../patches/uml/debai-wl-g1.patch"' "$VARIANT_SCRIPT"
+          ! grep -Fq 'patch -p1 < "$here/../patches/uml/debai-wl-g1.patch"' "$VARIANT_SCRIPT"
+      - name: Run pinned DebAI C release harnesses
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
+        run: |
+          set -Eeuo pipefail
+          # Compile and run the harnesses directly from the pinned DebAI checkout; no copy.
+          DEBAI_WL=reference/debai/guest/debai-wl
+          HARNESS_BUILD="$RUNNER_TEMP/debai-release-harnesses"
+          mkdir -p "$HARNESS_BUILD"
+          # -Werror is incompatible with agent_b1b2_test.c because agent.c has pre-existing
+          # unused static helpers; keep -Wall -Wextra there. The driver model is warning-clean.
+          gcc -O2 -Wall -Wextra -D_GNU_SOURCE -I "$DEBAI_WL" -o "$HARNESS_BUILD/agent_b1b2_test" "$DEBAI_WL/agent_b1b2_test.c"
+          "$HARNESS_BUILD/agent_b1b2_test"
+          echo "agent_b1b2_test: ALL OK"
+          gcc -O2 -Wall -Wextra -Werror -o "$HARNESS_BUILD/driver_release_model_test" "$DEBAI_WL/driver_release_model_test.c"
+          "$HARNESS_BUILD/driver_release_model_test"
+          echo "driver_release_model_test: ALL OK"
+      - name: Restore qualified G2 transport artifact without rebuilding agent
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-android-uml-debug
+          path: previous-v11-artifact
+          repository: Ruraam/APKarchy
+          run-id: 52441536102
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Reuse and verify unchanged G2 agent and transport
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        run: |
+          set -Eeuo pipefail
+          APK=previous-v11-artifact/app/build/outputs/apk/debug/app-debug.apk
+          PREVIOUS_HASH=previous-v11-artifact/g2-transport.sha256
+          test -s "$APK" && test -s "$PREVIOUS_HASH"
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/debai-wl
+          install -m 0755 scripts/p4-probe-watch.sh app/src/main/assets/debai-wl/p4-probe-watch.sh
+          install -m 0644 scripts/apkarchy-p4-probe-watch.service app/src/main/assets/debai-wl/apkarchy-p4-probe-watch.service
+          cmp scripts/p4-probe-watch.sh app/src/main/assets/debai-wl/p4-probe-watch.sh
+          grep -Fq 'apkarchy-wayland-frame-streamer' scripts/p4-probe-watch.sh
+          ! grep -Fq 'apkarchy-wayland-image-forwarder' scripts/p4-probe-watch.sh
+          cmp scripts/apkarchy-p4-probe-watch.service app/src/main/assets/debai-wl/apkarchy-p4-probe-watch.service
+          unzip -p "$APK" lib/arm64-v8a/libdebaivhost.so > app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
+          for asset in debai-wl-agent wayland-probe wayland-image-forwarder g2-keymap.xkb agent.manifest; do
+            unzip -p "$APK" "assets/debai-wl/$asset" > "app/src/main/assets/debai-wl/$asset"
+          done
+          verify_previous_hash() {
+            local rel="$1" file="$2" expected actual
+            expected="$(awk -v path="$rel" '$2 == path { print $1; exit }' "$PREVIOUS_HASH")"
+            test -n "$expected"
+            actual="$(sha256sum "$file" | awk '{print $1}')"
+            test "$actual" = "$expected" || { echo "G2 payload changed: $rel"; exit 1; }
+          }
+          VHOST_SOURCE_SHA="$(awk '$2 == "app/src/main/jniLibs/arm64-v8a/libdebaivhost.so" { print $1; exit }' "$PREVIOUS_HASH")"
+          test -n "$VHOST_SOURCE_SHA"
+          VHOST_APK_SHA="$(sha256sum app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | awk '{print $1}')"
+          echo "G2_VHOST_SOURCE_JNILIBS_SHA256_FROM_V11=$VHOST_SOURCE_SHA"
+          echo "G2_VHOST_STRIPPED_APK_SHA256_FROM_V11=$VHOST_APK_SHA"
+          for asset in debai-wl-agent wayland-probe wayland-image-forwarder g2-keymap.xkb agent.manifest; do
+            verify_previous_hash "app/src/main/assets/debai-wl/$asset" "app/src/main/assets/debai-wl/$asset"
+          done
+          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
+          sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service scripts/wayland-image-forwarder.c app/src/main/assets/debai-wl/hyprland-first-frame.sh scripts/wayland-frame-streamer.c scripts/protocols/wlr-screencopy-unstable-v1.xml scripts/build-wayland-frame-streamer.sh app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer >> g2-transport.sha256
+          sha256sum app/src/main/assets/debai-wl/p4-probe-watch.sh app/src/main/assets/debai-wl/apkarchy-p4-probe-watch.service >> g2-transport.sha256
+          echo "APKARCHY_G2_TRANSPORT_REUSED_FROM_RUN=52441536102; agent_rebuild=skipped"
+      - name: Apply bounded RELEASE_WAIT host diagnostics
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref)
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/patch-debai-release-wait-diagnostics.py reference/debai/host/vhost/src/main.rs
+          grep -Fq 'release_wait_rx seq={} pending={}' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'release_wait_tx seq={} done_seq={} status={} posted={} error={}' reference/debai/host/vhost/src/main.rs
+          grep -Fq 'fn post_done(&self, event: &VringRwLock, done: &Done) -> io::Result<bool>' reference/debai/host/vhost/src/main.rs
+      # Reuse the verified K5 binary for APK-only builds. Bump k5-r2 in the
+      # cache key when the K5 build recipe changes.
+      # SHM uses immutable K5 from CI #293, artifact 18022879169 (archive SHA-256 04b1512a4649390eb597534b57d223349d3722046564ea818a927d65006fde97).
+      # Never rebuild K5 on this branch; verify every byte against the recorded #293 hashes.
+      - name: Download pre-memfd K5 payload from CI #293
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-android-uml-debug
+          run-id: 52230936999
+          github-token: ${{ github.token }}
+          path: pre-memfd-k5
+      - name: Verify and stage immutable K5 payload from CI #293
+        if: github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28'
+        run: |
+          set -Eeuo pipefail
+          APK293=pre-memfd-k5/app/build/outputs/apk/debug/app-debug.apk
+          K5DIR=pre-memfd-k5/extracted-k5
+          test -s "$APK293"
+          mkdir -p "$K5DIR"
+          unzip -p "$APK293" lib/arm64-v8a/libuml-k5.so > "$K5DIR/libuml-k5.so"
+          unzip -p "$APK293" lib/arm64-v8a/libumlstub-k5.so > "$K5DIR/libumlstub-k5.so"
+          test -s "$K5DIR/libuml-k5.so"
+          test -s "$K5DIR/libumlstub-k5.so"
+          test -s pre-memfd-k5/K5.config
+          test -s pre-memfd-k5/apkarchy-provenance.txt
+          grep -Fxq 'kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750' pre-memfd-k5/apkarchy-provenance.txt
+          grep -Fxq 'kernel_k5_driver_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7' pre-memfd-k5/apkarchy-provenance.txt
+          echo 'e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898  '"$K5DIR/libuml-k5.so" | sha256sum -c -
+          echo '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  '"$K5DIR/libumlstub-k5.so" | sha256sum -c -
+          echo 'f3dfb9103b51f67dfda8bea80871df6a64f66b3504622461ea716df290f33ef7  pre-memfd-k5/K5.config' | sha256sum -c -
+          unzip -p "$APK293" lib/arm64-v8a/libuml-k5.so | sha256sum | grep -Fq 'e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898'
+          unzip -p "$APK293" lib/arm64-v8a/libumlstub-k5.so | sha256sum | grep -Fq '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24'
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          install -m 755 "$K5DIR/libuml-k5.so" libuml-k5.so
+          install -m 755 "$K5DIR/libumlstub-k5.so" libumlstub-k5.so
+          install -m 755 "$K5DIR/libuml-k5.so" app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          install -m 755 "$K5DIR/libumlstub-k5.so" app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          install -m 644 pre-memfd-k5/K5.config K5.config
+          cat > uml-binaries-K5.sha256 <<'EOF'
+          e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898  libuml-k5.so
+          2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  libumlstub-k5.so
+          f3dfb9103b51f67dfda8bea80871df6a64f66b3504622461ea716df290f33ef7  K5.config
+          EOF
+          cat > apkarchy-k5-payload.sha256 <<'EOF'
+          e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898  app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          EOF
+          # UML launcher explicitly passes stub_exe=<file path>; this avoids memfd stub execution.
+          grep -Fq 'command.add("stub_exe=" + stub.getAbsolutePath());' app/src/main/java/dev/ruraam/apkarchy/UmlKernelCommand.java
       - name: Checkout pinned K5 kernel source
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: zalexdev/linux-um-arm64
           ref: 32e5e10b81d8882bdaf77b71e4106a941840c750
           path: kernel
           persist-credentials: false
-      - name: Build experimental K5 kernel with DebAI VirtIO driver
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
+      - name: Build K5 kernel with DebAI VirtIO driver
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
         working-directory: kernel
         run: |
           set -Eeuo pipefail
@@ -111,11 +383,43 @@ jobs:
           export HOSTCXX=clang++
           export PATH="$TOOL:$PATH"
           make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$RUNNER_TEMP/clang-no-pie" HOSTCC=clang HOSTCXX=clang++ defconfig
-          # K5 is the proven K3 recipe plus the DebAI VirtIO driver. Keep this
-          # list byte-for-byte aligned with .github/workflows/uml-kernel.yml.
+          # Keep the K5 build configuration aligned with .github/workflows/uml-kernel.yml.
           ../reference/debai/scripts/uml-kernel-variant.sh K5 .
+          # The kernel UAPI must be byte-identical to the audited guest ABI header.
+          test -s include/uapi/linux/debai_wl.h
+          cmp ../reference/debai/guest/debai-wl/debai_wl.h include/uapi/linux/debai_wl.h
+          for symbol in VIRTIO_ID_DEBAI_WL DEBAI_WL_VERSION DEBAI_WL_VERSION_EVENT DEBAI_WL_MAX_SLOTS DEBAI_WL_SLOT_STRIDE DEBAI_WL_CAP_EVENT_RELEASE DEBAI_WL_IOC_CREATE DEBAI_WL_IOC_DESTROY DEBAI_WL_IOC_SEND DEBAI_WL_IOC_STATS DEBAI_WL_IOC_WAIT_RELEASE DEBAI_WL_IOC_ACK_RELEASE DEBAI_WL_IOC_GET_CAPS DEBAI_WL_IOC_DEQUEUE_RELEASE; do
+            grep -Fq "$symbol" include/uapi/linux/debai_wl.h
+          done
+          for structure in debai_wl_slot debai_wl_send debai_wl_release debai_wl_stats debai_wl_caps; do
+            grep -Fq "struct $structure" include/uapi/linux/debai_wl.h
+          done
+          # v3 event-driven debai-wl driver comes from the pinned DebAI patch (applied by variant script).
+          grep -Fq 'DEBWL_VERSION_EVENT 3' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'DEBAI_WL_IOC_GET_CAPS' include/uapi/linux/debai_wl.h
+          grep -Fq 'DEBAI_WL_IOC_DEQUEUE_RELEASE' include/uapi/linux/debai_wl.h
+          grep -Fq 'DEBAI_WL_CAP_EVENT_RELEASE' include/uapi/linux/debai_wl.h
+          grep -Fq 'DEBWL_STATUS_RELEASE_NOTIFY' drivers/virtio/virtio_debai_wl.c
+          grep -Fq '#define DEBWL_STATUS_RELEASE_TERMINAL 9' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'ret = -EALREADY;' drivers/virtio/virtio_debai_wl.c
+          grep -Fq '#define DEBWL_RELEASE_QUEUE_LEN (DEBAI_WL_MAX_SLOTS * 2)' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'held_event' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'static __poll_t debwl_poll' drivers/virtio/virtio_debai_wl.c
+          grep -Fq '.poll = debwl_poll,' drivers/virtio/virtio_debai_wl.c
+          ! grep -Fq 'overflow_release' drivers/virtio/virtio_debai_wl.c
+          ! grep -Fq 'WARN_ON_ONCE' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'wake_up(&d->release_wait)' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'READ_ONCE(d->removed)' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'WRITE_ONCE(d->removed, true)' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'READ_ONCE(d->failed)' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'WRITE_ONCE(d->failed, true)' drivers/virtio/virtio_debai_wl.c
+          ! grep -Fq 'if (d->removed)' drivers/virtio/virtio_debai_wl.c
+          ! grep -Fq 'if (d->removed || d->failed)' drivers/virtio/virtio_debai_wl.c
+          ! grep -Fq 'APKARCHY_G2_WAIT_RELEASE_V1' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'return -ETIMEDOUT;' drivers/virtio/virtio_debai_wl.c
+          grep -Fq 'return -EPROTO;' drivers/virtio/virtio_debai_wl.c
           scripts/config --enable STATIC_LINK --enable BTRFS_FS --enable BLK_DEV_UBD --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable PROC_FS --enable SYSFS --enable TMPFS --enable UNIX98_PTYS --enable CGROUPS --enable CGROUP_PIDS --enable MEMCG --enable INOTIFY_USER --enable SIGNALFD --enable TIMERFD --enable EPOLL --enable FHANDLE --enable AUTOFS_FS --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR
-          # K5 uses the K3 baseline plus only the requested runtime additions:
+          # K5 enables the required runtime features and DebAI VirtIO support:
           # Btrfs, OverlayFS, cgroups/namespaces and DebAI VirtIO; ZRAM is
           # enabled as requested for the guest memory profile.
           scripts/config --enable ZRAM --enable ZRAM_BACKEND_LZ4 --enable ZRAM_DEF_COMP_LZ4
@@ -144,18 +448,43 @@ jobs:
               [ "$((align))" -ge 16384 ] || { echo "LOAD alignment below 16 KiB: $align"; exit 1; }
             done
           done
+          mkdir -p ../app/src/main/jniLibs/arm64-v8a
           install -m 755 ../libuml-k5.so ../app/src/main/jniLibs/arm64-v8a/libuml-k5.so
           install -m 755 ../libumlstub-k5.so ../app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
           cp .config ../K5.config
-          sha256sum ../libuml-k5.so ../libumlstub-k5.so > ../uml-binaries-K5.sha256
-          sha256sum ../app/src/main/jniLibs/arm64-v8a/libuml-k5.so ../app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > ../apkarchy-k5-payload.sha256
+          (cd .. && sha256sum libuml-k5.so libumlstub-k5.so K5.config > uml-binaries-K5.sha256)
+          (cd .. && sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > apkarchy-k5-payload.sha256)
+      - name: Save K5 kernel build cache
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame"]'), github.ref) && steps.k5-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            libuml-k5.so
+            libumlstub-k5.so
+            app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+            app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+            K5.config
+            uml-binaries-K5.sha256
+            apkarchy-k5-payload.sha256
+          key: ${{ steps.k5-cache.outputs.cache-primary-key }}
+      - name: Verify cached or newly built K5 kernel
+        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
+        run: |
+          set -Eeuo pipefail
+          test -s app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          test -s app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          test -s K5.config
+          test -s uml-binaries-K5.sha256
+          test -s apkarchy-k5-payload.sha256
+          sha256sum -c uml-binaries-K5.sha256
+          sha256sum -c apkarchy-k5-payload.sha256
       - name: Set up Rust for Android ARM64
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
+        if: github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' && contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
       - name: Build experimental G2 vhost backend and guest agent
-        if: contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing"]'), github.ref)
+        if: github.ref != 'refs/heads/work/shm-first-frame-integration-2026-12-28' && contains(fromJSON('["refs/heads/feat/g2-virtio-debai","refs/heads/fix/clean-k5-console-and-sigio","refs/heads/fix/guest-readiness-hostfs","refs/heads/feat/permanent-apk-signing","refs/heads/fix/apk-rootfs-patch-button","refs/heads/fix/backend-vhost-event-id","refs/heads/feat/g2-p4-test-instrumentation","refs/heads/feat/hyprland-software-first-frame","refs/heads/work/shm-first-frame-integration-2026-12-28"]'), github.ref)
         run: |
           set -Eeuo pipefail
           sudo apt-get update
@@ -168,48 +497,81 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOL/aarch64-linux-android29-clang"
           cargo test --locked --manifest-path reference/debai/host/vhost/Cargo.toml
           cargo build --locked --release --target aarch64-linux-android --manifest-path reference/debai/host/vhost/Cargo.toml
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/debai-wl
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/debai-wl app/src/debug/assets/debai-wl
           install -m 755 reference/debai/host/vhost/target/aarch64-linux-android/release/debai-vhost app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
           aarch64-linux-gnu-gcc -O2 -Wall -Wextra -static -I reference/debai/guest/debai-wl -o app/src/main/assets/debai-wl/debai-wl-agent reference/debai/guest/debai-wl/agent.c
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-probe scripts/wayland-probe.c
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -o app/src/main/assets/debai-wl/wayland-image-forwarder scripts/wayland-image-forwarder.c
           install -m 644 reference/debai/guest/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/g2-keymap.xkb
-          file app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent
+          install -m 755 scripts/p4-probe-watch.sh app/src/main/assets/debai-wl/p4-probe-watch.sh
+          install -m 644 scripts/apkarchy-p4-probe-watch.service app/src/main/assets/debai-wl/apkarchy-p4-probe-watch.service
+          bash -n app/src/main/assets/debai-wl/p4-probe-watch.sh
+          bash -n app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          bash -n scripts/test-wayland-probe.sh
+          ! grep -qi 'grim' app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          ! grep -Fq 'memfd_create' scripts/wayland-frame-streamer.c
+          # Generate provenance from the exact pinned source and the binary just built.
+          PINNED_AGENT_COMMIT=3f5d8fad1448e49d49bb0159df7f7d47f630fcf7
+          ACTUAL_AGENT_COMMIT="$(git -C reference/debai rev-parse HEAD)"
+          test "$ACTUAL_AGENT_COMMIT" = "$PINNED_AGENT_COMMIT" || { echo "DebAI agent checkout does not match pinned commit"; exit 1; }
+          AGENT=app/src/main/assets/debai-wl/debai-wl-agent
+          test -s "$AGENT" || { echo "Freshly built DebAI agent is missing"; exit 1; }
+          AGENT_SHA256="$(sha256sum "$AGENT" | awk '{print $1}')"
+          printf 'format=apkarchy-debai-agent-v1\nasset=debai-wl-agent\nsource_commit=%s\nsha256=%s\narch=aarch64\nlinkage=static\n' \
+            "$ACTUAL_AGENT_COMMIT" "$AGENT_SHA256" > app/src/main/assets/debai-wl/agent.manifest
+          test -s app/src/main/assets/debai-wl/agent.manifest
+          # Exercise the probe against the pinned real agent in capture-only mode on the runner.
+          gcc -O2 -Wall -Wextra -I reference/debai/guest/debai-wl -o "$RUNNER_TEMP/debai-wl-agent-host" reference/debai/guest/debai-wl/agent.c
+          gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/wayland-probe-host" scripts/wayland-probe.c
+          gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/wayland-image-forwarder-host" scripts/wayland-image-forwarder.c
+          scripts/test-wayland-probe.sh "$RUNNER_TEMP/debai-wl-agent-host" "$RUNNER_TEMP/wayland-probe-host" reference/debai/guest/debai-wl/g2-keymap.xkb "$RUNNER_TEMP/wayland-image-forwarder-host"
+          file app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder
           readelf -h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | grep -q 'Machine:.*AArch64'
           readelf -h app/src/main/assets/debai-wl/debai-wl-agent | grep -q 'Machine:.*AArch64'
           readelf -d app/src/main/assets/debai-wl/debai-wl-agent 2>&1 | grep -q 'There is no dynamic section'
-          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/g2-keymap.xkb > g2-transport.sha256
+          readelf -h app/src/main/assets/debai-wl/wayland-probe | grep -q 'Machine:.*AArch64'
+          readelf -d app/src/main/assets/debai-wl/wayland-probe 2>&1 | grep -q 'There is no dynamic section'
+          readelf -h app/src/main/assets/debai-wl/wayland-image-forwarder | grep -q 'Machine:.*AArch64'
+          readelf -d app/src/main/assets/debai-wl/wayland-image-forwarder 2>&1 | grep -q 'There is no dynamic section'
+          sha256sum reference/debai/host/vhost/Cargo.toml reference/debai/host/vhost/Cargo.lock reference/debai/host/vhost/src/main.rs reference/debai/guest/debai-wl/agent.c reference/debai/guest/debai-wl/debai_wl.h scripts/wayland-probe.c app/src/main/jniLibs/arm64-v8a/libdebaivhost.so app/src/main/assets/debai-wl/debai-wl-agent app/src/main/assets/debai-wl/wayland-probe app/src/main/assets/debai-wl/wayland-image-forwarder app/src/main/assets/debai-wl/g2-keymap.xkb app/src/main/assets/debai-wl/agent.manifest > g2-transport.sha256
+          sha256sum scripts/p4-probe-watch.sh scripts/apkarchy-p4-probe-watch.service scripts/wayland-image-forwarder.c app/src/main/assets/debai-wl/hyprland-first-frame.sh scripts/wayland-frame-streamer.c scripts/protocols/wlr-screencopy-unstable-v1.xml scripts/build-wayland-frame-streamer.sh app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer >> g2-transport.sha256
+          if [[ -f app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz ]]; then
+            sha256sum app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz app/src/main/assets/debai-wl/shm-runtime.manifest >> g2-transport.sha256
+          fi
       - name: Write Android build provenance
         env:
-          GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
-          GUEST_IMAGE_SHA256: ${{ needs.build-guest.outputs.release_sha256 }}
+          GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: |
           if [ ! -f g2-transport.sha256 ]; then : > g2-transport.sha256; fi
           {
-            echo "uml_kernel_release=uml-kernel-k3-v1"
-            echo "uml_kernel_delivery=downloaded precompiled from GitHub Release"
+            echo "uml_kernel_variant=K5-only"
+            echo "uml_kernel_delivery=${{ github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && 'verified pre-memfd CI #293 artifact; no K5 rebuild' || 'verified cached build or pinned source build' }}"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            if [[ "${GITHUB_REF}" == refs/heads/feat/g2-virtio-debai || "${GITHUB_REF}" == refs/heads/fix/clean-k5-console-and-sigio || "${GITHUB_REF}" == refs/heads/fix/guest-readiness-hostfs || "${GITHUB_REF}" == refs/heads/feat/permanent-apk-signing ]]; then
-              echo "kernel_variant=K3-default+K5-experimental"
-              echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-              echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@dbde5f2197716c35aaef3b2b83bd1284fe17c20b"
-              sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
-              sha256sum patches/uml/defer-sigio-irq-free.patch
-              cat uml-binaries-K5.sha256
-              cat apkarchy-k5-payload.sha256
-              sha256sum K5.config
-            else
-              echo "kernel_variant=K3"
-            fi
-            echo "g2_transport_payload=${{ (github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing') && 'experimental-packaged-not-started' || 'not-included' }}"
+            echo "kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
+            echo "kernel_k5_driver_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7"
+            sha256sum reference/debai/patches/uml/debai-wl-g1.patch reference/debai/patches/uml/cpu-accounting-k1bis.patch
+            sha256sum patches/uml/defer-sigio-irq-free.patch patches/uml/debai-wl-remove-aware-instrumentation.patch
+            cat uml-binaries-K5.sha256
+            cat apkarchy-k5-payload.sha256
+            sha256sum K5.config
+            echo "g2_transport_payload=${{ github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28' && 'existing-qualified-transport-unchanged' || ((github.ref == 'refs/heads/feat/g2-virtio-debai' || github.ref == 'refs/heads/fix/guest-readiness-hostfs' || github.ref == 'refs/heads/feat/permanent-apk-signing' || github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame') && 'experimental-packaged-not-started' || 'not-included') }}"
             if [ -f g2-transport.sha256 ]; then
-              echo "g2_reference=Ruraam/DebAI-Launcher@dbde5f2197716c35aaef3b2b83bd1284fe17c20b"
+              echo "g2_reference=Ruraam/DebAI-Launcher@3f5d8fad1448e49d49bb0159df7f7d47f630fcf7"
               cat g2-transport.sha256
             fi
             echo "guest_image_delivery=first-launch HTTPS download from pinned GitHub Release"
             echo "guest_release_tag=$GUEST_RELEASE_TAG"
             echo "guest_image_sha256=$GUEST_IMAGE_SHA256"
             echo "guest_payload_not_bundled=true"
-            cat uml-binaries.sha256
-            cat apkarchy-payload.sha256
+            if [[ -f app/src/main/assets/debai-wl/shm-runtime.manifest ]]; then
+              echo "shm_runtime_manifest=app/src/main/assets/debai-wl/shm-runtime.manifest"
+              cat app/src/main/assets/debai-wl/shm-runtime.manifest
+            else
+              echo "shm_runtime=not-included"
+            fi
+            cat uml-binaries-K5.sha256
+            cat apkarchy-k5-payload.sha256
           } > apkarchy-provenance.txt
       - name: Set up Java and Gradle
         uses: actions/setup-java@v4
@@ -245,46 +607,195 @@ jobs:
           echo "APKARCHY_SIGNING_CERT_SHA256=$ACTUAL"
       - name: Run UML command contract tests
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:testDebugUnitTest
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-unit-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Build APKarchy debug APK
         env:
-          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ needs.build-guest.outputs.release_tag }}
-          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ needs.build-guest.outputs.release_sha256 }}
+          ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && 'arch-rootfs-51869548063' || needs.build-guest.outputs.release_tag }}
+          ORG_GRADLE_PROJECT_GUEST_IMAGE_SHA256: ${{ (github.ref == 'refs/heads/fix/apk-rootfs-patch-button' || github.ref == 'refs/heads/fix/backend-vhost-event-id' || github.ref == 'refs/heads/feat/hyprland-software-first-frame' || github.ref == 'refs/heads/work/shm-first-frame-integration-2026-12-28') && '349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937' || needs.build-guest.outputs.release_sha256 }}
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and payload
+        shell: bash
         run: |
-          set -Eeuo pipefail
+          set -uo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
-          test -s "$APK"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "package: name='dev.ruraam.apkarchy'"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" | tee apksigner-certificate.txt
+          FAILURES=0
+          PASS=0
+          check() {
+            local name="$1"; shift
+            if "$@"; then
+              printf 'ASSERTION PASS: %s\n' "$name"
+              PASS=$((PASS + 1))
+            else
+              printf 'ASSERTION FAIL: %s\n' "$name"
+              FAILURES=$((FAILURES + 1))
+            fi
+          }
+          check_apk_entry() {
+            local name="$1" entry="$2"
+            if grep -Fqx -- "$entry" "$APK_ENTRIES_FILE"; then
+              printf 'ASSERTION PASS: %s (entry=%s)\n' "$name" "$entry"
+              PASS=$((PASS + 1))
+            else
+              printf 'ASSERTION FAIL: %s (missing entry=%s)\n' "$name" "$entry"
+              FAILURES=$((FAILURES + 1))
+            fi
+          }
+          check_apk_absent() {
+            local name="$1" pattern="$2"
+            if grep -Eq -- "$pattern" "$APK_ENTRIES_FILE"; then
+              printf 'ASSERTION FAIL: %s (unexpected pattern=%s)\n' "$name" "$pattern"
+              FAILURES=$((FAILURES + 1))
+            else
+              printf 'ASSERTION PASS: %s\n' "$name"
+              PASS=$((PASS + 1))
+            fi
+          }
+          check "APK file exists and is non-empty" test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
+          check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
+          check "APK versionCode is 20" grep -Fq "versionCode='20'" package-badging.txt
+          if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
+            printf 'ASSERTION PASS: APK signature cryptographic verification\n'
+            PASS=$((PASS + 1))
+          else
+            printf 'ASSERTION FAIL: APK signature cryptographic verification\n'
+            cat apksigner-certificate.txt
+            FAILURES=$((FAILURES + 1))
+          fi
+          cat apksigner-certificate.txt
           ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' apksigner-certificate.txt | tr -d ':')"
           EXPECTED_CERT="$(printf '%s' "${{ vars.APKARCHY_CERT_SHA256 }}" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          test -n "$ACTUAL_CERT" && test "$ACTUAL_CERT" = "$EXPECTED_CERT" || { echo "APK signer does not match the permanent certificate"; exit 1; }
-          unzip -l "$APK" | grep -E 'lib/arm64-v8a/libuml(stub)?\.so'
-          if [[ "${GITHUB_REF}" == refs/heads/feat/g2-virtio-debai || "${GITHUB_REF}" == refs/heads/fix/clean-k5-console-and-sigio || "${GITHUB_REF}" == refs/heads/fix/guest-readiness-hostfs || "${GITHUB_REF}" == refs/heads/feat/permanent-apk-signing ]]; then
-            unzip -l "$APK" | grep -q 'lib/arm64-v8a/libuml-k5.so'
-            unzip -l "$APK" | grep -q 'lib/arm64-v8a/libumlstub-k5.so'
-            unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaivhost.so'
-            unzip -l "$APK" | grep -q 'lib/arm64-v8a/libdebaipresenter.so'
-            unzip -l "$APK" | grep -q 'assets/debai-wl/debai-wl-agent'
-            unzip -l "$APK" | grep -q 'assets/debai-wl/g2-keymap.xkb'
+          check "APK signer certificate matches permanent fingerprint" test -n "$ACTUAL_CERT" -a "$ACTUAL_CERT" = "$EXPECTED_CERT"
+          APK_ENTRIES_FILE="$(mktemp)"
+          VERIFY_DIR="$(mktemp -d)"
+          if unzip -Z1 "$APK" > "$APK_ENTRIES_FILE"; then
+            printf 'ASSERTION PASS: APK ZIP directory can be enumerated\n'
+            PASS=$((PASS + 1))
+          else
+            printf 'ASSERTION FAIL: APK ZIP directory can be enumerated\n'
+            FAILURES=$((FAILURES + 1))
           fi
-          if unzip -l "$APK" | grep -q 'assets/uml/rootfs'; then
-            echo "Guest rootfs must be downloaded from the pinned GitHub Release, not bundled in the APK"
+          check_apk_entry "K5 kernel binary is packaged" 'lib/arm64-v8a/libuml-k5.so'
+          check_apk_entry "K5 stub binary is packaged" 'lib/arm64-v8a/libumlstub-k5.so'
+          check_apk_absent "Legacy unversioned UML binaries are absent" 'lib/arm64-v8a/libuml(stub)?\.so'
+          check_apk_entry "DebAI vhost backend is packaged" 'lib/arm64-v8a/libdebaivhost.so'
+          check_apk_entry "DebAI presenter is packaged" 'lib/arm64-v8a/libdebaipresenter.so'
+          check_apk_entry "DebAI guest agent is packaged" 'assets/debai-wl/debai-wl-agent'
+          check_apk_entry "DebAI agent manifest is packaged" 'assets/debai-wl/agent.manifest'
+          if unzip -p "$APK" assets/debai-wl/debai-wl-agent > "$VERIFY_DIR/agent"; then
+            printf 'ASSERTION PASS: APK agent can be extracted\n'
+            PASS=$((PASS + 1))
+          else
+            printf 'ASSERTION FAIL: APK agent can be extracted\n'
+            FAILURES=$((FAILURES + 1))
+          fi
+          if unzip -p "$APK" assets/debai-wl/agent.manifest > "$VERIFY_DIR/agent.manifest"; then
+            printf 'ASSERTION PASS: APK agent manifest can be extracted\n'
+            PASS=$((PASS + 1))
+          else
+            printf 'ASSERTION FAIL: APK agent manifest can be extracted\n'
+            FAILURES=$((FAILURES + 1))
+          fi
+          check "APK agent bytes match staged agent" cmp "$VERIFY_DIR/agent" app/src/main/assets/debai-wl/debai-wl-agent
+          check "APK agent manifest bytes match staged manifest" cmp "$VERIFY_DIR/agent.manifest" app/src/main/assets/debai-wl/agent.manifest
+          APK_AGENT_SHA256="$(sha256sum "$VERIFY_DIR/agent" | awk '{print $1}')"
+          MANIFEST_AGENT_SHA256="$(awk -F= '$1 == "sha256" {print $2}' "$VERIFY_DIR/agent.manifest")"
+          MANIFEST_AGENT_COMMIT="$(awk -F= '$1 == "source_commit" {print $2}' "$VERIFY_DIR/agent.manifest")"
+          check "APK agent SHA-256 matches manifest" test "$APK_AGENT_SHA256" = "$MANIFEST_AGENT_SHA256"
+          check "Agent manifest source commit is pinned" test "$MANIFEST_AGENT_COMMIT" = '3f5d8fad1448e49d49bb0159df7f7d47f630fcf7'
+          check "Agent manifest contains exactly one sha256 field" test "$(grep -c '^sha256=' "$VERIFY_DIR/agent.manifest")" -eq 1
+          check "Agent manifest contains exactly one source_commit field" test "$(grep -c '^source_commit=' "$VERIFY_DIR/agent.manifest")" -eq 1
+          check_apk_entry "Wayland probe is packaged" 'assets/debai-wl/wayland-probe'
+          check_apk_entry "Wayland image forwarder is packaged" 'assets/debai-wl/wayland-image-forwarder'
+          check_apk_entry "Hyprland first-frame launcher is packaged" 'assets/debai-wl/hyprland-first-frame.sh'
+          check_apk_entry "Continuous Wayland frame streamer is packaged" 'assets/debai-wl/apkarchy-wayland-frame-streamer'
+          check_apk_entry "Fullscreen FPS damage generator is packaged" 'assets/debai-wl/apkarchy-fps-damage-generator'
+          if [[ "$GITHUB_REF" == 'refs/heads/work/shm-first-frame-integration-2026-12-28' ]]; then
+            check_apk_entry "Pinned SHM runtime archive is packaged" 'assets/debai-wl/apkarchy-shm-runtime.tgz'
+            check_apk_entry "Pinned SHM runtime manifest is packaged" 'assets/debai-wl/shm-runtime.manifest'
+            mkdir -p "$VERIFY_DIR/shm"
+            unzip -p "$APK" assets/debai-wl/apkarchy-wayland-frame-streamer > "$VERIFY_DIR/shm/streamer"
+            check "APK streamer bytes match staged binary" cmp "$VERIFY_DIR/shm/streamer" app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
+            readelf -h "$VERIFY_DIR/shm/streamer" > "$VERIFY_DIR/shm/streamer-elf.txt"
+            check "APK streamer is AArch64" grep -Eq 'Machine:.*AArch64' "$VERIFY_DIR/shm/streamer-elf.txt"
+            readelf -d "$VERIFY_DIR/shm/streamer" > "$VERIFY_DIR/shm/streamer-dynamic.txt"
+            check "APK streamer links Wayland client library" grep -Fq 'libwayland-client.so' "$VERIFY_DIR/shm/streamer-dynamic.txt"
+            unzip -p "$APK" assets/debai-wl/apkarchy-fps-damage-generator > "$VERIFY_DIR/shm/fps-generator"
+            check "APK FPS generator matches staged binary" cmp "$VERIFY_DIR/shm/fps-generator" app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+            readelf -h "$VERIFY_DIR/shm/fps-generator" > "$VERIFY_DIR/shm/fps-generator-elf.txt"
+            check "APK FPS generator is AArch64" grep -Eq 'Machine:.*AArch64' "$VERIFY_DIR/shm/fps-generator-elf.txt"
+            readelf -d "$VERIFY_DIR/shm/fps-generator" > "$VERIFY_DIR/shm/fps-generator-dynamic.txt"
+            check "APK FPS generator links Wayland client library" grep -Fq 'libwayland-client.so' "$VERIFY_DIR/shm/fps-generator-dynamic.txt"
+            if unzip -p "$APK" assets/debai-wl/apkarchy-shm-runtime.tgz > "$VERIFY_DIR/shm/runtime.tar.gz"; then
+              printf 'ASSERTION PASS: SHM runtime archive can be extracted\n'
+              PASS=$((PASS + 1))
+            else
+              printf 'ASSERTION FAIL: SHM runtime archive can be extracted\n'
+              FAILURES=$((FAILURES + 1))
+            fi
+            if unzip -p "$APK" assets/debai-wl/shm-runtime.manifest > "$VERIFY_DIR/shm/manifest"; then
+              printf 'ASSERTION PASS: SHM runtime manifest can be extracted\n'
+              PASS=$((PASS + 1))
+            else
+              printf 'ASSERTION FAIL: SHM runtime manifest can be extracted\n'
+              FAILURES=$((FAILURES + 1))
+            fi
+            check "APK SHM archive is byte-identical to staged archive" cmp "$VERIFY_DIR/shm/runtime.tar.gz" app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz
+            check "APK SHM manifest is byte-identical to staged manifest" cmp "$VERIFY_DIR/shm/manifest" app/src/main/assets/debai-wl/shm-runtime.manifest
+            check "SHM archive SHA-256 matches manifest" test "$(sha256sum "$VERIFY_DIR/shm/runtime.tar.gz" | awk '{print $1}')" = "$(awk -F= '$1 == "archive_sha256" {print $2}' "$VERIFY_DIR/shm/manifest")"
+            check "SHM runtime manifest declares memfd_create=absent" grep -Fq 'memfd_create=absent' "$VERIFY_DIR/shm/manifest"
+            check "SHM runtime manifest declares rootfs_mutation=none" grep -Fq 'rootfs_mutation=none' "$VERIFY_DIR/shm/manifest"
+            if tar -tzf "$VERIFY_DIR/shm/runtime.tar.gz" > "$VERIFY_DIR/shm/archive-entries.txt"; then
+              printf 'ASSERTION PASS: SHM runtime archive is a readable tar.gz\n'
+              PASS=$((PASS + 1))
+            else
+              printf 'ASSERTION FAIL: SHM runtime archive is a readable tar.gz\n'
+              FAILURES=$((FAILURES + 1))
+              : > "$VERIFY_DIR/shm/archive-entries.txt"
+            fi
+            check "SHM archive contains HostFS Hyprland binary" grep -Fxq 'apkarchy-shm-runtime/bin/Hyprland' "$VERIFY_DIR/shm/archive-entries.txt"
+            check "SHM archive contains Aquamarine shared library" grep -Eq '^apkarchy-shm-runtime/lib/libaquamarine\.so' "$VERIFY_DIR/shm/archive-entries.txt"
+            check "SHM archive contains Hyprland dependency libhyprgraphics.so.8" grep -Fxq 'apkarchy-shm-runtime/lib/libhyprgraphics.so.8' "$VERIFY_DIR/shm/archive-entries.txt"
+            check "SHM manifest pins dependency-closure release" grep -Fxq 'runtime_release_tag=shm-runtime-aq-886f6322-hy-df8952b-r5' "$VERIFY_DIR/shm/manifest"
+            check "SHM manifest declares bundled Hyprland dependency closure" grep -Fxq 'hyprland_dependency_policy=non-glibc-closure-bundled' "$VERIFY_DIR/shm/manifest"
+          fi
+          check_apk_entry "P4 probe watcher is packaged" 'assets/debai-wl/p4-probe-watch.sh'
+          check_apk_entry "P4 probe watcher service is packaged" 'assets/debai-wl/apkarchy-p4-probe-watch.service'
+          check_apk_entry "G2 keymap is packaged" 'assets/debai-wl/g2-keymap.xkb'
+          check_apk_absent "Guest rootfs is not bundled in APK" 'assets/uml/rootfs'
+          sha256sum "$APK" | tee apkarchy-debug.apk.sha256
+          sha256sum app/src/main/jniLibs/arm64-v8a/*.so | tee apkarchy-jniLibs.sha256
+          printf 'ASSERTION SUMMARY: PASS=%s FAIL=%s\n' "$PASS" "$FAILURES"
+          rm -rf "$VERIFY_DIR"
+          rm -f "$APK_ENTRIES_FILE"
+          if [[ "$FAILURES" -ne 0 ]]; then
             exit 1
           fi
-          sha256sum "$APK" | tee apkarchy-debug.apk.sha256
-          sha256sum app/src/main/jniLibs/arm64-v8a/*.so
       - name: Upload APK and build evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: apkarchy-android-uml-debug
           path: |
             app/build/outputs/apk/debug/app-debug.apk
+            apkarchy-debug.apk.sha256
+            apkarchy-jniLibs.sha256
+            apksigner-certificate.txt
+            package-badging.txt
             apkarchy-provenance.txt
+            fps-measurement.sha256
             apkarchy-payload.sha256
             g2-transport.sha256
             uml-binaries-K5.sha256

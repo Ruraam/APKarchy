@@ -1,7 +1,10 @@
 package dev.ruraam.apkarchy;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ComponentName;
+import android.content.ServiceConnection;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -11,6 +14,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.graphics.PixelFormat;
+import android.os.IBinder;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -20,7 +28,10 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.io.RandomAccessFile;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
     private static final long REFRESH_MS = 2000L;
@@ -28,8 +39,49 @@ public final class MainActivity extends Activity {
     private TextView status;
     private TextView logView;
     private ScrollView logScroll;
+    private SurfaceView graphicsSurface;
+    private UmlService umlService;
+    private boolean serviceBound;
+    private long surfaceGeneration = -1L;
+    private long presentationRequestId;
+    private Surface requestedSurface;
+    private boolean presentationRequestPending;
+    private int surfaceWidth;
+    private int surfaceHeight;
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            umlService = ((UmlService.LocalBinder) service).getService();
+            serviceBound = true;
+            attachCurrentSurface();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            umlService = null;
+            serviceBound = false;
+            surfaceGeneration = -1L;
+            requestedSurface = null;
+            presentationRequestPending = false;
+        }
+    };
+    private final SurfaceHolder.Callback surfaceCallback = new SurfaceHolder.Callback() {
+        @Override public void surfaceCreated(SurfaceHolder holder) { attachCurrentSurface(); }
+        @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            if (umlService == null || !holder.getSurface().isValid()) return;
+            if (surfaceGeneration < 0) {
+                attachCurrentSurface();
+            } else if (width != surfaceWidth || height != surfaceHeight) {
+                requestCurrentSurface();
+            }
+        }
+        @Override public void surfaceDestroyed(SurfaceHolder holder) { detachCurrentSurface(); }
+    };
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean followTail = true;
+    private final ExecutorService logReader = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "apkarchy-log-reader");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final AtomicBoolean logReadPending = new AtomicBoolean(false);
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             refresh();
@@ -49,6 +101,77 @@ public final class MainActivity extends Activity {
         title.setText("APKarchy — UML Android");
         title.setTextSize(22);
         root.addView(title);
+
+        Button installHyprlandWatcher = new Button(this);
+        installHyprlandWatcher.setText("Installer le watcher Hyprland");
+        installHyprlandWatcher.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Maintenance du watcher Hyprland")
+                .setMessage("Installe le watcher dans le rootfs existant via le canal K5 de maintenance, avec sauvegarde et retour arrière. Le système invité doit être arrêté. Cette action est distincte du lancement de Hyprland.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Installer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_INSTALL_HYPRLAND_WATCHER);
+                    startForegroundService(intent); followTail = true; refresh();
+                }).show());
+        root.addView(installHyprlandWatcher);
+
+        Button launchHyprland = new Button(this);
+        launchHyprland.setText("Lancer Hyprland");
+        launchHyprland.setOnClickListener(v -> {
+            if (umlService == null) { Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show(); return; }
+            try {
+                String request = umlService.requestHyprlandLaunch();
+                Toast.makeText(this, "Demande Hyprland " + request + " envoyée", Toast.LENGTH_LONG).show();
+                followTail = true; refresh();
+            } catch (RuntimeException e) { Toast.makeText(this, "Hyprland : " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+        });
+        root.addView(launchHyprland);
+
+        Button stopHyprland = new Button(this);
+        stopHyprland.setText("Arrêter Hyprland");
+        stopHyprland.setOnClickListener(v -> {
+            if (umlService == null) { Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show(); return; }
+            try {
+                String request = umlService.requestHyprlandStop();
+                Toast.makeText(this, "Arrêt Hyprland " + request + " demandé", Toast.LENGTH_LONG).show();
+                followTail = true; refresh();
+            } catch (RuntimeException e) { Toast.makeText(this, "Hyprland : " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+        });
+        root.addView(stopHyprland);
+
+        Button fpsMeasure = new Button(this);
+        fpsMeasure.setText("Mesure FPS");
+        fpsMeasure.setOnClickListener(v -> {
+            if (umlService == null) {
+                Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] runs = {
+                    "Run 1 — plafond 30 FPS (60 s, Hyprland/guest actifs)",
+                    "Run 2 — plafond 60 FPS (60 s, Hyprland/guest actifs)"
+            };
+            int[] caps = {30, 60};
+            new AlertDialog.Builder(this)
+                    .setTitle("Mesure FPS — damage plein écran")
+                    .setItems(runs, (dialog, which) -> {
+                        try {
+                            String request = umlService.requestFpsMeasurement(caps[which]);
+                            Toast.makeText(this, "Mesure " + caps[which] + " FPS " + request + " demandée", Toast.LENGTH_LONG).show();
+                            followTail = true;
+                            refresh();
+                        } catch (RuntimeException e) {
+                            Toast.makeText(this, "Mesure FPS : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    })
+                    .setNegativeButton("Annuler", null)
+                    .show();
+        });
+        root.addView(fpsMeasure);
+
+        graphicsSurface = new SurfaceView(this);
+        graphicsSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
+        graphicsSurface.getHolder().addCallback(surfaceCallback);
+        root.addView(graphicsSurface, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(220)));
 
         status = new TextView(this);
         status.setTextSize(13);
@@ -90,15 +213,158 @@ public final class MainActivity extends Activity {
         copy.setOnClickListener(v -> copyLog());
         buttons.addView(copy);
 
-        Button startK5 = new Button(this);
-        startK5.setText("Démarrer K5 — G2 headless");
-        startK5.setOnClickListener(v -> {
-            Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_START_K5);
-            startForegroundService(intent);
-            followTail = true;
-            refresh();
+        LinearLayout p4Buttons = new LinearLayout(this);
+        p4Buttons.setOrientation(LinearLayout.VERTICAL);
+        p4Buttons.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout p4Row1 = new LinearLayout(this);
+        p4Row1.setOrientation(LinearLayout.HORIZONTAL);
+        p4Row1.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout p4Row2 = new LinearLayout(this);
+        p4Row2.setOrientation(LinearLayout.HORIZONTAL);
+        p4Row2.setGravity(Gravity.CENTER_VERTICAL);
+        p4Buttons.addView(p4Row1, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        p4Buttons.addView(p4Row2, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        if (BuildConfig.DEBUG) root.addView(p4Buttons);
+
+        Button p4Start = new Button(this);
+        p4Start.setText("P4 début");
+        p4Start.setOnClickListener(v -> {
+            if (umlService == null) {
+                Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                String campaign = umlService.beginP4Campaign();
+                Toast.makeText(this, "Campagne " + campaign, Toast.LENGTH_SHORT).show();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
         });
-        root.addView(startK5);
+        p4Row1.addView(p4Start, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button p4Marker = new Button(this);
+        p4Marker.setText("Marqueur P4");
+        p4Marker.setOnClickListener(v -> {
+            if (umlService == null) return;
+            android.widget.EditText marker = new android.widget.EditText(this);
+            marker.setSingleLine(true);
+            marker.setHint("resize / detach / attach / guest-stop");
+            new AlertDialog.Builder(this).setTitle("Marqueur de transition P4")
+                    .setView(marker).setNegativeButton("Annuler", null)
+                    .setPositiveButton("Journaliser", (dialog, which) -> {
+                        try {
+                            umlService.markP4Transition(marker.getText().toString().trim());
+                        } catch (RuntimeException e) {
+                            Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }).show();
+        });
+        p4Row1.addView(p4Marker, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button p4End = new Button(this);
+        p4End.setText("P4 fin");
+        p4End.setOnClickListener(v -> {
+            if (umlService == null) return;
+            try {
+                umlService.endP4Campaign();
+                Toast.makeText(this, "Clôture P4 demandée ; résultat dans le journal", Toast.LENGTH_SHORT).show();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, "P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+        p4Row1.addView(p4End, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button p4Probe = new Button(this);
+        p4Probe.setText("Probe P4");
+        p4Probe.setOnClickListener(v -> {
+            if (umlService == null) {
+                Toast.makeText(this, "Service UML indisponible", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] choices = {"8 frames", "1000 frames", "10000 frames"};
+            int[] frameCounts = {8, 1000, 10000};
+            new AlertDialog.Builder(this).setTitle("Lancer le probe Wayland")
+                    .setItems(choices, (dialog, which) -> {
+                        try {
+                            String request = umlService.requestP4Probe(frameCounts[which]);
+                            Toast.makeText(this, "Probe " + request + " demandé", Toast.LENGTH_SHORT).show();
+                        } catch (RuntimeException e) {
+                            Toast.makeText(this, "Probe P4 : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }).setNegativeButton("Annuler", null).show();
+        });
+        p4Row2.addView(p4Probe, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button installP4Watcher = new Button(this);
+        installP4Watcher.setText("Installer\nwatcher P4");
+        installP4Watcher.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Installer le watcher P4 debug")
+                .setMessage("Maintenance K5 explicite du rootfs Btrfs existant : sauvegarde des éventuels fichiers précédents, installation du service HostFS et activation au prochain démarrage. Aucun téléchargement ni rebuild. Action réservée aux builds debug.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Installer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class)
+                            .setAction(UmlService.ACTION_INSTALL_P4_PROBE_SUPPORT);
+                    startForegroundService(intent);
+                    followTail = true;
+                    refresh();
+                }).show());
+        p4Row2.addView(installP4Watcher, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button rollbackP4Watcher = new Button(this);
+        rollbackP4Watcher.setText("Retirer\nwatcher P4");
+        rollbackP4Watcher.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Retirer le watcher P4 debug")
+                .setMessage("Maintenance K5 : désactivation du service et restauration des fichiers sauvegardés, ou suppression des fichiers créés par l'installation. Le rootfs existant est modifié sur place.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Restaurer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class)
+                            .setAction(UmlService.ACTION_ROLLBACK_P4_PROBE_SUPPORT);
+                    startForegroundService(intent);
+                    followTail = true;
+                    refresh();
+                }).show());
+        p4Row2.addView(rollbackP4Watcher, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button patchRootfs = new Button(this);
+        patchRootfs.setText("Réparer le rootfs (sans téléchargement)");
+        patchRootfs.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Réparer le rootfs installé")
+                .setMessage("APKarchy va arrêter le système invité si nécessaire, démarrer une maintenance UML, retirer le garde de démarrage redondant de debai-wl-agent et vérifier le fichier. Le rootfs Btrfs existant sera modifié sur place. Aucun téléchargement ni remplacement de l’image.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Réparer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_PATCH_ROOTFS);
+                    startForegroundService(intent);
+                    followTail = true;
+                    refresh();
+                })
+                .show());
+        root.addView(patchRootfs);
+
+        Button deployAgent = new Button(this);
+        deployAgent.setText("Déployer l’agent corrigé (maintenance)");
+        deployAgent.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Déployer l’agent Wayland corrigé")
+                .setMessage("Action manuelle distincte : vérification du rootfs Btrfs existant, maintenance K5 avec le service agent masqué, sauvegarde de l’agent et de ses deux métadonnées, puis remplacement atomique. Aucun téléchargement, rebuild ou démarrage automatique. L’instance UML doit être arrêtée. La sauvegarde sera conservée jusqu’à qualification matérielle.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Déployer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_DEPLOY_AGENT);
+                    startForegroundService(intent); followTail = true; refresh();
+                }).show());
+        root.addView(deployAgent);
+
+        Button rollbackAgent = new Button(this);
+        rollbackAgent.setText("Restaurer la sauvegarde de l’agent");
+        rollbackAgent.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Retour arrière de l’agent")
+                .setMessage("Restauration explicite de la dernière sauvegarde conservée via maintenance K5. L’instance UML doit être arrêtée.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Restaurer", (dialog, which) -> {
+                    Intent intent = new Intent(this, UmlService.class).setAction(UmlService.ACTION_ROLLBACK_AGENT);
+                    startForegroundService(intent); followTail = true; refresh();
+                }).show());
+        root.addView(rollbackAgent);
 
         Button terminal = new Button(this);
         terminal.setText("Terminal invité");
@@ -117,7 +383,7 @@ public final class MainActivity extends Activity {
 
         logScroll = new ScrollView(this);
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(220));
         logScroll.setLayoutParams(scrollParams);
         logScroll.addView(logView);
         logScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
@@ -128,13 +394,18 @@ public final class MainActivity extends Activity {
         });
         root.addView(logScroll);
 
-        setContentView(root, new LinearLayout.LayoutParams(
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(true);
+        pageScroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        setContentView(pageScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
         refresh();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        bindService(new Intent(this, UmlService.class), serviceConnection, Context.BIND_AUTO_CREATE);
         refresh();
         handler.removeCallbacks(ticker);
         handler.postDelayed(ticker, REFRESH_MS);
@@ -142,14 +413,96 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         handler.removeCallbacks(ticker);
+        detachCurrentSurface();
+        if (serviceBound) {
+            unbindService(serviceConnection);
+            serviceBound = false;
+            umlService = null;
+        }
         super.onPause();
+    }
+
+    private void attachCurrentSurface() {
+        requestCurrentSurface();
+    }
+
+    private void requestCurrentSurface() {
+        if (umlService == null || graphicsSurface == null) return;
+        SurfaceHolder holder = graphicsSurface.getHolder();
+        Surface surface = holder.getSurface();
+        if (surface == null || !surface.isValid()) return;
+        android.graphics.Rect frame = holder.getSurfaceFrame();
+        int width = frame.width();
+        int height = frame.height();
+        if (width <= 0 || height <= 0) return;
+        if (surface == requestedSurface && width == surfaceWidth && height == surfaceHeight
+                && (surfaceGeneration >= 0 || presentationRequestPending)) return;
+
+        final UmlService service = umlService;
+        final long requestId = ++presentationRequestId;
+        requestedSurface = surface;
+        presentationRequestPending = true;
+        surfaceGeneration = -1L;
+        surfaceWidth = width;
+        surfaceHeight = height;
+        service.requestPresentationSurface(surface, width, height, PixelFormat.RGBA_8888,
+                new UmlService.PresentationListener() {
+                    @Override public void onPresentationReady(
+                            Surface readySurface, int readyWidth, int readyHeight, long generation) {
+                        handler.post(() -> {
+                            if (isFinishing() || isDestroyed() || umlService != service
+                                    || requestId != presentationRequestId
+                                    || requestedSurface != readySurface
+                                    || graphicsSurface == null
+                                    || graphicsSurface.getHolder().getSurface() != readySurface
+                                    || surfaceWidth != readyWidth || surfaceHeight != readyHeight) {
+                                return;
+                            }
+                            presentationRequestPending = false;
+                            surfaceGeneration = generation;
+                            try { service.requestHyprlandRefresh(); }
+                            catch (RuntimeException e) {
+                                android.util.Log.w("APKarchy", "Hyprland refresh request failed after Surface attach", e);
+                            }
+                        });
+                    }
+
+                    @Override public void onPresentationFailed(Surface failedSurface, String reason) {
+                        handler.post(() -> {
+                            if (isFinishing() || isDestroyed() || umlService != service
+                                    || requestId != presentationRequestId
+                                    || requestedSurface != failedSurface) return;
+                            presentationRequestPending = false;
+                            requestedSurface = null;
+                            surfaceGeneration = -1L;
+                            Toast.makeText(MainActivity.this,
+                                    "Surface APKarchy indisponible : " + reason,
+                                    Toast.LENGTH_LONG).show();
+                        });
+                    }
+                });
+    }
+
+    private void detachCurrentSurface() {
+        ++presentationRequestId;
+        Surface previous = requestedSurface;
+        requestedSurface = null;
+        presentationRequestPending = false;
+        if (umlService != null && previous != null) {
+            umlService.requestPresentationSurface(null, 0, 0, PixelFormat.RGBA_8888, null);
+        }
+        surfaceGeneration = -1L;
+        surfaceWidth = 0;
+        surfaceHeight = 0;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void refresh() {
         SharedPreferences prefs = getSharedPreferences(UmlService.PREFS, MODE_PRIVATE);
         File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
-        File kernel = new File(nativeDir, "libuml.so");
-        File stub = new File(nativeDir, "libumlstub.so");
         File kernelK5 = new File(nativeDir, "libuml-k5.so");
         File stubK5 = new File(nativeDir, "libumlstub-k5.so");
         File log = new File(getFilesDir(), "logs/uml.log");
@@ -159,10 +512,8 @@ public final class MainActivity extends Activity {
 
         StringBuilder s = new StringBuilder();
         s.append("ABI : ").append(Build.SUPPORTED_ABIS[0]).append('\n');
-        s.append("Noyau UML : ").append(kernel.canExecute() ? "présent" : "absent").append('\n');
-        s.append("Stub UML : ").append(stub.canExecute() ? "présent" : "absent").append('\n');
-        s.append("Noyau K5 expérimental : ").append(kernelK5.canExecute() ? "présent" : "absent").append('\n');
-        s.append("Stub K5 expérimental : ").append(stubK5.canExecute() ? "présent" : "absent").append('\n');
+        s.append("Noyau UML K5 : ").append(kernelK5.canExecute() ? "présent" : "absent").append('\n');
+        s.append("Stub UML K5 : ").append(stubK5.canExecute() ? "présent" : "absent").append('\n');
         s.append("État : ").append(state).append('\n');
         s.append("PID : ").append(pid).append('\n');
         s.append("Code de sortie : ").append(exit.isEmpty() ? "(aucun)" : exit).append('\n');
@@ -171,18 +522,29 @@ public final class MainActivity extends Activity {
         s.append("Système guest : Btrfs uniquement");
         status.setText(s.toString());
 
-        String text = readLog(log);
-        if (!text.equals(logView.getText().toString())) {
-            logView.setText(text.isEmpty() ? "Aucun journal UML." : text);
-            if (followTail) {
-                logScroll.post(() -> logScroll.fullScroll(ScrollView.FOCUS_DOWN));
-            }
+        if (logReadPending.compareAndSet(false, true)) {
+            logReader.execute(() -> {
+                String text = readLog(log);
+                handler.post(() -> {
+                    logReadPending.set(false);
+                    if (isFinishing() || isDestroyed() || logView == null) return;
+                    if (!text.equals(logView.getText().toString())) {
+                        logView.setText(text.isEmpty() ? "Aucun journal UML." : text);
+                        if (followTail && logScroll != null) {
+                            logScroll.post(() -> logScroll.fullScroll(ScrollView.FOCUS_DOWN));
+                        }
+                    }
+                });
+            });
         }
     }
 
     private void copyLog() {
         File log = new File(getFilesDir(), "logs/uml.log");
         String text = readLog(log);
+        String streamText = readLog(new File(getFilesDir(), "uml-runtime/hostfs/apkarchy-hyprland.output"));
+        if (!streamText.isEmpty()) text += (text.isEmpty() ? "" : "\n\n")
+                + "=== Hyprland frame stream (HostFS) ===\n" + streamText;
         if (text.isEmpty()) {
             Toast.makeText(this, "Aucun journal à copier", Toast.LENGTH_SHORT).show();
             return;
@@ -193,25 +555,32 @@ public final class MainActivity extends Activity {
             return;
         }
         // Clipboard has size limits; copy tail if huge.
-        String clip = text.length() > 200000 ? text.substring(text.length() - 200000) : text;
+        String clip = text.length() > 60000 ? text.substring(text.length() - 60000) : text;
         cm.setPrimaryClip(ClipData.newPlainText("apkarchy-uml-log", clip));
         Toast.makeText(this, "Journal copié (" + clip.length() + " caractères)", Toast.LENGTH_SHORT).show();
     }
 
     private static String readLog(File file) {
+        final int max = 64 * 1024;
         try {
             if (!file.isFile()) return "";
-            byte[] bytes = Files.readAllBytes(file.toPath());
-            // Keep UI responsive; show last 256 KiB.
-            int max = 256 * 1024;
-            int start = Math.max(0, bytes.length - max);
-            String text = new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
-            if (start > 0) {
-                return "[... tronqué, " + start + " octets omis ...]\n" + text;
+            try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+                long length = input.length();
+                long start = Math.max(0L, length - max);
+                int count = (int) (length - start);
+                byte[] bytes = new byte[count];
+                input.seek(start);
+                input.readFully(bytes);
+                String text = new String(bytes, StandardCharsets.UTF_8);
+                return start > 0 ? "[... tronqué, " + start + " octets omis ...]\n" + text : text;
             }
-            return text;
         } catch (Exception e) {
             return "Lecture du journal impossible : " + e;
         }
+    }
+
+    @Override protected void onDestroy() {
+        logReader.shutdownNow();
+        super.onDestroy();
     }
 }
