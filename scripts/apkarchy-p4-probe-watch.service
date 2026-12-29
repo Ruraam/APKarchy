@@ -1,5 +1,5 @@
 [Unit]
-Description=APKarchy debug P4 Wayland probe HostFS trigger
+Description=APKarchy HostFS watcher for validated Hyprland launch and debug P4 Wayland probe
 Requires=apkarchy-ready.service apkarchy-debai-agent.service
 After=apkarchy-ready.service apkarchy-debai-agent.service
 
@@ -10,7 +10,7 @@ Restart=on-failure
 RestartSec=1
 NoNewPrivileges=no
 ProtectSystem=full
-ReadWritePaths=/run/apkarchy /mnt/apkarchy-hostfs
+ReadWritePaths=/run/apkarchy /mnt/apkarchy-hostfs /var/tmp
 
 [Install]
 WantedBy=multi-user.target

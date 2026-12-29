@@ -1,12 +1,12 @@
 package dev.ruraam.apkarchy;
 
-/** Generates the explicit, reversible K5 maintenance operation for the debug P4 watcher. */
+/** Generates the explicit, reversible K5 maintenance operation for the shared Hyprland/P4 watcher. */
 final class P4ProbeSupportDeployment {
     private P4ProbeSupportDeployment() {}
 
     static String script(String mode) {
         if (!"install".equals(mode) && !"rollback".equals(mode)) {
-            throw new IllegalArgumentException("Unsupported P4 probe support maintenance mode");
+            throw new IllegalArgumentException("Unsupported watcher maintenance mode");
         }
         StringBuilder s = new StringBuilder();
         s.append("#!/bin/sh\nset -eu\n")
