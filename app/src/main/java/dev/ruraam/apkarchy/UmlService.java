@@ -1752,7 +1752,7 @@ public final class UmlService extends Service {
         setHostfsDirectoryMode(hostfsDir);
         appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
                 + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
-                + " runtime=/mnt/apkarchy-hostfs/apkarchy-shm-runtime"
+                + " runtime=/var/tmp/apkarchy-hyprland"
                 + " manual=true rootfs_mutation=false device_test_pending=true");
     }
 
