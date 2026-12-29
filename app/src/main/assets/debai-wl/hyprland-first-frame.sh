@@ -70,6 +70,8 @@ package.path = (os.getenv("OMARCHY_PATH") or "/usr/share/omarchy") .. "/?.lua;" 
 require("default.hypr.helpers")
 require("default.hypr.looknfeel")
 require("default.hypr.software-rendering")
+-- Diagnostic r4: Hyprland disables file logs by default; PERF lines need them.
+hl.config({ debug = { disable_logs = false, enable_stdout_logs = true } })
 LUA
 
 readonly SOCKET_BASELINE="$LOG_DIR/wayland-sockets-before.txt"
