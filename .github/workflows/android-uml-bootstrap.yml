@@ -632,7 +632,7 @@ jobs:
           check "APK file exists and is non-empty" test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt 2>&1
           check "APK applicationId is dev.ruraam.apkarchy" grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          check "APK versionCode is 14" grep -Fq "versionCode='14'" package-badging.txt
+          check "APK versionCode is 15" grep -Fq "versionCode='15'" package-badging.txt
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt 2>&1; then
             printf 'ASSERTION PASS: APK signature cryptographic verification\n'
             PASS=$((PASS + 1))
