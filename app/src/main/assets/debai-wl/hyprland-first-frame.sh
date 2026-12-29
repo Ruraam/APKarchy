@@ -84,7 +84,7 @@ printf 'APKARCHY_HYPRLAND_ROOTFS_MUTATION=none\n'
 cat > "$LOG_DIR/hyprland-session.sh" <<'APKARCHY_SESSION'
 set -Eeuo pipefail
 fail() {
-  printf 'APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=%s\\n' "$*" >&2
+  printf 'APKARCHY_HYPRLAND_FIRST_FRAME_FAIL reason=%s\n' "$*" >&2
   exit 1
 }
 hostfs=$1
