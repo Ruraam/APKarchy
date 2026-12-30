@@ -17,7 +17,7 @@ if [[ -z "$NDK" ]]; then
 fi
 TOOLBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 KERNEL_SHA="32e5e10b81d8882bdaf77b71e4106a941840c750"
-DEBAI_SHA="d238696d27ad76ca89cb086ee392c144d24612d0"
+DEBAI_SHA="abbd03e003ec3c94ca4b5e339d256a50bb86bf9d"
 
 if [[ ! -x "$TOOLBIN/clang" ]]; then
   echo "BLOCKED: NDK r27c clang not found at $TOOLBIN" >&2

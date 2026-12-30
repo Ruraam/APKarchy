@@ -108,6 +108,35 @@ jobs:
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > k5-immutable.sha256
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so > m1-binaries.sha256
 
+      - name: - name: Record and pin qualified M1 kernel payload
+      - name:   if: success()
+      - name:   shell: bash
+      - name:   run: |
+      - name:     set -Eeuo pipefail
+      - name:     {
+      - name:       echo "format=apkarchy-m1-kernel-payload-v1"
+      - name:       echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
+      - name:       echo "debai_source=Ruraam/DebAI-Launcher@abbd03e003ec3c94ca4b5e339d256a50bb86bf9d"
+      - name:       echo "kernel_sha256=$(sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so | awk '{print $1}')"
+      - name:       echo "stub_sha256=$(sha256sum app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so | awk '{print $1}')"
+      - name:     } > m1-kernel-provenance.txt
+      - name:     cat m1-kernel-provenance.txt
+
+      - name: - name: Publish immutable M1 kernel payload
+      - name:   if: success()
+      - name:   uses: actions/upload-artifact@v4
+      - name:   with:
+      - name:     name: apkarchy-m1-kernel-payload
+      - name:     path: |
+      - name:       app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so
+      - name:       app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so
+      - name:       m1-binaries.sha256
+      - name:       M1.config
+      - name:       k5-m1-config-diff.txt
+      - name:       m1-kernel-provenance.txt
+      - name:     if-no-files-found: error
+      - name:     retention-days: 90
+
       - name: Verify M1 launcher and immutable rootfs contract
         shell: bash
         run: |
@@ -192,7 +221,7 @@ jobs:
             echo "format=apkarchy-m1-physmem-build-v1"
             echo "workflow_commit=$GITHUB_SHA"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "debai_source=Ruraam/DebAI-Launcher@d238696d27ad76ca89cb086ee392c144d24612d0"
+            echo "debai_source=Ruraam/DebAI-Launcher@abbd03e003ec3c94ca4b5e339d256a50bb86bf9d"
             echo "k5_artifact_run=$K5_ARTIFACT_RUN"
             echo "k5_artifact_sha256=$K5_ARTIFACT_SHA256"
             echo "rootfs_release=arch-rootfs-51869548063"
