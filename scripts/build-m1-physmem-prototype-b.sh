@@ -79,7 +79,7 @@ EOF
   make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$wrapper" HOSTCC=clang HOSTCXX=clang++ olddefconfig
   cp .config "$ROOT/M1.config"
   python3 "$ROOT/scripts/compare-k5-m1-config.py" "$ROOT/K5.config" .config "$ROOT/k5-m1-config-diff.txt"
-  grep -Fxq 'allowed_difference_count=1' "$ROOT/k5-m1-config-diff.txt"
+  grep -Fxq 'allowed_difference_count=4' "$ROOT/k5-m1-config-diff.txt"
   grep -Fxq 'RESULT=PASS' "$ROOT/k5-m1-config-diff.txt"
   grep -q '^CONFIG_DEBAI_M1_PHYSMEM=y$' .config
   grep -q '^CONFIG_SECCOMP=y$' .config
@@ -111,7 +111,7 @@ EOF
   cp .config "$ROOT/M1.config"
   {
     echo "M1_KERNEL_NDK=27.0.12077973"
-    echo "M1_CONFIG_COMPARISON=PASS allowed_difference_count=1"
+    echo "M1_CONFIG_COMPARISON=PASS allowed_difference_count=4"
   } >> "$ROOT/m1-compile.log"
 }
 

@@ -130,7 +130,7 @@ jobs:
           done
           grep -Eq '^M1_EFFECTIVE_CLANG_TARGET=PASS aarch64(-unknown)?-linux-android30$' m1-compile.log
           grep -Fq 'M1_KERNEL_NDK=27.0.12077973' m1-compile.log
-          grep -Fq 'M1_CONFIG_COMPARISON=PASS allowed_difference_count=1' m1-compile.log
+          grep -Fq 'M1_CONFIG_COMPARISON=PASS allowed_difference_count=4' m1-compile.log
           sha256sum -c uml-binaries-K5.sha256
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > k5-immutable.sha256
 
@@ -154,7 +154,7 @@ jobs:
             echo "stub_sha256=$M1_STUB_SHA256"
             echo "kernel_ndk=27.0.12077973"
             echo "kernel_android_target=aarch64-linux-android30"
-            echo "config_comparison=PASS allowed_difference_count=1"
+            echo "config_comparison=PASS allowed_difference_count=4"
             echo "kernel_recompiled=true"
           } > m1-kernel-provenance.txt
           echo "M1_KERNEL_PIN=PASS sha256=$M1_KERNEL_SHA256"
@@ -183,7 +183,7 @@ jobs:
           grep -Fq 'KERNEL_M1' app/src/main/java/dev/ruraam/apkarchy/UmlKernelCommand.java
           grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
           grep -Fq 'CONFIG_DEBAI_M1_PHYSMEM=y' M1.config
-          grep -Fxq 'allowed_difference_count=1' k5-m1-config-diff.txt
+          grep -Fxq 'allowed_difference_count=4' k5-m1-config-diff.txt
           grep -Fxq 'RESULT=PASS' k5-m1-config-diff.txt
 
       - name: Set up Gradle

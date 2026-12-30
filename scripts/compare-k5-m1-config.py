@@ -46,7 +46,18 @@ allowed = {
         "M1-only built-in driver that reserves the GPA window and validates "
         "the imported DMA-BUF backing with bidirectional host/guest patterns."
     ),
-
+    "CONFIG_PAHOLE_HAS_BTF_TAG": (
+        "n",
+        "Runner pahole capability metadata; differs from the K5 build runner."
+    ),
+    "CONFIG_PAHOLE_HAS_LANG_EXCLUDE": (
+        "n",
+        "Runner pahole capability metadata; differs from the K5 build runner."
+    ),
+    "CONFIG_PAHOLE_VERSION": (
+        "0",
+        "Runner pahole version metadata; differs from the K5 build runner."
+    ),
 }
 
 changes = []
