@@ -47,12 +47,12 @@ allowed = {
         "the imported DMA-BUF backing with bidirectional host/guest patterns."
     ),
     "CONFIG_PAHOLE_HAS_BTF_TAG": (
-        "n",
-        "Runner pahole capability metadata; differs from the K5 build runner."
+        "<absent>",
+        "Runner pahole capability metadata; symbol is absent on the M1 runner."
     ),
     "CONFIG_PAHOLE_HAS_LANG_EXCLUDE": (
-        "n",
-        "Runner pahole capability metadata; differs from the K5 build runner."
+        "<absent>",
+        "Runner pahole capability metadata; symbol is absent on the M1 runner."
     ),
     "CONFIG_PAHOLE_VERSION": (
         "0",
