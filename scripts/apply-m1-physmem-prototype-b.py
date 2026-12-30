@@ -211,6 +211,7 @@ static void m1_install_workfn(struct work_struct *work)
 	bool sync_started = false;
 	int fd, err;
 
+	pr_info("M1_WORKER_BEGIN\\n");
 	spin_lock_irqsave(&m1_pending_lock, flags);
 	fd = m1_pending_fd;
 	if (fd >= 0) {
@@ -250,6 +251,7 @@ static void m1_install_workfn(struct work_struct *work)
 		goto fail;
 	sync_started = false;
 
+	pr_info("M1_WORKER_STAGE stage=identity_ok dev=%llu ino=%llu size=%llu\\n", dev, ino, size);
 	stage = "map_fixed";
 	err = os_map_memory((void *)__va(m1_gpa_base), fd, 0,
 			    UML_M1_DMABUF_SIZE, 1, 1, 0);
@@ -260,6 +262,7 @@ static void m1_install_workfn(struct work_struct *work)
 	spin_lock_irqsave(&m1_pending_lock, flags);
 	m1_pending_fd = -1;
 	spin_unlock_irqrestore(&m1_pending_lock, flags);
+	pr_info("M1_FD_READY_WAKE fd=%d\\n", fd);
 	smp_store_release(&m1_dmabuf_ready, true);
 	pr_info("M1_FD_RECEIVED=PASS fd=%d dev=%llu ino=%llu size=%llu uuid_match=1 gpa=0x%lx m1_probe_copy_bytes=0 shadow_bytes=0 staging_bytes=0 kernel_cpu_dma_buf_sync_pairs=1\\n",
 		fd, dev, ino, size, m1_gpa_base);
@@ -285,6 +288,8 @@ int uml_m1_physmem_install_fd(int fd, const u8 uuid[16])
 {
 	unsigned long flags;
 
+	pr_info("M1_FD_QUEUE_BEGIN fd=%d\\n", fd);
+
 	if (fd < 0)
 		return -EINVAL;
 	spin_lock_irqsave(&m1_pending_lock, flags);
@@ -302,6 +307,7 @@ int uml_m1_physmem_install_fd(int fd, const u8 uuid[16])
 		if (m1_pending_fd == fd)
 			m1_pending_fd = -1;
 		spin_unlock_irqrestore(&m1_pending_lock, flags);
+		pr_err("M1_FD_QUEUE_FAIL fd=%d errno=%d\\n", fd, -EBUSY);
 		WRITE_ONCE(m1_install_error, -EBUSY);
 		wake_up_all(&m1_dmabuf_wait);
 		return -EBUSY;
@@ -312,7 +318,9 @@ int uml_m1_physmem_install_fd(int fd, const u8 uuid[16])
 
 int uml_m1_physmem_wait_ready(void)
 {
-	long rc = wait_event_interruptible_timeout(m1_dmabuf_wait,
+	long rc;
+	pr_info("M1_GUEST_WAIT_READY_BEGIN\\n");
+	rc = wait_event_interruptible_timeout(m1_dmabuf_wait,
 						   smp_load_acquire(&m1_dmabuf_ready) ||
 						   READ_ONCE(m1_install_error),
 						   msecs_to_jiffies(120000));
@@ -321,6 +329,7 @@ int uml_m1_physmem_wait_ready(void)
 	if (rc <= 0)
 		return rc == 0 ? -ETIMEDOUT : (int)rc;
 	err = READ_ONCE(m1_install_error);
+	pr_info("M1_GUEST_WAIT_READY_END rc=%ld err=%d\\n", rc, err);
 	return err ? err : 0;
 }
 
@@ -519,6 +528,7 @@ edit("arch/um/drivers/virtio_uml.c",
 \t\t\t}
 \t\t\tbreak;
 \t\tcase VHOST_USER_SLAVE_SHARED_OBJECT_LOOKUP:
+\t\t\tpr_info("M1_VU_SHARED_LOOKUP_RX size=%u fds=%u\\n", msg.msg.header.size, req_fds_num);
 \t\t\tif (req_fds_num != 1 ||
 \t\t\t    msg.msg.header.size != sizeof(msg.msg.payload.shared_msg)) {
 \t\t\t\tvu_err(vu_dev, "invalid shared-object lookup payload/fd count %u/%u\\n",
@@ -770,6 +780,7 @@ static int m1_fail(struct uml_m1_shared *shared, const char *stage, int err)
 
 static int debai_m1_test_thread(void *unused)
 {
+\tpr_info("M1_GUEST_THREAD_START\n");
 \tunsigned long gpa, size;
 \tu8 *base;
 \tstruct uml_m1_shared *shared;
@@ -792,6 +803,7 @@ static int debai_m1_test_thread(void *unused)
 \tif (rc)
 \t\treturn m1_fail(shared, "header_sync_start", rc);
 \tWRITE_ONCE(shared->magic, UML_M1_SHARED_MAGIC);
+\tpr_info("M1_GUEST_HEADER_WRITE gpa=0x%lx size=%lu\n", gpa, size);
 \tWRITE_ONCE(shared->version, UML_M1_SHARED_VERSION);
 \tWRITE_ONCE(shared->error, 0);
 \tWRITE_ONCE(shared->gpa, gpa);
@@ -865,6 +877,7 @@ static int debai_m1_test_thread(void *unused)
 
 static int __init debai_m1_physmem_init(void)
 {
+\tpr_info("M1_GUEST_DRIVER_INIT\n");
 \tstruct task_struct *task = kthread_run(debai_m1_test_thread, NULL,
 \t\t\t\t\t      "debai-m1-physmem");
 \treturn IS_ERR(task) ? PTR_ERR(task) : 0;
