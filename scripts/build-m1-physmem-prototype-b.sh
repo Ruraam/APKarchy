@@ -43,8 +43,29 @@ for a in "\$@"; do case "\$a" in -c|-E|-S|-M|-MM) exec "\$REAL" "\$@";; esac; do
 exec "\$REAL" "\$@" -no-pie
 EOF
   chmod +x "$wrapper"
-  "$wrapper" -### -x c -c /dev/null -o "$WORK/android-api-probe.o" 2> "$WORK/android-api-probe.log"
-  grep -Fq 'aarch64-linux-android30' "$WORK/android-api-probe.log"
+  mkdir -p "$WORK"
+  set +e
+  "$wrapper" -### -x c -c /dev/null -o "$WORK/android-api-probe.o" > "$WORK/android-api-probe.log" 2>&1
+  probe_status=$?
+  set -e
+  echo "M1_CLANG_PROBE_EXIT=$probe_status"
+  echo "M1_CLANG_PROBE_RAW_BEGIN"
+  cat "$WORK/android-api-probe.log"
+  echo "M1_CLANG_PROBE_RAW_END"
+  if [[ "$probe_status" -ne 0 ]]; then
+    echo "M1_CLANG_PROBE=FAIL clang -### returned $probe_status"
+    exit "$probe_status"
+  fi
+  if ! grep -Eq 'aarch64(-unknown)?-linux-android30' "$WORK/android-api-probe.log"; then
+    echo "M1_CLANG_PROBE=FAIL expected Android API 30 target"
+    exit 1
+  fi
+  EFFECTIVE_TARGET="$(awk 'match($0, /aarch64(-unknown)?-linux-android30/) { print substr($0, RSTART, RLENGTH); exit }' "$WORK/android-api-probe.log")"
+  test -n "$EFFECTIVE_TARGET"
+  : > "$ROOT/m1-compile.log"
+  cat "$WORK/android-api-probe.log" >> "$ROOT/m1-compile.log"
+  printf 'M1_EFFECTIVE_CLANG_TARGET=PASS %s\\n' "$EFFECTIVE_TARGET" >> "$ROOT/m1-compile.log"
+  echo "M1_CLANG_PROBE=PASS normalized_target=$EFFECTIVE_TARGET"
   export PATH="$tool:$PATH"
   export CC="$wrapper"
   export CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30
@@ -67,7 +88,7 @@ EOF
 
   sed -i 's/-Wl,-n -Wl,--no-rosegment -static/-Wl,--no-rosegment -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -static/' arch/um/kernel/skas/Makefile
   grep -q 'max-page-size=16384' arch/um/kernel/skas/Makefile
-  make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$wrapper" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)" 2>&1 | tee "$ROOT/m1-compile.log"
+  make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$wrapper" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)" 2>&1 | tee -a "$ROOT/m1-compile.log"
 
   find . -maxdepth 8 -name stub_exe -type f -print -exec cp {} "$JNI/libumlstub-m1-physmem.so" \;
   test -s linux
@@ -90,7 +111,6 @@ EOF
   cp .config "$ROOT/M1.config"
   {
     echo "M1_KERNEL_NDK=27.0.12077973"
-    echo "M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android30"
     echo "M1_CONFIG_COMPARISON=PASS allowed_difference_count=1"
   } >> "$ROOT/m1-compile.log"
 }

@@ -123,7 +123,7 @@ jobs:
               [ "$((align))" -ge 16384 ] || { echo "LOAD alignment below 16 KiB: $align"; exit 1; }
             done
           done
-          grep -Fq 'M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android30' m1-compile.log
+          grep -Eq '^M1_EFFECTIVE_CLANG_TARGET=PASS aarch64(-unknown)?-linux-android30 m1-compile.log m1-compile.log
           grep -Fq 'M1_KERNEL_NDK=27.0.12077973' m1-compile.log
           grep -Fq 'M1_CONFIG_COMPARISON=PASS allowed_difference_count=1' m1-compile.log
           sha256sum -c uml-binaries-K5.sha256
@@ -309,6 +309,7 @@ jobs:
             apkarchy-m1-provenance.txt
             m1-binaries.sha256
             m1-compile.log
+            build/m1-physmem-prototype-b/android-api-probe.log
             uml-binaries-K5.sha256
             K5.config
             M1.config
