@@ -58,7 +58,10 @@ grep -q '^CONFIG_DEBAI_M1_PHYSMEM=y$' .config || {
   exit 3
 }
 
-grep -Eq '^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-gnu
+grep -Eq '^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-gnu$' scripts/Makefile.clang
+sed -i -E 's/^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-gnu$/CLANG_TARGET_FLAGS_arm64 := aarch64-linux-android29/' scripts/Makefile.clang
+grep -Eq '^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-android29$' scripts/Makefile.clang
+echo "M1_KBUILD_TARGET_PATCH=PASS aarch64-linux-android29"
 export CC="$TOOLBIN/clang"
 export HOSTCC="$TOOLBIN/clang"
 export HOSTCXX="$TOOLBIN/clang++"
