@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class UmlService extends Service {
     public static final String ACTION_START = "dev.ruraam.apkarchy.action.START";
+    public static final String EXTRA_KERNEL_VARIANT = "kernelVariant";
     public static final String ACTION_STOP = "dev.ruraam.apkarchy.action.STOP";
     public static final String ACTION_PATCH_ROOTFS = "dev.ruraam.apkarchy.action.PATCH_ROOTFS";
     public static final String ACTION_DEPLOY_AGENT = "dev.ruraam.apkarchy.action.DEPLOY_AGENT";
@@ -645,12 +646,19 @@ public final class UmlService extends Service {
             return START_NOT_STICKY;
         }
         stopRequested = false;
-        final String kernelVariant = UmlKernelCommand.KERNEL_K5;
+        String requestedKernelVariant = intent == null ? null : intent.getStringExtra(EXTRA_KERNEL_VARIANT);
+        final String kernelVariant = UmlKernelCommand.KERNEL_M1.equals(requestedKernelVariant)
+                ? UmlKernelCommand.KERNEL_M1 : UmlKernelCommand.KERNEL_K5;
         startForegroundCompat();
         setState("starting");
         guestStartPending = true;
         worker.execute(() -> startGuest(startId, kernelVariant));
         return START_NOT_STICKY;
+    }
+
+    private static boolean isDebaiVariant(String kernelVariant) {
+        return UmlKernelCommand.KERNEL_K5.equals(kernelVariant)
+                || UmlKernelCommand.KERNEL_M1.equals(kernelVariant);
     }
 
     private void requestStop(int startId) {
@@ -720,7 +728,7 @@ public final class UmlService extends Service {
             requireBtrfs(guest);
 
             String vhostSocket = null;
-            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+            if (isDebaiVariant(kernelVariant)) {
                 final DebaiVhostBackend[] backendHolder = new DebaiVhostBackend[1];
                 p4Metrics.resetTransportSequenceForNewGuest();
                 activeGuestSessionEpoch = guestSessionEpochSequence.incrementAndGet();
@@ -778,7 +786,7 @@ public final class UmlService extends Service {
                 if (presenterSnapshot != null) {
                     presenterSnapshot.presenter.resumeGuestFrames();
                 }
-                backend.start();
+                backend.start(UmlKernelCommand.KERNEL_M1.equals(kernelVariant));
                 vhostSocket = DebaiVhostBackend.socketPaths(runtime)[0].getAbsolutePath();
                 appendLogLine(log, "APKARCHY_DEBAI_BACKEND_READY=1 socket=" + vhostSocket);
             }
@@ -811,7 +819,7 @@ public final class UmlService extends Service {
             prelude.append("APKARCHY_SECCOMP_REQUESTED=").append(seccompRequested).append('\n');
             prelude.append("APKARCHY_MODE_REQUESTED=").append(command.requestedMode).append('\n');
             prelude.append("APKARCHY_KERNEL_VARIANT=").append(kernelVariant).append('\n');
-            prelude.append("APKARCHY_DEBAI_BACKEND=").append(UmlKernelCommand.KERNEL_K5.equals(kernelVariant)).append('\n');
+            prelude.append("APKARCHY_DEBAI_BACKEND=").append(isDebaiVariant(kernelVariant)).append('\n');
             boolean tmpIsTmpfs = isTmpfs(command.tmpDir);
             prelude.append("APKARCHY_TMPDIR=").append(command.tmpDir.getAbsolutePath()).append('\n');
             prelude.append("APKARCHY_TMPDIR_IS_TMPFS=").append(tmpIsTmpfs).append('\n');
@@ -877,7 +885,7 @@ public final class UmlService extends Service {
                         appendLogLine(log, "APKARCHY_HOST_SYSTEMD_READY=1 source=hostfs-witness");
                     }
                 }
-                if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+                if (isDebaiVariant(kernelVariant)) {
                     // HostFS witnesses distinguish a missing VirtIO device from an agent
                     // startup/runtime failure; no console or PTY is used as control transport.
                     if (!debaiAgentUnitStartedLogged && debaiAgentUnitStarted.isFile()) {
@@ -902,7 +910,7 @@ public final class UmlService extends Service {
                         debaiAgentLogOffset = mirrorDebaiAgentLog(debaiAgentLog, log, debaiAgentLogOffset);
                     }
                 }
-                if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)
+                if (isDebaiVariant(kernelVariant)
                         && !debaiAgentReadyLogged && debaiAgentLog.isFile()
                         && readLog(debaiAgentLog).contains("agent listening on ")) {
                     debaiAgentReadyLogged = true;

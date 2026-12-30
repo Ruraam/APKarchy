@@ -194,6 +194,26 @@ public final class MainActivity extends Activity {
         });
         buttons.addView(start);
 
+        if (BuildConfig.DEBUG) {
+            Button m1Test = new Button(this);
+            m1Test.setText("M1 — test physmem");
+            m1Test.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Prototype M1 — physmem réservée")
+                    .setMessage("Arrêter toute session en cours. M1 démarre un noyau expérimental distinct de K5. Après le démarrage, lancer ahb-probe avec APKARCHY_M0_SOCKET=@apkarchy-m1-physmem. Le rootfs et K5 ne sont pas modifiés.")
+                    .setNegativeButton("Annuler", null)
+                    .setPositiveButton("Démarrer M1", (dialog, which) -> {
+                        Intent intent = new Intent(this, UmlService.class)
+                                .setAction(UmlService.ACTION_START)
+                                .putExtra(UmlService.EXTRA_KERNEL_VARIANT, UmlKernelCommand.KERNEL_M1);
+                        startForegroundService(intent);
+                        followTail = true;
+                        refresh();
+                    }).show());
+            root.addView(m1Test);
+        }
+
+
+
         Button stop = new Button(this);
         stop.setText("Arrêter");
         stop.setOnClickListener(v -> {

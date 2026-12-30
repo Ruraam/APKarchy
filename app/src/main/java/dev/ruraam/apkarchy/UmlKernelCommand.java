@@ -19,6 +19,7 @@ final class UmlKernelCommand {
     static final int DEFAULT_MEMORY_MIB = 2048;
     static final int DEFAULT_CPUS = 4;
     static final String KERNEL_K5 = "K5";
+    static final String KERNEL_M1 = "M1-PHYSMEM";
     static final String DEBAI_WL_VIRTIO_ID = "3736735745";
 
     static final class Config {
@@ -109,17 +110,22 @@ final class UmlKernelCommand {
             throw new IllegalArgumentException("Guest init must be an absolute path");
         }
 
-        if (!KERNEL_K5.equals(config.kernelVariant)) {
+        boolean isK5 = KERNEL_K5.equals(config.kernelVariant);
+        boolean isM1 = KERNEL_M1.equals(config.kernelVariant);
+        if (!isK5 && !isM1) {
             throw new IllegalArgumentException("Unsupported UML kernel variant: " + config.kernelVariant);
         }
-        if (KERNEL_K5.equals(config.kernelVariant) && config.vhostUserSocket != null
+        if (isM1 && config.vhostUserSocket == null) {
+            throw new IllegalArgumentException("M1 requires the DebAI vhost-user backend");
+        }
+        if ((isK5 || isM1) && config.vhostUserSocket != null
                 && (!new File(config.vhostUserSocket).isAbsolute()
                 || config.vhostUserSocket.indexOf('\n') >= 0
                 || config.vhostUserSocket.indexOf(' ') >= 0)) {
-            throw new IllegalArgumentException("K5 vhost-user socket path must be absolute and contain no whitespace");
+            throw new IllegalArgumentException("vhost-user socket path must be absolute and contain no whitespace");
         }
-        String kernelName = "libuml-k5.so";
-        String stubName = "libumlstub-k5.so";
+        String kernelName = isM1 ? "libuml-m1-physmem.so" : "libuml-k5.so";
+        String stubName = isM1 ? "libumlstub-m1-physmem.so" : "libumlstub-k5.so";
         File kernel = new File(config.nativeDir, kernelName);
         File stub = new File(config.nativeDir, stubName);
         requireExecutable(kernel, "UML kernel missing or not executable");
@@ -153,7 +159,7 @@ final class UmlKernelCommand {
         command.add("con1=fd:0,fd:1");
         // Console 1 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
-        if (KERNEL_K5.equals(config.kernelVariant) && config.vhostUserSocket != null) {
+        if ((KERNEL_K5.equals(config.kernelVariant) || KERNEL_M1.equals(config.kernelVariant)) && config.vhostUserSocket != null) {
             // The DebAI agent control path is a dedicated VirtIO protocol, not a UML console.
             // A null socket intentionally boots K5 without the optional device (offline maintenance).
             command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);

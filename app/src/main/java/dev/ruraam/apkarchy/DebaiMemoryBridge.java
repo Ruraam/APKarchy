@@ -1,6 +1,10 @@
 package dev.ruraam.apkarchy;
 
 import android.os.ParcelFileDescriptor;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.StructStat;
+import android.util.Log;
 
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
@@ -106,15 +110,50 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
     }
 
     @Override public void onMemoryRegion(ParcelFileDescriptor descriptor, long gpa,
-                                         long length, long fileOffset) {
+                                         long length, long fileOffset, long expectedDev,
+                                         long expectedIno, long expectedSize) {
         if (closed.get()) {
             closeQuietly(descriptor);
             return;
         }
         try {
+            boolean expectedIdentity = expectedDev >= 0 && expectedIno >= 0 && expectedSize > 0;
+            if (expectedIdentity) {
+                StructStat stat = Os.fstat(descriptor.getFileDescriptor());
+                boolean m1Region = expectedSize == 8_294_400L;
+                String identityTag = m1Region
+                        ? "APKARCHY_M1_MEMORY_REGION_IDENTITY"
+                        : "APKARCHY_MEMORY_REGION_IDENTITY";
+                boolean rangeMatches = length > 0 && expectedSize >= length
+                        && fileOffset >= 0 && fileOffset <= expectedSize - length;
+                if (m1Region) {
+                    rangeMatches = rangeMatches && length == expectedSize && fileOffset == 0;
+                }
+                boolean identityMatches = rangeMatches
+                        && stat.st_dev == expectedDev && stat.st_ino == expectedIno
+                        && stat.st_size == expectedSize;
+                if (!identityMatches) {
+                    Log.e("APKarchy-M1", identityTag + "=BLOCKED gpa=0x" + Long.toHexString(gpa)
+                            + " length=" + length + " offset=" + fileOffset
+                            + " actual_dev=" + stat.st_dev + " actual_ino=" + stat.st_ino
+                            + " actual_size=" + stat.st_size + " expected_dev=" + expectedDev
+                            + " expected_ino=" + expectedIno + " expected_size=" + expectedSize);
+                    closeQuietly(descriptor);
+                    onFailure("DebAI memory fd identity mismatch at GPA 0x" + Long.toHexString(gpa));
+                    return;
+                }
+                Log.i("APKarchy-M1", identityTag + "=PASS"
+                        + " gpa=0x" + Long.toHexString(gpa)
+                        + " length=" + length + " fileOffset=" + fileOffset
+                        + " dev=" + stat.st_dev + " ino=" + stat.st_ino + " fdSize=" + stat.st_size
+                        + " expected_dev=" + expectedDev + " expected_ino=" + expectedIno
+                        + " expected_size=" + expectedSize);
+            }
             memory.register(descriptor, gpa, length, fileOffset);
         } catch (IOException e) {
             onFailure("Cannot register DebAI guest RAM: " + e.getMessage());
+        } catch (ErrnoException e) {
+            onFailure("Cannot stat DebAI memory fd: " + e.getMessage());
         }
     }
 

@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Owns the experimental DebAI vhost-user backend process and its control channel.
  *
- * This class deliberately does not start UML. The caller must select K5 explicitly
- * and must not treat backend readiness as guest-device or graphical-session readiness.
+ * This class deliberately does not start UML. The caller selects K5 or experimental M1
+ * explicitly and must not treat backend readiness as guest-device readiness.
  */
 final class DebaiVhostBackend {
     static final long DEFAULT_START_TIMEOUT_MS = 8_000L;
@@ -32,7 +32,8 @@ final class DebaiVhostBackend {
     interface Listener {
         /** Ownership of descriptor transfers to the listener. Close it when no longer needed. */
         void onMemoryRegion(ParcelFileDescriptor descriptor, long guestPhysicalStart,
-                           long length, long fileOffset);
+                           long length, long fileOffset, long expectedDev,
+                           long expectedIno, long expectedSize);
         void onSlot(long id, long guestPhysicalAddress, long size, boolean contiguous,
                     long hash, long flags, long frameSequence);
         void onFailure(String reason);
@@ -50,9 +51,13 @@ final class DebaiVhostBackend {
         final long hash;
         final long flags;
         final long frameSequence;
+        final long fdDev;
+        final long fdIno;
+        final long fdSize;
 
         private ControlMessage(int type, long a, long b, long c,
-                               boolean contiguous, long hash, long flags, long frameSequence) {
+                               boolean contiguous, long hash, long flags, long frameSequence,
+                               long fdDev, long fdIno, long fdSize) {
             this.type = type;
             this.a = a;
             this.b = b;
@@ -61,6 +66,9 @@ final class DebaiVhostBackend {
             this.hash = hash;
             this.flags = flags;
             this.frameSequence = frameSequence;
+            this.fdDev = fdDev;
+            this.fdIno = fdIno;
+            this.fdSize = fdSize;
         }
     }
 
@@ -114,16 +122,27 @@ final class DebaiVhostBackend {
         }
         String[] p = line.trim().split(" +");
         try {
-            if (p.length == 4 && "mem".equals(p[0])) {
+            if ((p.length == 4 || p.length == 7) && "mem".equals(p[0])) {
                 long gpa = Long.parseUnsignedLong(p[1]);
                 long length = Long.parseUnsignedLong(p[2]);
                 long offset = Long.parseUnsignedLong(p[3]);
+                long fdDev = -1;
+                long fdIno = -1;
+                long fdSize = -1;
+                if (p.length == 7) {
+                    fdDev = Long.parseUnsignedLong(p[4]);
+                    fdIno = Long.parseUnsignedLong(p[5]);
+                    fdSize = Long.parseUnsignedLong(p[6]);
+                    if (fdDev < 0 || fdIno < 0 || fdSize <= 0) {
+                        throw new IOException("Invalid DebAI memory fd identity");
+                    }
+                }
                 if (gpa < 0 || length <= 0 || offset < 0
                         || gpa > Long.MAX_VALUE - length || offset > Long.MAX_VALUE - length) {
                     throw new IOException("Invalid DebAI memory region bounds");
                 }
                 return new ControlMessage(ControlMessage.MEMORY, gpa, length, offset,
-                        false, 0, 0, 0);
+                        false, 0, 0, 0, fdDev, fdIno, fdSize);
             }
             if (p.length == 8 && "slot2".equals(p[0])) {
                 long id = Long.parseUnsignedLong(p[1]);
@@ -139,7 +158,7 @@ final class DebaiVhostBackend {
                 long frameSequence = Long.parseUnsignedLong(p[7]);
                 if (frameSequence <= 0) throw new IOException("Invalid DebAI frame sequence");
                 return new ControlMessage(ControlMessage.SLOT, id, gpa, size,
-                        "1".equals(p[4]), hash, flags, frameSequence);
+                        "1".equals(p[4]), hash, flags, frameSequence, -1, -1, -1);
             }
         } catch (NumberFormatException e) {
             throw new IOException("Malformed DebAI control number", e);
@@ -148,6 +167,10 @@ final class DebaiVhostBackend {
     }
 
     void start() throws IOException {
+        start(false);
+    }
+
+    void start(boolean m1Enabled) throws IOException {
         synchronized (lock) {
             if (process != null) throw new IllegalStateException("DebAI backend already started");
             stopping = false;
@@ -172,9 +195,13 @@ final class DebaiVhostBackend {
 
         Process started;
         try {
-            started = new ProcessBuilder(binary.getAbsolutePath(),
-                    vhostPath.getAbsolutePath(), controlPath.getAbsolutePath())
-                    .redirectErrorStream(true)
+            ProcessBuilder builder = new ProcessBuilder(binary.getAbsolutePath(),
+                    vhostPath.getAbsolutePath(), controlPath.getAbsolutePath());
+            builder.environment().remove("APKARCHY_M1_PHYSMEM");
+            if (m1Enabled) {
+                builder.environment().put("APKARCHY_M1_PHYSMEM", "1");
+            }
+            started = builder.redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
                     .start();
         } catch (IOException e) {
@@ -297,7 +324,8 @@ final class DebaiVhostBackend {
                         }
                         if (listener != null) {
                             try {
-                                listener.onMemoryRegion(duplicate, message.a, message.b, message.c);
+                                listener.onMemoryRegion(duplicate, message.a, message.b, message.c,
+                                        message.fdDev, message.fdIno, message.fdSize);
                                 duplicate = null; // ownership transferred
                             } finally {
                                 if (duplicate != null) try { duplicate.close(); } catch (IOException ignored) {}

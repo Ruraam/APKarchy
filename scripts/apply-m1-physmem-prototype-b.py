@@ -1,0 +1,881 @@
+#!/usr/bin/env python3
+"""Apply the pinned M1 reserved-physmem prototype to linux-um-arm64."""
+from pathlib import Path
+import sys
+root = Path(sys.argv[1]).resolve()
+
+def edit(rel, old, new):
+    path = root / rel
+    text = path.read_text()
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"{rel}: expected one anchor, found {count}: {old[:80]!r}")
+    path.write_text(text.replace(old, new, 1))
+
+edit("arch/um/drivers/vhost_user.h",
+"""#define VHOST_USER_PROTOCOL_F_INBAND_NOTIFICATIONS\t14
+""",
+"""#define VHOST_USER_PROTOCOL_F_INBAND_NOTIFICATIONS\t14
+#define VHOST_USER_PROTOCOL_F_BACKEND_SEND_FD\t\t10
+#define VHOST_USER_PROTOCOL_F_SHARED_OBJECT\t\t18
+""")
+edit("arch/um/drivers/vhost_user.h",
+"""#define VHOST_USER_SUPPORTED_PROTOCOL_F\t(BIT_ULL(VHOST_USER_PROTOCOL_F_MQ) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_REPLY_ACK) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_SLAVE_REQ) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_CONFIG) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_INBAND_NOTIFICATIONS))
+""",
+"""#define VHOST_USER_SUPPORTED_PROTOCOL_F\t(BIT_ULL(VHOST_USER_PROTOCOL_F_MQ) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_REPLY_ACK) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_SLAVE_REQ) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_CONFIG) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_INBAND_NOTIFICATIONS) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_BACKEND_SEND_FD) | \\
+\t\t\t\t\t BIT_ULL(VHOST_USER_PROTOCOL_F_SHARED_OBJECT))
+""")
+edit("arch/um/drivers/vhost_user.h",
+"""\tVHOST_USER_SLAVE_VRING_CALL = 4,
+};
+""",
+"""\tVHOST_USER_SLAVE_VRING_CALL = 4,
+\tVHOST_USER_SLAVE_SHARED_OBJECT_LOOKUP = 8,
+};
+
+struct vhost_user_shared_msg {
+\tu8 uuid[16];
+} __packed;
+""")
+edit("arch/um/drivers/vhost_user.h",
+"""\tstruct vhost_user_mem_regions mem_regions;
+};
+""",
+"""\tstruct vhost_user_mem_regions mem_regions;
+\tstruct vhost_user_shared_msg shared_msg;
+};
+""")
+
+edit("arch/um/include/shared/os.h",
+"""extern int os_stat_fd(const int fd, struct uml_stat *buf);
+""",
+"""extern int os_stat_fd(const int fd, struct uml_stat *buf);
+extern int os_get_fd_identity(int fd, unsigned long long *dev,
+\t\t\t      unsigned long long *ino,
+\t\t\t      unsigned long long *size);
+""")
+edit("arch/um/os-Linux/file.c",
+"""int os_stat_file(const char *file_name, struct uml_stat *ubuf)
+""",
+"""int os_get_fd_identity(int fd, unsigned long long *dev,
+\t\t       unsigned long long *ino, unsigned long long *size)
+{
+\tstruct stat64 sbuf;
+\tint err;
+
+\tCATCH_EINTR(err = fstat64(fd, &sbuf));
+\tif (err < 0)
+\t\treturn -errno;
+\t*dev = sbuf.st_dev;
+\t*ino = sbuf.st_ino;
+\t*size = sbuf.st_size;
+\treturn 0;
+}
+
+int os_stat_file(const char *file_name, struct uml_stat *ubuf)
+""")
+
+edit("arch/um/kernel/physmem.c",
+"""#include <linux/module.h>
+#include <linux/memblock.h>
+#include <linux/mm.h>
+#include <linux/pfn.h>
+""",
+"""#include <linux/module.h>
+#include <linux/memblock.h>
+#include <linux/mm.h>
+#include <linux/pfn.h>
+#include <linux/kernel.h>
+#include <linux/wait.h>
+#include <linux/jiffies.h>
+#include <linux/smp.h>
+#include <linux/string.h>
+#include <linux/dma-buf.h>
+#include <linux/spinlock.h>
+#include <linux/workqueue.h>
+#include <shared/m1_physmem.h>
+""")
+edit("arch/um/kernel/physmem.c",
+"""static int physmem_fd = -1;
+""",
+"""static int physmem_fd = -1;
+static int m1_dmabuf_fd = -1;
+static unsigned long m1_gpa_base;
+static unsigned long m1_reserved_size;
+static bool m1_dmabuf_ready;
+static int m1_pending_fd = -1;
+static u8 m1_pending_uuid[16];
+static int m1_install_error;
+static DEFINE_SPINLOCK(m1_pending_lock);
+static void m1_install_workfn(struct work_struct *work);
+static DECLARE_WORK(m1_install_work, m1_install_workfn);
+static DECLARE_WAIT_QUEUE_HEAD(m1_dmabuf_wait);
+""")
+edit("arch/um/kernel/physmem.c",
+"""\tunsigned long reserve = reserve_end - start;
+\tunsigned long map_size = len - reserve;
+\tint err;
+""",
+"""\tunsigned long reserve = reserve_end - start;
+\tunsigned long map_size = len - reserve;
+\tunsigned long m1_align;
+\tint err;
+""")
+edit("arch/um/kernel/physmem.c",
+"""\tif (len <= reserve) {
+\t\tos_warn("Too few physical memory! Needed=%lu, given=%lu\\n",
+\t\t\treserve, len);
+\t\texit(1);
+\t}
+
+\tphysmem_fd = create_mem_file(len);
+""",
+"""\tif (len <= reserve) {
+\t\tos_warn("Too few physical memory! Needed=%lu, given=%lu\\n",
+\t\t\treserve, len);
+\t\texit(1);
+\t}
+
+\tm1_align = max_t(unsigned long, PAGE_SIZE, UM_KERN_PAGE_SIZE);
+\tm1_reserved_size = ALIGN(UML_M1_DMABUF_SIZE, m1_align);
+\tif (len <= reserve + m1_reserved_size ||
+\t    !IS_ALIGNED(len - m1_reserved_size, m1_align)) {
+\t\tos_warn("M1_BLOCKED=physmem_window_alignment len=%lu reserve=%lu window=%lu align=%lu\\n",
+\t\t\tlen, reserve, m1_reserved_size, m1_align);
+\t\texit(1);
+\t}
+\tm1_gpa_base = len - m1_reserved_size;
+
+\tphysmem_fd = create_mem_file(len);
+""")
+edit("arch/um/kernel/physmem.c",
+"""\tmemblock_add(__pa(start), len);
+\tmemblock_reserve(__pa(start), reserve);
+""",
+"""\tmemblock_add(__pa(start), len);
+\tmemblock_reserve(__pa(start), reserve);
+\tmemblock_reserve(m1_gpa_base, m1_reserved_size);
+\tpr_info("M1_GPA_RESERVED base=0x%lx size=%lu actual=%lu page_size=%lu host_page_size=%lu\\n",
+\t\tm1_gpa_base, m1_reserved_size, UML_M1_DMABUF_SIZE,
+\t\tPAGE_SIZE, UM_KERN_PAGE_SIZE);
+""")
+edit("arch/um/kernel/physmem.c",
+"""int phys_mapping(unsigned long phys, unsigned long long *offset_out)
+{
+\tint fd = -1;
+
+\tif (phys < physmem_size) {
+\t\tfd = physmem_fd;
+\t\t*offset_out = phys;
+\t}
+
+\treturn fd;
+}
+EXPORT_SYMBOL(phys_mapping);
+""",
+"""int phys_mapping(unsigned long phys, unsigned long long *offset_out)
+{
+\tint fd = -1;
+
+\tif (phys >= m1_gpa_base &&
+\t    phys < m1_gpa_base + m1_reserved_size) {
+\t\tfd = READ_ONCE(m1_dmabuf_fd);
+\t\tif (fd >= 0)
+\t\t\t*offset_out = phys - m1_gpa_base;
+\t} else if (phys < physmem_size) {
+\t\tfd = physmem_fd;
+\t\t*offset_out = phys;
+\t}
+
+\treturn fd;
+}
+EXPORT_SYMBOL(phys_mapping);
+
+static void m1_install_workfn(struct work_struct *work)
+{
+	unsigned long flags;
+	unsigned long long dev = 0, ino = 0, size = 0;
+	struct dma_buf_sync sync;
+	u8 uuid[16];
+	const char *stage = "pending_fd";
+	bool sync_started = false;
+	int fd, err;
+
+	spin_lock_irqsave(&m1_pending_lock, flags);
+	fd = m1_pending_fd;
+	if (fd >= 0) {
+		m1_pending_fd = -2;
+		memcpy(uuid, m1_pending_uuid, sizeof(uuid));
+	}
+	spin_unlock_irqrestore(&m1_pending_lock, flags);
+	if (fd < 0)
+		return;
+
+	stage = "set_cloexec";
+	err = os_set_exec_close(fd);
+	if (err < 0)
+		goto fail;
+	stage = "fstat";
+	err = os_get_fd_identity(fd, &dev, &ino, &size);
+	if (err < 0)
+		goto fail;
+	stage = "identity";
+	if (size != UML_M1_DMABUF_SIZE ||
+	    memcmp(uuid, &dev, sizeof(dev)) ||
+	    memcmp(uuid + sizeof(dev), &ino, sizeof(ino))) {
+		err = -ESTALE;
+		goto fail;
+	}
+
+	stage = "dma_buf_sync_start";
+	sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ;
+	err = os_ioctl_generic(fd, DMA_BUF_IOCTL_SYNC, (unsigned long)&sync);
+	if (err < 0)
+		goto fail;
+	sync_started = true;
+	stage = "dma_buf_sync_end";
+	sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+	err = os_ioctl_generic(fd, DMA_BUF_IOCTL_SYNC, (unsigned long)&sync);
+	if (err < 0)
+		goto fail;
+	sync_started = false;
+
+	stage = "map_fixed";
+	err = os_map_memory((void *)__va(m1_gpa_base), fd, 0,
+			    UML_M1_DMABUF_SIZE, 1, 1, 0);
+	if (err < 0)
+		goto fail;
+
+	WRITE_ONCE(m1_dmabuf_fd, fd);
+	spin_lock_irqsave(&m1_pending_lock, flags);
+	m1_pending_fd = -1;
+	spin_unlock_irqrestore(&m1_pending_lock, flags);
+	smp_store_release(&m1_dmabuf_ready, true);
+	pr_info("M1_FD_RECEIVED=PASS fd=%d dev=%llu ino=%llu size=%llu uuid_match=1 gpa=0x%lx m1_probe_copy_bytes=0 shadow_bytes=0 staging_bytes=0 kernel_cpu_dma_buf_sync_pairs=1\\n",
+		fd, dev, ino, size, m1_gpa_base);
+	wake_up_all(&m1_dmabuf_wait);
+	return;
+
+fail:
+	if (sync_started) {
+		sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+		os_ioctl_generic(fd, DMA_BUF_IOCTL_SYNC, (unsigned long)&sync);
+	}
+	pr_err("M1_FD_INSTALL=BLOCKED stage=%s errno=%d dev=%llu ino=%llu size=%llu\\n",
+	       stage, err, dev, ino, size);
+	WRITE_ONCE(m1_install_error, err);
+	spin_lock_irqsave(&m1_pending_lock, flags);
+	m1_pending_fd = -1;
+	spin_unlock_irqrestore(&m1_pending_lock, flags);
+	wake_up_all(&m1_dmabuf_wait);
+	os_close_file(fd);
+}
+
+int uml_m1_physmem_install_fd(int fd, const u8 uuid[16])
+{
+	unsigned long flags;
+
+	if (fd < 0)
+		return -EINVAL;
+	spin_lock_irqsave(&m1_pending_lock, flags);
+	if (m1_pending_fd != -1 || READ_ONCE(m1_dmabuf_fd) >= 0 ||
+	    READ_ONCE(m1_install_error)) {
+		spin_unlock_irqrestore(&m1_pending_lock, flags);
+		return -EBUSY;
+	}
+	m1_pending_fd = fd;
+	memcpy(m1_pending_uuid, uuid, sizeof(m1_pending_uuid));
+	spin_unlock_irqrestore(&m1_pending_lock, flags);
+
+	if (!schedule_work(&m1_install_work)) {
+		spin_lock_irqsave(&m1_pending_lock, flags);
+		if (m1_pending_fd == fd)
+			m1_pending_fd = -1;
+		spin_unlock_irqrestore(&m1_pending_lock, flags);
+		WRITE_ONCE(m1_install_error, -EBUSY);
+		wake_up_all(&m1_dmabuf_wait);
+		return -EBUSY;
+	}
+	pr_info("M1_FD_QUEUED=PASS fd=%d\\n", fd);
+	return 0;
+}
+
+int uml_m1_physmem_wait_ready(void)
+{
+	long rc = wait_event_interruptible_timeout(m1_dmabuf_wait,
+						   smp_load_acquire(&m1_dmabuf_ready) ||
+						   READ_ONCE(m1_install_error),
+						   msecs_to_jiffies(120000));
+	int err;
+
+	if (rc <= 0)
+		return rc == 0 ? -ETIMEDOUT : (int)rc;
+	err = READ_ONCE(m1_install_error);
+	return err ? err : 0;
+}
+
+unsigned long uml_m1_physmem_gpa(void)
+{
+\treturn m1_gpa_base;
+}
+
+unsigned long uml_m1_physmem_size(void)
+{
+\treturn UML_M1_DMABUF_SIZE;
+}
+
+int uml_m1_physmem_sync(unsigned long long flags)
+{
+\tstruct dma_buf_sync sync = { .flags = flags };
+\tint fd = READ_ONCE(m1_dmabuf_fd);
+
+\tif (fd < 0)
+\t\treturn -ENODEV;
+\treturn os_ioctl_generic(fd, DMA_BUF_IOCTL_SYNC, (unsigned long)&sync);
+}
+""")
+
+edit("arch/um/drivers/virtio_uml.c",
+"""#include <shared/as-layout.h>
+""",
+"""#include <shared/as-layout.h>
+#include <shared/m1_physmem.h>
+""")
+edit("arch/um/drivers/virtio_uml.c",
+"""static int vhost_user_recv_req(struct virtio_uml_device *vu_dev,
+\t\t\t       struct vhost_user_msg *msg,
+\t\t\t       size_t max_payload_size)
+{
+\tint rc = vhost_user_recv(vu_dev, vu_dev->req_fd, msg,
+\t\t\t\t max_payload_size, false);
+
+\tif (rc)
+\t\treturn rc;
+
+\tif ((msg->header.flags & ~VHOST_USER_FLAG_NEED_REPLY) !=
+\t\t\tVHOST_USER_VERSION)
+\t\treturn -EPROTO;
+
+\treturn 0;
+}
+""",
+"""static int vhost_user_recv_req(struct virtio_uml_device *vu_dev,
+\t\t\t       struct vhost_user_msg *msg,
+\t\t\t       size_t max_payload_size,
+\t\t\t       int *fds, unsigned int *num_fds)
+{
+\tint received_fds[2] = { -1, -1 };
+\tssize_t n;
+\tsize_t size;
+\tint rc;
+
+\t*num_fds = 0;
+\tn = os_rcv_fd_msg(vu_dev->req_fd, received_fds,
+\t\t\t  ARRAY_SIZE(received_fds), &msg->header,
+\t\t\t  sizeof(msg->header));
+\tif (n < 0)
+\t\treturn n;
+\tif (!n)
+\t\treturn -ECONNRESET;
+\tif (n < sizeof(msg->header)) {
+\t\trc = full_read(vu_dev->req_fd,
+\t\t\t       (char *)&msg->header + n,
+\t\t\t       sizeof(msg->header) - n, false);
+\t\tif (rc)
+\t\t\tgoto err;
+\t}
+\tsize = msg->header.size;
+\tif (size > max_payload_size) {
+\t\trc = -EMSGSIZE;
+\t\tgoto err;
+\t}
+\trc = full_read(vu_dev->req_fd, &msg->payload, size, false);
+\tif (rc)
+\t\tgoto err;
+\tif ((msg->header.flags & ~VHOST_USER_FLAG_NEED_REPLY) !=
+\t\t\tVHOST_USER_VERSION) {
+\t\trc = -EPROTO;
+\t\tgoto err;
+\t}
+\tif (received_fds[0] >= 0)
+\t\tfds[(*num_fds)++] = received_fds[0];
+\tif (received_fds[1] >= 0)
+\t\tfds[(*num_fds)++] = received_fds[1];
+\treturn 0;
+
+err:
+\tif (received_fds[0] >= 0)
+\t\tos_close_file(received_fds[0]);
+\tif (received_fds[1] >= 0)
+\t\tos_close_file(received_fds[1]);
+\treturn rc;
+}
+""")
+edit("arch/um/drivers/virtio_uml.c",
+"""static irqreturn_t vu_req_read_message(struct virtio_uml_device *vu_dev,
+\t\t\t\t       struct time_travel_event *ev)
+{
+\tstruct virtqueue *vq;
+\tint response = 1;
+\tstruct {
+\t\tstruct vhost_user_msg msg;
+\t\tu8 extra_payload[512];
+\t} msg;
+\tint rc;
+\tirqreturn_t irq_rc = IRQ_NONE;
+
+\twhile (1) {
+\t\trc = vhost_user_recv_req(vu_dev, &msg.msg,
+\t\t\t\t\t sizeof(msg.msg.payload) +
+\t\t\t\t\t sizeof(msg.extra_payload));
+\t\tif (rc)
+\t\t\tbreak;
+
+\t\tswitch (msg.msg.header.request) {
+\t\tcase VHOST_USER_SLAVE_CONFIG_CHANGE_MSG:
+\t\t\tvu_dev->config_changed_irq = true;
+\t\t\tresponse = 0;
+\t\t\tbreak;
+\t\tcase VHOST_USER_SLAVE_VRING_CALL:
+\t\t\tvirtio_device_for_each_vq((&vu_dev->vdev), vq) {
+\t\t\t\tif (vq->index == msg.msg.payload.vring_state.index) {
+\t\t\t\t\tresponse = 0;
+\t\t\t\t\tvu_dev->vq_irq_vq_map |= BIT_ULL(vq->index);
+\t\t\t\t\tbreak;
+\t\t\t\t}
+\t\t\t}
+\t\t\tbreak;
+\t\tcase VHOST_USER_SLAVE_IOTLB_MSG:
+\t\t\t/* not supported - VIRTIO_F_ACCESS_PLATFORM */
+\t\tcase VHOST_USER_SLAVE_VRING_HOST_NOTIFIER_MSG:
+\t\t\t/* not supported - VHOST_USER_PROTOCOL_F_HOST_NOTIFIER */
+\t\tdefault:
+\t\t\tvu_err(vu_dev, "unexpected slave request %d\\n",
+\t\t\t       msg.msg.header.request);
+\t\t}
+
+\t\tif (ev && !vu_dev->suspended)
+\t\t\ttime_travel_add_irq_event(ev);
+
+\t\tif (msg.msg.header.flags & VHOST_USER_FLAG_NEED_REPLY)
+\t\t\tvhost_user_reply(vu_dev, &msg.msg, response);
+\t\tirq_rc = IRQ_HANDLED;
+\t}
+\t/* mask EAGAIN as we try non-blocking read until socket is empty */
+\tvu_dev->recv_rc = (rc == -EAGAIN) ? 0 : rc;
+\treturn irq_rc;
+}
+""",
+"""static irqreturn_t vu_req_read_message(struct virtio_uml_device *vu_dev,
+\t\t\t\t       struct time_travel_event *ev)
+{
+\tstruct virtqueue *vq;
+\tstruct {
+\t\tstruct vhost_user_msg msg;
+\t\tu8 extra_payload[512];
+\t} msg;
+\tint req_fds[2];
+\tunsigned int req_fds_num;
+\tint response, rc, i;
+\tirqreturn_t irq_rc = IRQ_NONE;
+
+\twhile (1) {
+\t\treq_fds[0] = req_fds[1] = -1;
+\t\treq_fds_num = 0;
+\t\tresponse = 1;
+\t\trc = vhost_user_recv_req(vu_dev, &msg.msg,
+\t\t\t\t\t sizeof(msg.msg.payload) +
+\t\t\t\t\t sizeof(msg.extra_payload),
+\t\t\t\t\t req_fds, &req_fds_num);
+\t\tif (rc)
+\t\t\tbreak;
+
+\t\tswitch (msg.msg.header.request) {
+\t\tcase VHOST_USER_SLAVE_CONFIG_CHANGE_MSG:
+\t\t\tif (req_fds_num)
+\t\t\t\tbreak;
+\t\t\tvu_dev->config_changed_irq = true;
+\t\t\tresponse = 0;
+\t\t\tbreak;
+\t\tcase VHOST_USER_SLAVE_VRING_CALL:
+\t\t\tif (req_fds_num)
+\t\t\t\tbreak;
+\t\t\tvirtio_device_for_each_vq((&vu_dev->vdev), vq) {
+\t\t\t\tif (vq->index == msg.msg.payload.vring_state.index) {
+\t\t\t\t\tresponse = 0;
+\t\t\t\t\tvu_dev->vq_irq_vq_map |= BIT_ULL(vq->index);
+\t\t\t\t\tbreak;
+\t\t\t\t}
+\t\t\t}
+\t\t\tbreak;
+\t\tcase VHOST_USER_SLAVE_SHARED_OBJECT_LOOKUP:
+\t\t\tif (req_fds_num != 1 ||
+\t\t\t    msg.msg.header.size != sizeof(msg.msg.payload.shared_msg)) {
+\t\t\t\tvu_err(vu_dev, "invalid shared-object lookup payload/fd count %u/%u\\n",
+\t\t\t\t       msg.msg.header.size, req_fds_num);
+\t\t\t\tbreak;
+\t\t\t}
+\t\t\trc = uml_m1_physmem_install_fd(req_fds[0],
+\t\t\t\t\tmsg.msg.payload.shared_msg.uuid);
+\t\t\tif (rc < 0) {
+\t\t\t\tvu_err(vu_dev, "M1 DMA-BUF install failed: %d\\n", rc);
+\t\t\t\tbreak;
+\t\t\t}
+\t\t\treq_fds[0] = -1;
+\t\t\tresponse = 0;
+\t\t\tbreak;
+\t\tcase VHOST_USER_SLAVE_IOTLB_MSG:
+\t\t\t/* not supported - VIRTIO_F_ACCESS_PLATFORM */
+\t\tcase VHOST_USER_SLAVE_VRING_HOST_NOTIFIER_MSG:
+\t\t\t/* not supported - VHOST_USER_PROTOCOL_F_HOST_NOTIFIER */
+\t\tdefault:
+\t\t\tvu_err(vu_dev, "unexpected slave request %d\\n",
+\t\t\t       msg.msg.header.request);
+\t\t}
+\t\tfor (i = 0; i < ARRAY_SIZE(req_fds); i++)
+\t\t\tif (req_fds[i] >= 0)
+\t\t\t\tos_close_file(req_fds[i]);
+
+\t\tif (ev && !vu_dev->suspended)
+\t\t\ttime_travel_add_irq_event(ev);
+
+\t\tif (msg.msg.header.flags & VHOST_USER_FLAG_NEED_REPLY)
+\t\t\tvhost_user_reply(vu_dev, &msg.msg, response);
+\t\tirq_rc = IRQ_HANDLED;
+\t}
+\t/* mask EAGAIN as we try non-blocking read until socket is empty */
+\tvu_dev->recv_rc = (rc == -EAGAIN) ? 0 : rc;
+\treturn irq_rc;
+}
+""")
+edit("arch/um/drivers/virtio_uml.c",
+"""\t/* Use a pipe for slave req fd, SIGIO is not supported for eventfd */
+""",
+"""\t/* os_pipe() is a Unix socketpair here; SCM_RIGHTS is supported. */
+""")
+edit("arch/um/drivers/virtio_uml.c",
+"""\tstruct vhost_user_msg msg = {
+\t\t.header.request = VHOST_USER_SET_MEM_TABLE,
+\t\t.header.size = offsetof(typeof(msg.payload.mem_regions), regions[1]),
+\t\t.payload.mem_regions.num = 1,
+\t};
+\tunsigned long reserved = uml_reserved - uml_physmem;
+\tint fds[2];
+\tint rc;
+""",
+"""\tstruct vhost_user_msg msg = {
+\t\t.header.request = VHOST_USER_SET_MEM_TABLE,
+\t\t.header.size = offsetof(typeof(msg.payload.mem_regions), regions[2]),
+\t\t.payload.mem_regions.num = 2,
+\t};
+\tunsigned long reserved = uml_reserved - uml_physmem;
+\tunsigned long m1_gpa, m1_size;
+\tint fds[2];
+\tint rc;
+""")
+edit("arch/um/drivers/virtio_uml.c",
+"""\trc = vhost_user_init_mem_region(reserved, physmem_size - reserved,
+\t\t\t\t\t&fds[0],
+\t\t\t\t\t&msg.payload.mem_regions.regions[0]);
+
+\tif (rc < 0)
+\t\treturn rc;
+
+\treturn vhost_user_send(vu_dev, false, &msg, fds,
+\t\t\t       msg.payload.mem_regions.num);
+""",
+"""\trc = uml_m1_physmem_wait_ready();
+\tif (rc < 0) {
+\t\tvu_err(vu_dev, "M1 DMA-BUF handoff not ready: %d\\n", rc);
+\t\treturn rc;
+\t}
+\tm1_gpa = uml_m1_physmem_gpa();
+\tm1_size = uml_m1_physmem_size();
+\tif (m1_gpa <= reserved || m1_gpa + m1_size > physmem_size)
+\t\treturn -EINVAL;
+
+\trc = vhost_user_init_mem_region(reserved, m1_gpa - reserved,
+\t\t\t\t\t&fds[0],
+\t\t\t\t\t&msg.payload.mem_regions.regions[0]);
+\tif (rc < 0)
+\t\treturn rc;
+\trc = vhost_user_init_mem_region(m1_gpa, m1_size, &fds[1],
+\t\t\t\t\t&msg.payload.mem_regions.regions[1]);
+\tif (rc < 0)
+\t\treturn rc;
+
+\tpr_info("M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+\t\tm1_gpa, m1_size, fds[0], fds[1]);
+\treturn vhost_user_send(vu_dev, false, &msg, fds,
+\t\t\t       msg.payload.mem_regions.num);
+""")
+
+header = root / "arch/um/include/shared/m1_physmem.h"
+header.parent.mkdir(parents=True, exist_ok=True)
+header.write_text(r"""/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef __UML_M1_PHYSMEM_H__
+#define __UML_M1_PHYSMEM_H__
+
+#include <linux/types.h>
+
+#define UML_M1_DMABUF_SIZE 8294400UL
+#define UML_M1_SHARED_MAGIC 0x314d3142
+#define UML_M1_SHARED_VERSION 1
+
+struct uml_m1_shared {
+\tu32 magic;
+\tu32 version;
+\tu32 phase;
+\tu32 error;
+\tu64 gpa;
+\tu64 size;
+\tu64 page_size;
+\tu64 data_offset;
+\tu64 guest_hash;
+\tu64 host_hash;
+\tu64 final_hash;
+};
+
+int uml_m1_physmem_install_fd(int fd, const u8 uuid[16]);
+int uml_m1_physmem_wait_ready(void);
+unsigned long uml_m1_physmem_gpa(void);
+unsigned long uml_m1_physmem_size(void);
+int uml_m1_physmem_sync(unsigned long long flags);
+
+#endif
+""".replace("\\t", "\t"))
+
+driver = root / "drivers/misc/debai_m1_physmem.c"
+driver.write_text(r"""// SPDX-License-Identifier: GPL-2.0
+#include <linux/delay.h>
+#include <linux/dma-buf.h>
+#include <linux/init.h>
+#include <linux/kernel.h>
+#include <linux/kthread.h>
+#include <linux/smp.h>
+#include <linux/types.h>
+#include <shared/m1_physmem.h>
+#include <asm/page.h>
+
+#define M1_PHASE_ERROR U32_MAX
+#define M1_TIMEOUT_MS 30000
+#define M1_FNV0 1469598103934665603ULL
+
+static u8 m1_pattern(u64 seed, u64 off)
+{
+\treturn (u8)((u8)seed + (u8)off * 131 + (u8)(off >> 8) * 17);
+}
+
+static u64 m1_hash_step(u64 hash, u8 byte)
+{
+\treturn (hash ^ byte) * 1099511628211ULL;
+}
+
+static u64 m1_fill(u8 *base, size_t start, size_t end, u64 seed)
+{
+\tu64 hash = M1_FNV0;
+\tsize_t off;
+
+\tfor (off = start; off < end; off++) {
+\t\tu8 byte = m1_pattern(seed, off);
+\t\tWRITE_ONCE(base[off], byte);
+\t\thash = m1_hash_step(hash, byte);
+\t}
+\treturn hash;
+}
+
+static int m1_verify(u8 *base, size_t start, size_t end, u64 seed,
+\t\t     u64 *hash_out)
+{
+\tu64 hash = M1_FNV0;
+\tsize_t off;
+
+\tfor (off = start; off < end; off++) {
+\t\tu8 want = m1_pattern(seed, off);
+\t\tu8 got = READ_ONCE(base[off]);
+\t\tif (got != want) {
+\t\t\tpr_err("M1_GUEST_PATTERN_MISMATCH offset=%zu got=%02x want=%02x\\n",
+\t\t\t       off, got, want);
+\t\t\treturn -EILSEQ;
+\t\t}
+\t\thash = m1_hash_step(hash, got);
+\t}
+\t*hash_out = hash;
+\treturn 0;
+}
+
+static int m1_sync(unsigned long long flags)
+{
+\treturn uml_m1_physmem_sync(flags);
+}
+
+static void m1_phase(struct uml_m1_shared *shared, u32 phase)
+{
+\tsmp_wmb();
+\tWRITE_ONCE(shared->phase, phase);
+\tsmp_wmb();
+}
+
+static int m1_wait_phase(struct uml_m1_shared *shared, u32 target)
+{
+\tunsigned int waited;
+
+\tfor (waited = 0; waited < M1_TIMEOUT_MS; waited++) {
+\t\tu32 error = READ_ONCE(shared->error);
+\t\tu32 phase = READ_ONCE(shared->phase);
+\t\tsmp_rmb();
+\t\tif (error || phase == M1_PHASE_ERROR)
+\t\t\treturn -EIO;
+\t\tif (phase == target)
+\t\t\treturn 0;
+\t\tmsleep(1);
+\t}
+\treturn -ETIMEDOUT;
+}
+
+static int m1_fail(struct uml_m1_shared *shared, const char *stage, int err)
+{
+\tif (!m1_sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE)) {
+\t\tWRITE_ONCE(shared->error, (u32)-err);
+\t\tm1_phase(shared, M1_PHASE_ERROR);
+\t\tm1_sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+\t}
+\tpr_err("M1_GUEST_RESULT=BLOCKED stage=%s errno=%d\\n", stage, err);
+\treturn err;
+}
+
+static int debai_m1_test_thread(void *unused)
+{
+\tunsigned long gpa, size;
+\tu8 *base;
+\tstruct uml_m1_shared *shared;
+\tu64 guest_hash, host_hash, final_hash;
+\tint rc;
+
+\trc = uml_m1_physmem_wait_ready();
+\tif (rc) {
+\t\tpr_err("M1_GUEST_RESULT=BLOCKED stage=fd_wait errno=%d\\n", rc);
+\t\treturn rc;
+\t}
+\tgpa = uml_m1_physmem_gpa();
+\tsize = uml_m1_physmem_size();
+\tif (size <= PAGE_SIZE)
+\t\treturn -EINVAL;
+\tbase = (u8 *)__va(gpa);
+\tshared = (struct uml_m1_shared *)base;
+
+\trc = m1_sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "header_sync_start", rc);
+\tWRITE_ONCE(shared->magic, UML_M1_SHARED_MAGIC);
+\tWRITE_ONCE(shared->version, UML_M1_SHARED_VERSION);
+\tWRITE_ONCE(shared->error, 0);
+\tWRITE_ONCE(shared->gpa, gpa);
+\tWRITE_ONCE(shared->size, size);
+\tWRITE_ONCE(shared->page_size, PAGE_SIZE);
+\tWRITE_ONCE(shared->data_offset, PAGE_SIZE);
+\tm1_phase(shared, 0);
+\trc = m1_sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "header_sync_end", rc);
+
+\trc = m1_wait_phase(shared, 1);
+\tif (rc)
+\t\treturn m1_fail(shared, "host_ready", rc);
+\trc = m1_sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "guest_write_start", rc);
+\tguest_hash = m1_fill(base, PAGE_SIZE, size, 0x31);
+\tWRITE_ONCE(shared->guest_hash, guest_hash);
+\trc = m1_sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "guest_write_end", rc);
+\trc = m1_sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "guest_phase2_start", rc);
+\tm1_phase(shared, 2);
+\trc = m1_sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "guest_phase2_end", rc);
+
+\trc = m1_wait_phase(shared, 3);
+\tif (rc)
+\t\treturn m1_fail(shared, "host_pattern_ready", rc);
+\trc = m1_sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
+\tif (rc)
+\t\treturn m1_fail(shared, "host_read_start", rc);
+\trc = m1_verify(base, PAGE_SIZE, size, 0xA7, &host_hash);
+\tif (!rc && host_hash != READ_ONCE(shared->host_hash))
+\t\trc = -EILSEQ;
+\t{
+\t\tint end_rc = m1_sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+\t\tif (!rc && end_rc)
+\t\t\trc = end_rc;
+\t}
+\tif (rc)
+\t\treturn m1_fail(shared, "host_pattern_verify", rc);
+
+\trc = m1_sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "final_write_start", rc);
+\tfinal_hash = m1_fill(base, PAGE_SIZE, size, 0x5D);
+\tWRITE_ONCE(shared->final_hash, final_hash);
+\trc = m1_sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "final_write_end", rc);
+\trc = m1_sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "guest_phase4_start", rc);
+\tm1_phase(shared, 4);
+\trc = m1_sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+\tif (rc)
+\t\treturn m1_fail(shared, "guest_phase4_end", rc);
+
+\trc = m1_wait_phase(shared, 5);
+\tif (rc)
+\t\treturn m1_fail(shared, "host_final_verify", rc);
+\tpr_info("M1_GUEST_RESULT=PASS gpa=0x%lx size=%lu page_size=%lu guest_hash=%016llx host_hash=%016llx final_hash=%016llx m1_probe_copy_bytes=0 shadow_bytes=0 staging_bytes=0 guest_cpu_dma_buf_sync_pairs=6 presenter_copy_path=separate\\n",
+\t\tgpa, size, PAGE_SIZE, guest_hash, host_hash, final_hash);
+\treturn 0;
+}
+
+static int __init debai_m1_physmem_init(void)
+{
+\tstruct task_struct *task = kthread_run(debai_m1_test_thread, NULL,
+\t\t\t\t\t      "debai-m1-physmem");
+\treturn IS_ERR(task) ? PTR_ERR(task) : 0;
+}
+late_initcall(debai_m1_physmem_init);
+""".replace("\\t", "\t"))
+
+kconfig = root / "drivers/misc/Kconfig"
+kt = kconfig.read_text()
+marker = "\nendmenu\n"
+idx = kt.rfind(marker)
+if idx < 0 or kt.count(marker) != 1:
+    raise SystemExit("drivers/misc/Kconfig: expected one final endmenu")
+kt = kt[:idx] + """
+config DEBAI_M1_PHYSMEM
+\tbool "APKarchy M1 reserved DMA-BUF physmem proof"
+\tdepends on UML
+\thelp
+\t  Reserve a top-of-RAM GPA range and map an imported DMA-BUF into it.
+\t  The built-in test driver performs bidirectional host/guest patterns.
+""" + kt[idx:]
+kconfig.write_text(kt)
+
+makefile = root / "drivers/misc/Makefile"
+mt = makefile.read_text()
+if "CONFIG_DEBAI_M1_PHYSMEM" not in mt:
+    makefile.write_text(mt + "\nobj-$(CONFIG_DEBAI_M1_PHYSMEM) += debai_m1_physmem.o\n")
+
+print("M1_KERNEL_PATCH=APPLIED")
