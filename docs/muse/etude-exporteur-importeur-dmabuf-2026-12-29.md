@@ -2,7 +2,7 @@
 
 ## Verdict exécutif
 
-**A est réfutée dans l’état actuel. B est une primitive Android valable, mais son raccordement au guest UML n’est pas démontré. C est le seul contrat de transport standardisable qui mérite un prototype borné, avec allocation AHardwareBuffer côté hôte (hybride C+B). D est une alternative si le coût d’un périphérique virtuel complet devient prohibitif.**
+**A est réfutée dans l’état actuel. B est désormais validée comme primitive Android hôte sur le SM-S926B : import AHB Vulkan, export DMA-BUF et transfert SCM_RIGHTS vérifiés 3/3. Son raccordement au guest UML reste non démontré. C demeure le contrat de transport à prototyper, avec allocation AHardwareBuffer côté hôte (hybride C+B). D reste une alternative si le coût d’un périphérique virtuel complet devient prohibitif.**
 
 Aucun document public consulté ne prouve que le pilote Vulkan Android du SM-S926B importe une allocation produite par le guest UML. La prise en charge réelle de VK_ANDROID_external_memory_android_hardware_buffer, des formats/usages AHB choisis et des fences doit être interrogée sur l’appareil.
 
@@ -15,6 +15,68 @@ Ne pas reprendre T1a/T1b/T1c comme si le pont était acquis. Pas de modification
 Le modèle Linux DMA-BUF impose une propriété claire : l’exporteur gère l’allocation et le stockage sous-jacent, encapsule son objet privé dans struct dma_buf, puis expose un fd via dma_buf_fd(). L’importeur récupère ce même objet via dma_buf_get(), s’y attache et obtient les SG mappings via dma_buf_map_attachment(). Un simple fd, GPA ou pointeur ne crée pas cette relation.
 
 Dans le scénario Android recommandé, le propriétaire naturel de la mémoire GPU est l’allocateur Android/Gralloc via AHardwareBuffer. Le dma-buf éventuel est un détail d’implémentation du mapper/driver Android, pas un objet que l’application doit fabriquer à partir d’une adresse UML. Le guest ne doit donc pas prétendre exporter ses pages en DMA-BUF Android sans un exporteur hôte explicite qui possède réellement ces pages et sait les attacher au pilote GPU.
+
+## Preuve matérielle B — import AHB et export DMA-BUF (2026-12-30)
+
+**Statut : PASS 3/3 sur SM-S926B / Xclipse 940, limité au domaine Android hôte.** Cette campagne ferme le risque précédent de bind AHB lorsque l’export DMA-BUF est demandé. Elle ne prouve toujours pas le mapping dans UML.
+
+### Provenance reproductible
+
+- Dépôt de la sonde : \`Ruraam/Ruraam-Xclipse\`.
+- Branche : \`test/ahb-ndk-r27c-release\`.
+- Commit exécuté : \`5f49357e3f00e0c87ab43c9f258f448adcab86f7\`.
+- CI #58 : [run 52739052970](https://github.com/Ruraam/Ruraam-Xclipse/actions/runs/52739052970), 5 jobs verts.
+- Artefact : \`ahb-probe-arm64-ndk-r27c\`, ID \`18236192705\`.
+- SHA-256 binaire : \`da08129ed07f5c08bfaff7beb4e2c26289418367a319469d0a30dc6e5aa2454f\`.
+- Appareil : Samsung SM-S926B, \`device=e2s\`, Xclipse 940, Android API 36; ADB utilisé par l'opérateur sur \`127.0.0.1:45761\`.
+- SHA-256 vérifié identique dans \`SHA256SUMS\`, sur le binaire local et sur le binaire poussé sur l'appareil.
+
+### Résultats observés sur les trois exécutions
+
+| Contrôle | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| \`vkGetAndroidHardwareBufferPropertiesANDROID\` | 0 | 0 | 0 |
+| Format concret retourné | 37 | 37 | 37 |
+| \`vkBindImageMemory_AHB_import\` | 0 | 0 | 0 |
+| \`vkGetMemoryFdKHR_AHB_import\` | 0 | 0 | 0 |
+| FD exporté | 13 | 13 | 13 |
+| \`SCM_RIGHTS same_object\` | 1 | 1 | 1 |
+| Taille objet fstat | 8 294 400 | 8 294 400 | 8 294 400 |
+| \`AHB_DMABUF_RESULT\` | PASS | PASS | PASS |
+| Exit sonde / shell | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Le format effectivement retourné par Xclipse est \`VK_FORMAT_R8G8B8A8_UNORM (37)\`; la demande \`B8G8R8A8_UNORM\` ne correspond pas et la sonde continue avec le format concret retourné. L'image conserve \`handleTypes=AHB_ONLY\`; l'allocation mémoire importée demande l'export DMA-BUF.
+
+Pour chaque run, \`vkGetMemoryFdKHR\` retourne \`VK_SUCCESS\`. Le FD est transmis par SCM_RIGHTS; les triplets \`st_dev/st_ino/st_size\` source et réception sont identiques :
+- run 1 : \`9 / 20438 / 8294400\`;
+- run 2 : \`9 / 20440 / 8294400\`;
+- run 3 : \`9 / 20442 / 8294400\`.
+
+La sonde journalise explicitement \`provenance=vkGetMemoryFdKHR(VkDeviceMemory_imported_AHB)\` et \`staging_fd=not_used\`. Ce résultat démontre que le FD exporté provient de la mémoire Vulkan importée depuis l'AHB testé, et que SCM_RIGHTS transmet le même objet noyau observé par fstat. Les numéros d'inode diffèrent normalement entre allocations indépendantes; l'égalité requise est intra-run entre FD source et FD reçu.
+
+Les motifs CPU→GPU et GPU→CPU sont vérifiés. \`SYNC_FD_RELEASE\` est pollé avec succès (attentes observées ~1,13–1,61 ms). Limites conservées : \`CPU_UNLOCK_WRITE fence_fd=-1\`; le test ne démontre pas une paire complète de fences explicites acquire/release. Le chemin NDK lock n'expose pas de flush/invalidate AHB explicite. Le staging utilisé pour les contrôles de lecture GPU est distinct de la provenance du FD DMA-BUF exporté.
+
+### Interprétation et frontière de preuve
+
+**Validé :**
+1. allocation AHB sur le matériel cible;
+2. interrogation/import Vulkan de cet AHB;
+3. bind de l'image AHB avec succès alors que l'allocation demande l'export DMA-BUF;
+4. export DMA-BUF du \`VkDeviceMemory\` issu de l'import AHB;
+5. transfert SCM_RIGHTS et identité fstat de l'objet reçu;
+6. vérification des motifs CPU/GPU dans le test de sonde.
+
+**Non validé par cette campagne :**
+- import ou mapping de ce FD dans le processus backend vhost-user;
+- exposition de ses pages comme région visible dans le noyau UML;
+- identité du backing entre mapping hôte et adresse virtuelle/GPA invitée;
+- absence de shadow buffer dans virtio-gpu;
+- zéro copie CPU sur le trajet guest→hôte→GPU;
+- synchronisation acquire/release complète entre guest et SurfaceControl.
+
+La comparaison fstat prouve l'identité de l'objet FD à travers SCM_RIGHTS, pas l'identité d'un mapping guest. Un contenu identique ou un hash identique ne suffira pas non plus à prouver le même backing.
+
+**Décision :** la brique B côté hôte passe. Le verrou B1/C+B devient le pont de mapping de ce même backing vers UML. Le protocole de preuve distinct est défini dans [protocole de mapping AHB dans UML](protocole-preuve-mapping-ahb-dans-uml-2026-12-30.md). Aucun statut PASS n'est attribué au backend vhost-user ni au mapping invité.
 
 ## Analyse des options
 
@@ -107,7 +169,7 @@ La documentation DMA-BUF décrit dma_fence et dma_resv comme primitives de synch
 | Option | Allocateur/backing | Traversée guest | Import GPU Android | Fences | Verdict |
 |---|---|---|---|---|---|
 | A | pages UML | GPA/slots seulement | exporteur Android absent | absent | Réfutée en l’état |
-| B | AHardwareBuffer hôte | handle AF_UNIX hôte seulement; mapping UML absent | API Vulkan définie, support appareil non vérifié | primitives AHB/SurfaceControl disponibles | Primitive valide, pont non prouvé |
+| B | AHardwareBuffer hôte | SCM_RIGHTS hôte vérifié 3/3; mapping UML absent | import AHB + export DMA-BUF Vulkan vérifiés sur SM-S926B | release sync-fd pollé; paire acquire/release non prouvée | Primitive hôte PASS, pont guest non prouvé |
 | C | AHB hôte via backend virtio | blob/region mappable à implémenter | import AHB Vulkan côté backend | fence_id/timeline virtio à relier | Prototype prioritaire C+B |
 | D | AHB hôte | commandes clients relayées, pas de framebuffer guest | import local Android | fences locales SurfaceControl | Repli architectural, pas DMA-BUF guest |
 
@@ -132,7 +194,7 @@ La documentation DMA-BUF décrit dma_fence et dma_resv comme primitives de synch
   - Virtio-GPU specification: https://github.com/oasis-tcs/virtio-spec/blob/master/device-types/gpu/description.tex
   - UML execution model: https://www.kernel.org/doc/html/next/virt/uml/nommu-uml.html
   - Android SurfaceControl acquire/release: https://developer.android.com/ndk/reference/group/native-activity
-- Aucun prototype matériel n’a été exécuté : aucun accès de test au Vulkan driver du SM-S926B ni au runtime Android n’est disponible dans cette étude. Les estimations sont des estimations d’ingénierie, pas des résultats mesurés.
+- Sonde matérielle exécutée 3/3 sur SM-S926B pour import AHB, bind et export DMA-BUF; détails et limites dans « Preuve matérielle B ». Aucun prototype de mapping du backing dans UML n’a été exécuté. Les estimations d’ingénierie restent non mesurées.
 - Aucun code produit, Kconfig, APK, noyau, rootfs ou signature modifié.
 - Aucun build, CI, installation, Run 30, merge, release ou PR amont déclenché.
 
@@ -140,4 +202,4 @@ La documentation DMA-BUF décrit dma_fence et dma_resv comme primitives de synch
 
 **GO uniquement pour un prototype jetable C+B, après validation préalable des capacités AHB/Vulkan sur l’appareil.** Le propriétaire mémoire serait Android/Gralloc; le backend virtio serait l’unique pont entre cette allocation et le guest; le GPU importerait le même AHardwareBuffer côté hôte; les fences seraient traduites entre timeline virtio et acquire/release Android.
 
-A est rejetée dans l’architecture actuelle car le transport GPA ne constitue pas un exporteur DMA-BUF Android. B seul ne résout pas la table fd et le mapping guest. C apporte le contrat de ressources, de mémoire mappable et de fences le plus structuré, mais le backend AHB et l’identité de backing restent à prouver. Si cette preuve échoue, arrêter le pont guest→GPU et arbitrer D, sans prétendre au zéro-copie DMA-BUF invité.
+A est rejetée dans l’architecture actuelle car le transport GPA ne constitue pas un exporteur DMA-BUF Android. B seul ne résout toujours pas le mapping guest : l'export FD et SCM_RIGHTS sont désormais prouvés côté hôte, mais pas la visibilité des mêmes pages dans UML. C apporte le contrat de ressources, de mémoire mappable et de fences le plus structuré; le backend et l'identité de backing hôte↔guest restent à prouver. Si cette preuve échoue, arrêter le pont guest→GPU et arbitrer D, sans prétendre au zéro-copie DMA-BUF invité.
