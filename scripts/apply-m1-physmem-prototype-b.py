@@ -894,3 +894,63 @@ if "CONFIG_DEBAI_M1_PHYSMEM" not in mt:
     makefile.write_text(mt + "\nobj-$(CONFIG_DEBAI_M1_PHYSMEM) += debai_m1_physmem.o\n")
 
 print("M1_KERNEL_PATCH=APPLIED")
+
+
+# M1 Android host execution is file-backed only. The launcher already passes
+# stub_exe=<native-library-path>; remove the upstream anonymous-exec fallback.
+_process = root / "arch/um/os-Linux/skas/process.c"
+_source = _process.read_text()
+_start_marker = "extern char stub_exe_start[];"
+_end_marker = "__initcall(init_stub_exe_fd);"
+if _source.count(_start_marker) != 1 or _source.count(_end_marker) != 1:
+    raise SystemExit("process.c: expected unique UML stub initialization region")
+_start = _source.index(_start_marker)
+_end = _source.index(_end_marker, _start) + len(_end_marker)
+_file_only_stub = r'''static char *stub_exe_path __initdata;
+
+static int __init uml_stub_exe_setup(char *line, int *add)
+{
+	*add = 0;
+	stub_exe_path = line;
+	return 0;
+}
+
+__uml_setup("stub_exe=", uml_stub_exe_setup,
+"stub_exe=<path>\n"
+"    Required path to the executable UML userspace stub.\n"
+"    Anonymous executable backing is disabled; the stub must be shipped\n"
+"    as an executable file in the application native-library directory.\n\n"
+);
+
+static int __init init_stub_exe_fd(void)
+{
+	struct stat st;
+
+	if (!stub_exe_path || !*stub_exe_path)
+		panic("stub_exe=<path> is required; executable stub files only");
+
+	stub_exe_fd = open(stub_exe_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (stub_exe_fd < 0)
+		panic("Could not open stub binary '%s': %d",
+		      stub_exe_path, -errno);
+
+	if (fstat(stub_exe_fd, &st) < 0 || !S_ISREG(st.st_mode) ||
+	    !(st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH))) {
+		close(stub_exe_fd);
+		stub_exe_fd = -1;
+		panic("Stub binary '%s' is not a regular executable file",
+		      stub_exe_path);
+	}
+
+	return 0;
+}
+__initcall(init_stub_exe_fd);'''
+_source = _source[:_start] + _file_only_stub + _source[_end:]
+if "memfd_create" in _source:
+    raise SystemExit("M1 host stub still calls memfd_create")
+_source = _source.replace("memfd", "file-backed stub")
+if "memfd" in _source.lower():
+    raise SystemExit("M1 host stub still mentions an anonymous executable path")
+if "stub_exe=<path> is required" not in _source:
+    raise SystemExit("M1 file-backed stub requirement missing")
+_process.write_text(_source)
