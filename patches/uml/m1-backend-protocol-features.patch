@@ -1,3 +1,18 @@
+diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
+index 194ddf7..2cdf2bb 100644
+--- a/host/vhost/src/m1.rs
++++ b/host/vhost/src/m1.rs
+@@ -295,8 +295,10 @@ fn handle_packet(
+     uuid_bytes[..8].copy_from_slice(&actual.dev.to_ne_bytes());
+     uuid_bytes[8..].copy_from_slice(&actual.ino.to_ne_bytes());
+     let shared = VhostUserSharedMsg { uuid: Uuid::from_bytes(uuid_bytes) };
++    eprintln!("M1_SHARED_LOOKUP_BEGIN dev={} ino={}", actual.dev, actual.ino);
+     let ack = req.shared_object_lookup(&shared, &file)
+         .map_err(|e| M1Failure::new("vhost_user_shared_object_lookup", e))?;
++    eprintln!("M1_SHARED_LOOKUP_END ack={ack}");
+     if ack != 0 {
+         return Err(M1Failure {
+             errno: libc::EIO,
 diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
 index 53b7b2a..6ed8e5a 100644
 --- a/host/vhost/src/main.rs
