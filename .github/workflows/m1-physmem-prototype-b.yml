@@ -24,12 +24,6 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Install UML and cross-build dependencies
-        run: |
-          set -Eeuo pipefail
-          sudo apt-get update
-          sudo apt-get install -y clang lld llvm flex bison bc libssl-dev libelf-dev dwarves cpio patch gcc-aarch64-linux-gnu libc6-dev-arm64-cross
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -89,14 +83,6 @@ jobs:
           echo "K5_ARTIFACT_RUN=52230936999" >> "$GITHUB_ENV"
           echo "K5_ARTIFACT_SHA256=04b1512a4649390eb597534b57d223349d3722046564ea818a927d65006fde97" >> "$GITHUB_ENV"
 
-      - name: Checkout pinned M1 UML kernel source
-        uses: actions/checkout@v4
-        with:
-          repository: zalexdev/linux-um-arm64
-          ref: 32e5e10b81d8882bdaf77b71e4106a941840c750
-          path: build/m1-physmem-prototype-b/linux-um-arm64
-          persist-credentials: false
-
       - name: Checkout pinned DebAI M1 source
         uses: actions/checkout@v4
         with:
@@ -105,29 +91,51 @@ jobs:
           path: build/m1-physmem-prototype-b/DebAI-Launcher
           persist-credentials: false
 
-      - name: Build M1 UML kernel with the qualified K5 toolchain (Android API 30)
+      - name: Apply minimal M1 protocol negotiation fix and verify patch target
         shell: bash
         run: |
           set -Eeuo pipefail
-          chmod +x scripts/build-m1-physmem-prototype-b.sh
-          scripts/build-m1-physmem-prototype-b.sh kernel
-          for binary in app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so; do
-            test -s "$binary"
-            readelf -h "$binary" | grep -q 'Type:.*EXEC'
-            readelf -h "$binary" | grep -q 'Machine:.*AArch64'
-            ! readelf -l "$binary" | grep -q INTERP
-            ! readelf -d "$binary" 2>/dev/null | grep -q NEEDED
-            ! readelf -n "$binary" | grep -Eq 'ABI:.*GNU/Linux'
-            ! readelf -Ws "$binary" | grep -Eq '(__libc_early_init|__rtld_static_init|__pthread_tunables_init|__res_init)'
-            for align in $(readelf -lW "$binary" | awk '$1 == "LOAD" { print $NF }'); do
-              [ "$((align))" -ge 16384 ] || { echo "LOAD alignment below 16 KiB: $align"; exit 1; }
-            done
-          done
-          grep -Eq '^M1_EFFECTIVE_CLANG_TARGET=PASS aarch64(-unknown)?-linux-android30$' m1-compile.log
-          grep -Fq 'M1_KERNEL_NDK=27.0.12077973' m1-compile.log
-          grep -Fq 'M1_CONFIG_COMPARISON=PASS allowed_difference_count=1' m1-compile.log
-          sha256sum -c uml-binaries-K5.sha256
-          sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > k5-immutable.sha256
+          DEBAI=build/m1-physmem-prototype-b/DebAI-Launcher
+          git -C "$DEBAI" apply --check "$GITHUB_WORKSPACE/patches/uml/m1-backend-protocol-features.patch"
+          git -C "$DEBAI" apply "$GITHUB_WORKSPACE/patches/uml/m1-backend-protocol-features.patch"
+          grep -Fq 'VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits()' "$DEBAI/host/vhost/src/main.rs"
+          grep -Fq 'm1_advertises_protocol_features_and_backend_request_channel' "$DEBAI/host/vhost/src/main.rs"
+          grep -Fq 'k5_keeps_protocol_features_advertisement_unchanged' "$DEBAI/host/vhost/src/main.rs"
+
+      - name: Restore previously qualified M1 kernel payload from CI #31
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-m1-kernel-payload
+          run-id: 52830608675
+          github-token: ${{ github.token }}
+          path: prebuilt-m1-kernel
+
+      - name: Verify and stage pinned M1 kernel payload without recompiling
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          KERNEL=prebuilt-m1-kernel/app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so
+          STUB=prebuilt-m1-kernel/app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so
+          test -s "$KERNEL"
+          test -s "$STUB"
+          test -s prebuilt-m1-kernel/m1-kernel-provenance.txt
+          test -s prebuilt-m1-kernel/M1.config
+          test -s prebuilt-m1-kernel/k5-m1-config-diff.txt
+          grep -Fxq 'kernel_sha256=47895ce0f3d5ce673d8b2bf036561e763cf725212c323bc59ac351217e334780' prebuilt-m1-kernel/m1-kernel-provenance.txt
+          grep -Fxq 'kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750' prebuilt-m1-kernel/m1-kernel-provenance.txt
+          grep -Fxq 'kernel_ndk=27.0.12077973' prebuilt-m1-kernel/m1-kernel-provenance.txt
+          grep -Fxq 'kernel_android_target=aarch64-linux-android30' prebuilt-m1-kernel/m1-kernel-provenance.txt
+          echo '47895ce0f3d5ce673d8b2bf036561e763cf725212c323bc59ac351217e334780  '"$KERNEL" | sha256sum -c -
+          echo '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  '"$STUB" | sha256sum -c -
+          grep -Fxq 'allowed_difference_count=1' prebuilt-m1-kernel/k5-m1-config-diff.txt
+          grep -Fxq 'RESULT=PASS' prebuilt-m1-kernel/k5-m1-config-diff.txt
+          install -m 755 "$KERNEL" app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so
+          install -m 755 "$STUB" app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so
+          cp prebuilt-m1-kernel/M1.config M1.config
+          cp prebuilt-m1-kernel/k5-m1-config-diff.txt k5-m1-config-diff.txt
+          cp prebuilt-m1-kernel/m1-kernel-provenance.txt m1-kernel-provenance.txt
+          printf '%s\n' 'M1_KERNEL_REUSED=PASS run=52830608675 sha256=47895ce0f3d5ce673d8b2bf036561e763cf725212c323bc59ac351217e334780' > m1-kernel-reuse.log
+          echo 'M1_KERNEL_SHA256=47895ce0f3d5ce673d8b2bf036561e763cf725212c323bc59ac351217e334780' >> "$GITHUB_ENV"
 
       - name: Set up Rust for Android ARM64
         uses: dtolnay/rust-toolchain@stable
@@ -143,40 +151,6 @@ jobs:
           readelf -h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | grep -q 'Machine:.*AArch64'
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so > m1-binaries.sha256
 
-      - name: Record and pin qualified M1 kernel payload
-        if: success()
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          {
-            echo "format=apkarchy-m1-kernel-payload-v1"
-            echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "kernel_android_target=aarch64-linux-android30"
-            echo "kernel_ndk=27.0.12077973"
-            echo "backend_ndk=27.2.12479018"
-            echo "backend_target=aarch64-linux-android29 (identical to K5 workflow)"
-            echo "m1_config_delta=CONFIG_DEBAI_M1_PHYSMEM=y only"
-            echo "debai_source=Ruraam/DebAI-Launcher@4ee8eaff82fb0fd399fb6c3262b4408cd4e49a05"
-            echo "kernel_sha256=$(sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so | awk '{print $1}')"
-            echo "stub_sha256=$(sha256sum app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so | awk '{print $1}')"
-          } > m1-kernel-provenance.txt
-          cat m1-kernel-provenance.txt
-
-      - name: Publish immutable M1 kernel payload
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apkarchy-m1-kernel-payload
-          path: |
-            app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so
-            app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so
-            m1-binaries.sha256
-            M1.config
-            k5-m1-config-diff.txt
-            m1-kernel-provenance.txt
-          if-no-files-found: error
-          retention-days: 90
-
       - name: Verify M1 launcher and immutable rootfs contract
         shell: bash
         run: |
@@ -185,6 +159,9 @@ jobs:
           grep -Fq 'if (BuildConfig.DEBUG)' app/src/main/java/dev/ruraam/apkarchy/MainActivity.java
           grep -Fq 'KERNEL_M1' app/src/main/java/dev/ruraam/apkarchy/UmlKernelCommand.java
           grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
+          grep -Fq 'CONFIG_DEBAI_M1_PHYSMEM=y' M1.config
+          grep -Fxq 'allowed_difference_count=1' k5-m1-config-diff.txt
+          grep -Fxq 'RESULT=PASS' k5-m1-config-diff.txt
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -241,7 +218,8 @@ jobs:
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt
           grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          grep -Fq "versionCode='23'" package-badging.txt
+          grep -Fq "versionCode='24'" package-badging.txt
+          grep -Fq "versionName='0.1.10'" package-badging.txt
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt
           ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' apksigner-certificate.txt | tr -d ':')"
           EXPECTED_CERT="$(printf '%s' "$APKARCHY_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
@@ -250,6 +228,9 @@ jobs:
           mkdir -p apk-abi-check
           unzip -p "$APK" lib/arm64-v8a/libuml-m1-physmem.so > apk-abi-check/kernel
           unzip -p "$APK" lib/arm64-v8a/libumlstub-m1-physmem.so > apk-abi-check/stub
+          unzip -p "$APK" lib/arm64-v8a/libdebaivhost.so > apk-abi-check/backend
+          echo '47895ce0f3d5ce673d8b2bf036561e763cf725212c323bc59ac351217e334780  apk-abi-check/kernel' | sha256sum -c -
+          echo '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  apk-abi-check/stub' | sha256sum -c -
           for binary in apk-abi-check/*; do
             readelf -h "$binary" | grep -q 'Machine:.*AArch64'
             ! readelf -n "$binary" | grep -Eq 'ABI:.*GNU/Linux'
@@ -284,6 +265,9 @@ jobs:
             echo "format=apkarchy-m1-physmem-build-v1"
             echo "workflow_commit=$GITHUB_SHA"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
+            echo "kernel_sha256=$M1_KERNEL_SHA256"
+            echo "kernel_payload_run=52830608675"
+            echo "kernel_recompiled=false"
             echo "debai_source=Ruraam/DebAI-Launcher@4ee8eaff82fb0fd399fb6c3262b4408cd4e49a05"
             echo "k5_artifact_run=$K5_ARTIFACT_RUN"
             echo "k5_artifact_sha256=$K5_ARTIFACT_SHA256"
@@ -308,8 +292,8 @@ jobs:
             apkarchy-m1-debug.apk.sha256
             apkarchy-m1-provenance.txt
             m1-binaries.sha256
-            m1-compile.log
-            build/m1-physmem-prototype-b/android-api-probe.log
+            m1-kernel-reuse.log
+            m1-kernel-provenance.txt
             uml-binaries-K5.sha256
             K5.config
             M1.config
