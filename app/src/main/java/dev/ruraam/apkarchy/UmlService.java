@@ -549,7 +549,7 @@ public final class UmlService extends Service {
             InputStream input = owner.getInputStream();
             OutputStream output = owner.getOutputStream();
             synchronized (terminalLock) {
-                if (process != owner || !owner.isAlive()) {
+                if (process != owner) {
                     try { input.close(); } catch (IOException ignored) {}
                     try { output.close(); } catch (IOException ignored) {}
                     return;
@@ -559,22 +559,14 @@ public final class UmlService extends Service {
                 terminalBuffer.setLength(0);
             }
             appendLogLine(log, "APKARCHY_TERMINAL_TRANSPORT=stdio-console1");
+            appendLogLine(log, "APKARCHY_STDIO_DRAIN_STARTED=1 process_alive=" + owner.isAlive());
             setTerminalStatus("connected stdio-console1");
-            try (InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-                char[] chars = new char[4096];
-                int count;
-                while ((count = reader.read(chars)) >= 0) {
-                    if (count == 0) continue;
-                    String chunk = new String(chars, 0, count);
-                    byte[] encoded = chunk.getBytes(StandardCharsets.UTF_8);
-                    appendLogBytes(log, encoded, encoded.length);
-                    publishTerminalData(chunk);
-                }
+            try {
+                long drainedBytes = UmlOutputDrainer.drain(input, log, this::publishTerminalData);
+                appendLogLine(log, "APKARCHY_STDIO_DRAIN_EOF bytes=" + drainedBytes);
             } catch (IOException e) {
-                if (owner.isAlive()) {
-                    appendLogLine(log, "APKARCHY_TERMINAL_PIPE_READ_FAILED=" + e);
-                    setTerminalStatus("terminal-pipe-read-error");
-                }
+                appendLogLine(log, "APKARCHY_TERMINAL_PIPE_READ_FAILED=" + e);
+                setTerminalStatus("terminal-pipe-read-error");
             } finally {
                 closeGuestConsole("guest-console-closed");
             }
