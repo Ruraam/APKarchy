@@ -58,7 +58,10 @@ grep -q '^CONFIG_DEBAI_M1_PHYSMEM=y$' .config || {
   exit 3
 }
 
-export CC="$TOOLBIN/clang --target=aarch64-linux-android29"
+grep -Fq 'CLANG_TARGET_FLAGS_arm64 := aarch64-linux-gnu' scripts/Makefile.clang
+sed -i 's/CLANG_TARGET_FLAGS_arm64 := aarch64-linux-gnu/CLANG_TARGET_FLAGS_arm64 := aarch64-linux-android29/' scripts/Makefile.clang
+grep -Fq 'CLANG_TARGET_FLAGS_arm64 := aarch64-linux-android29' scripts/Makefile.clang
+export CC="$TOOLBIN/clang"
 export HOSTCC="$TOOLBIN/clang"
 export HOSTCXX="$TOOLBIN/clang++"
 export LD="$TOOLBIN/ld.lld"
@@ -67,7 +70,10 @@ export NM="$TOOLBIN/llvm-nm"
 export OBJCOPY="$TOOLBIN/llvm-objcopy"
 export OBJDUMP="$TOOLBIN/llvm-objdump"
 export STRIP="$TOOLBIN/llvm-strip"
-make -j"$(nproc)" ARCH=um SUBARCH=arm64 LLVM=1
+make -j"$(nproc)" ARCH=um SUBARCH=arm64 LLVM=1 V=1 2>&1 | tee "$ROOT/m1-compile.log"
+grep -Fq -- --target=aarch64-linux-android29 "$ROOT/m1-compile.log"
+! grep -Fq -- --target=aarch64-linux-gnu "$ROOT/m1-compile.log"
+echo "M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android29"
 
 install -m 755 linux "$JNI/libuml-m1-physmem.so"
 install -m 755 arch/um/kernel/skas/stub_exe "$JNI/libumlstub-m1-physmem.so"

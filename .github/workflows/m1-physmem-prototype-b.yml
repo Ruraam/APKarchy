@@ -104,6 +104,11 @@ jobs:
             test -s "$binary"
             readelf -h "$binary" | grep -q 'Machine:.*AArch64'
           done
+          grep -Fq 'M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android29' m1-compile.log
+          for binary in app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so; do
+            ! readelf -n "$binary" | grep -Eq 'ABI:.*GNU/Linux'
+            ! readelf -Ws "$binary" | grep -Eq '(__libc_early_init|__rtld_static_init|__pthread_tunables_init|__res_init)'
+          done
           sha256sum -c uml-binaries-K5.sha256
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-k5.so app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so > k5-immutable.sha256
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so > m1-binaries.sha256
@@ -116,7 +121,7 @@ jobs:
           {
             echo "format=apkarchy-m1-kernel-payload-v1"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "debai_source=Ruraam/DebAI-Launcher@abbd03e003ec3c94ca4b5e339d256a50bb86bf9d"
+            echo "debai_source=Ruraam/DebAI-Launcher@4ee8eaff82fb0fd399fb6c3262b4408cd4e49a05"
             echo "kernel_sha256=$(sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so | awk '{print $1}')"
             echo "stub_sha256=$(sha256sum app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so | awk '{print $1}')"
           } > m1-kernel-provenance.txt
@@ -201,12 +206,21 @@ jobs:
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt
           grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          grep -Fq "versionCode='22'" package-badging.txt
+          grep -Fq "versionCode='23'" package-badging.txt
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt
           ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' apksigner-certificate.txt | tr -d ':')"
           EXPECTED_CERT="$(printf '%s' "$APKARCHY_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test -n "$ACTUAL_CERT" && test "$ACTUAL_CERT" = "$EXPECTED_CERT"
           unzip -Z1 "$APK" > apk-entries.txt
+          mkdir -p apk-abi-check
+          unzip -p "$APK" lib/arm64-v8a/libuml-m1-physmem.so > apk-abi-check/kernel
+          unzip -p "$APK" lib/arm64-v8a/libumlstub-m1-physmem.so > apk-abi-check/stub
+          for binary in apk-abi-check/*; do
+            readelf -h "$binary" | grep -q 'Machine:.*AArch64'
+            ! readelf -n "$binary" | grep -Eq 'ABI:.*GNU/Linux'
+            ! readelf -Ws "$binary" | grep -Eq '(__libc_early_init|__rtld_static_init|__pthread_tunables_init|__res_init)'
+          done
+          echo "M1_APK_ABI_ASSERTIONS=PASS"
           for entry in lib/arm64-v8a/libuml-k5.so lib/arm64-v8a/libumlstub-k5.so lib/arm64-v8a/libuml-m1-physmem.so lib/arm64-v8a/libumlstub-m1-physmem.so lib/arm64-v8a/libdebaivhost.so; do
             grep -Fxq "$entry" apk-entries.txt
           done
@@ -259,6 +273,7 @@ jobs:
             apkarchy-m1-debug.apk.sha256
             apkarchy-m1-provenance.txt
             m1-binaries.sha256
+            m1-compile.log
             uml-binaries-K5.sha256
             K5.config
             M1.config
