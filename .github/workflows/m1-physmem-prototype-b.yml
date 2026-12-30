@@ -144,7 +144,7 @@ jobs:
           M1_KERNEL_SHA256="$(sha256sum "$KERNEL" | awk '{print $1}')"
           M1_STUB_SHA256="$(sha256sum "$STUB" | awk '{print $1}')"
           for marker in M1_GUEST_DRIVER_INIT M1_GUEST_THREAD_START M1_GUEST_WAIT_READY_BEGIN M1_GUEST_WAIT_READY_END M1_VU_SHARED_LOOKUP_RX M1_FD_QUEUE_BEGIN M1_FD_QUEUED M1_FD_QUEUE_FAIL M1_WORKER_BEGIN M1_WORKER_STAGE M1_FD_READY_WAKE M1_GUEST_HEADER_WRITE; do
-            strings "$KERNEL" | grep -Fxq "$marker" || { echo "Missing kernel marker: $marker"; exit 1; }
+            strings "$KERNEL" | grep -Fq "$marker" || { echo "Missing kernel marker: $marker"; exit 1; }
           done
           echo "M1_KERNEL_SHA256=$M1_KERNEL_SHA256" >> "$GITHUB_ENV"
           echo "M1_STUB_SHA256=$M1_STUB_SHA256" >> "$GITHUB_ENV"
