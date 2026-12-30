@@ -10,7 +10,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: apkarchy-m1-physmem-\${{ github.ref }}
+  group: apkarchy-m1-physmem-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
       - name: Checkout M1 prototype branch
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install UML and cross-build dependencies
@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
@@ -59,7 +59,7 @@ jobs:
         with:
           name: apkarchy-android-uml-debug
           run-id: 52230936999
-          github-token: \${{ github.token }}
+          github-token: ${{ github.token }}
           path: pre-memfd-k5
 
       - name: Verify and stage immutable K5 payload
@@ -122,16 +122,16 @@ jobs:
 
       - name: Prepare permanent APK signing identity
         env:
-          APKARCHY_KEYSTORE_BASE64: \${{ secrets.APKARCHY_KEYSTORE_BASE64 }}
-          APKARCHY_KEYSTORE_PASSWORD: \${{ secrets.APKARCHY_KEYSTORE_PASSWORD }}
-          APKARCHY_KEY_ALIAS: \${{ secrets.APKARCHY_KEY_ALIAS }}
-          APKARCHY_KEY_PASSWORD: \${{ secrets.APKARCHY_KEY_PASSWORD }}
-          APKARCHY_CERT_SHA256: \${{ vars.APKARCHY_CERT_SHA256 }}
+          APKARCHY_KEYSTORE_BASE64: ${{ secrets.APKARCHY_KEYSTORE_BASE64 }}
+          APKARCHY_KEYSTORE_PASSWORD: ${{ secrets.APKARCHY_KEYSTORE_PASSWORD }}
+          APKARCHY_KEY_ALIAS: ${{ secrets.APKARCHY_KEY_ALIAS }}
+          APKARCHY_KEY_PASSWORD: ${{ secrets.APKARCHY_KEY_PASSWORD }}
+          APKARCHY_CERT_SHA256: ${{ vars.APKARCHY_CERT_SHA256 }}
         shell: bash
         run: |
           set -Eeuo pipefail
           for name in APKARCHY_KEYSTORE_BASE64 APKARCHY_KEYSTORE_PASSWORD APKARCHY_KEY_ALIAS APKARCHY_KEY_PASSWORD APKARCHY_CERT_SHA256; do
-            test -n "\${!name:-}" || { echo "Missing required GitHub secret/variable: $name"; exit 1; }
+            test -n "${!name:-}" || { echo "Missing required GitHub secret/variable: $name"; exit 1; }
           done
           KEYSTORE="$RUNNER_TEMP/apkarchy-release.jks"
           printf '%s' "$APKARCHY_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
@@ -163,7 +163,7 @@ jobs:
       - name: Verify APK signature, K5 and M1 payload
         shell: bash
         env:
-          APKARCHY_CERT_SHA256: \${{ vars.APKARCHY_CERT_SHA256 }}
+          APKARCHY_CERT_SHA256: ${{ vars.APKARCHY_CERT_SHA256 }}
         run: |
           set -Eeuo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
