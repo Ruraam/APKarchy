@@ -241,8 +241,8 @@ jobs:
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt
           grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          grep -Fq "versionCode='24'" package-badging.txt
-          grep -Fq "versionName='0.1.10'" package-badging.txt
+          grep -Fq "versionCode='25'" package-badging.txt
+          grep -Fq "versionName='0.1.11'" package-badging.txt
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt
           ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' apksigner-certificate.txt | tr -d ':')"
           EXPECTED_CERT="$(printf '%s' "$APKARCHY_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"

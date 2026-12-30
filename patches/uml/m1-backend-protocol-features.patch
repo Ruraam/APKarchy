@@ -54,7 +54,7 @@ index 53b7b2a..6ed8e5a 100644
 diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
 --- a/host/vhost/src/m1.rs
 +++ b/host/vhost/src/m1.rs
-@@ -308,8 +308,10 @@
+@@ -308,7 +308,9 @@
      let mut uuid_bytes = [0u8; 16];
      uuid_bytes[..8].copy_from_slice(&actual.dev.to_ne_bytes());
      uuid_bytes[8..].copy_from_slice(&actual.ino.to_ne_bytes());
