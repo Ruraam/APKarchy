@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Strict option-by-option K5 vs M1 kernel config guard.
 
-The only functional option delta allowed is CONFIG_DEBAI_M1_PHYSMEM=y,
-which enables the M1-only reserved-physmem proof driver. Six explicitly
-pinned assembler/compiler/Rust version stamps are separately allowed as
-toolchain-generated metadata. Every other K5 option/value must survive
-unchanged, and no unapproved M1-only symbol may appear.
+The only option delta allowed is CONFIG_DEBAI_M1_PHYSMEM=y, which enables
+the M1-only reserved-physmem proof driver. Every other K5 option/value must
+survive unchanged, including compiler/toolchain metadata.
 """
 from pathlib import Path
 import re
@@ -48,36 +46,7 @@ allowed = {
         "M1-only built-in driver that reserves the GPA window and validates "
         "the imported DMA-BUF backing with bidirectional host/guest patterns."
     ),
-    "CONFIG_AS_VERSION": (
-        "180003",
-        "Exact assembler version stamp from the pinned CI toolchain; generated "
-        "build metadata only, not a kernel feature or runtime configuration."
-    ),
-    "CONFIG_CC_VERSION_TEXT": (
-        '"Android (12470979, +pgo, +bolt, +lto, +mlgo, based on r522817c) clang version 18.0.3 (https://android.googlesource.com/toolchain/llvm-project d8003a456d14a3deb8054cdaa529ffbf02d9b262)"',
-        "Exact compiler version text from the pinned CI toolchain; generated "
-        "build metadata only, not a kernel feature or runtime configuration."
-    ),
-    "CONFIG_CLANG_VERSION": (
-        "180003",
-        "Exact Clang version stamp from the pinned CI toolchain; generated "
-        "build metadata only, not a kernel feature or runtime configuration."
-    ),
-    "CONFIG_LLD_VERSION": (
-        "180003",
-        "Exact LLD version stamp from the pinned CI toolchain; generated "
-        "build metadata only, not a kernel feature or runtime configuration."
-    ),
-    "CONFIG_RUSTC_LLVM_VERSION": (
-        "230108",
-        "Exact Rust LLVM backend version stamp from the pinned CI toolchain; "
-        "generated build metadata only, not a kernel feature or runtime configuration."
-    ),
-    "CONFIG_RUSTC_VERSION": (
-        "110100",
-        "Exact Rust compiler version stamp from the pinned CI toolchain; "
-        "generated build metadata only, not a kernel feature or runtime configuration."
-    ),
+
 }
 
 changes = []

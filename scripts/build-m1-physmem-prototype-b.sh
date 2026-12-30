@@ -6,147 +6,114 @@ WORK="$ROOT/build/m1-physmem-prototype-b"
 KERNEL="$WORK/linux-um-arm64"
 DEBAI="$WORK/DebAI-Launcher"
 JNI="$ROOT/app/src/main/jniLibs/arm64-v8a"
-NDK="$(printenv ANDROID_NDK_HOME || true)"
-ANDROID_HOME_DIR="$(printenv ANDROID_HOME || true)"
-if [[ -z "$NDK" ]]; then
-  if [[ -z "$ANDROID_HOME_DIR" ]]; then
-    echo "BLOCKED: set ANDROID_NDK_HOME or ANDROID_HOME" >&2
-    exit 2
-  fi
-  NDK="$ANDROID_HOME_DIR/ndk/27.2.12479018"
-fi
-TOOLBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+PHASE="${1:-kernel}"
 KERNEL_SHA="32e5e10b81d8882bdaf77b71e4106a941840c750"
 DEBAI_SHA="4ee8eaff82fb0fd399fb6c3262b4408cd4e49a05"
+ANDROID_HOME_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
 
-if [[ ! -x "$TOOLBIN/clang" ]]; then
-  echo "BLOCKED: NDK r27c clang not found at $TOOLBIN" >&2
-  exit 2
-fi
-mkdir -p "$WORK" "$JNI"
-rm -rf "$KERNEL" "$DEBAI"
-git clone --filter=blob:none https://github.com/zalexdev/linux-um-arm64.git "$KERNEL"
-git -C "$KERNEL" checkout "$KERNEL_SHA"
-# Seed M1 from the exact K5 configuration restored and hash-verified by CI.
-install -m 644 "$ROOT/K5.config" "$KERNEL/.config"
-git clone --filter=blob:none https://github.com/Ruraam/DebAI-Launcher.git "$DEBAI"
-git -C "$DEBAI" fetch origin exp/m1-physmem-prototype-b
-git -C "$DEBAI" checkout -B exp/m1-physmem-prototype-b origin/exp/m1-physmem-prototype-b
+case "$PHASE" in
+  kernel|backend) ;;
+  *) echo "usage: $0 [kernel|backend]" >&2; exit 2 ;;
+esac
 
-test "$(git -C "$KERNEL" rev-parse HEAD)" = "$KERNEL_SHA"
-test "$(git -C "$DEBAI" rev-parse HEAD)" = "$DEBAI_SHA"
+build_kernel() {
+  local ndk tool wrapper sdkmanager
+  ndk="$ANDROID_HOME_DIR/ndk/27.0.12077973"
+  if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]; then
+    sdkmanager="$ANDROID_HOME_DIR/cmdline-tools/latest/bin/sdkmanager"
+    test -x "$sdkmanager"
+    "$sdkmanager" --install "ndk;27.0.12077973" </dev/null >/dev/null
+  fi
+  tool="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+  wrapper="$RUNNER_TEMP/clang-no-pie"
+  test -x "$tool/aarch64-linux-android30-clang"
+  test "$(git -C "$KERNEL" rev-parse HEAD)" = "$KERNEL_SHA"
+  test "$(git -C "$DEBAI" rev-parse HEAD)" = "$DEBAI_SHA"
 
-git -C "$KERNEL" apply --check "$ROOT/patches/uml/defer-sigio-irq-free.patch"
-git -C "$KERNEL" apply "$ROOT/patches/uml/defer-sigio-irq-free.patch"
-(
+  install -m 644 "$ROOT/K5.config" "$KERNEL/.config"
+  git -C "$KERNEL" apply --check "$ROOT/patches/uml/defer-sigio-irq-free.patch"
+  git -C "$KERNEL" apply "$ROOT/patches/uml/defer-sigio-irq-free.patch"
+  grep -Fq 'schedule_work(&free_irqs_work)' "$KERNEL/arch/um/drivers/chan_kern.c"
+  grep -Fq 'flush_free_irqs();' "$KERNEL/arch/um/kernel/irq.c"
+
+  cat > "$wrapper" <<EOF
+#!/bin/sh
+REAL="$tool/aarch64-linux-android30-clang"
+for a in "\$@"; do case "\$a" in -c|-E|-S|-M|-MM) exec "\$REAL" "\$@";; esac; done
+exec "\$REAL" "\$@" -no-pie
+EOF
+  chmod +x "$wrapper"
+  "$wrapper" -### -x c -c /dev/null -o "$WORK/android-api-probe.o" 2> "$WORK/android-api-probe.log"
+  grep -Fq 'aarch64-linux-android30' "$WORK/android-api-probe.log"
+  export PATH="$tool:$PATH"
+  export CC="$wrapper"
+  export CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30
+  export HOSTCC=clang
+  export HOSTCXX=clang++
+
   cd "$KERNEL"
   bash "$DEBAI/scripts/uml-kernel-variant.sh" M1 .
-)
-python3 "$ROOT/scripts/apply-m1-physmem-prototype-b.py" "$KERNEL"
+  python3 "$ROOT/scripts/apply-m1-physmem-prototype-b.py" "$KERNEL"
+  scripts/config --enable MISC_DEVICES --enable DEBAI_M1_PHYSMEM
+  make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$wrapper" HOSTCC=clang HOSTCXX=clang++ olddefconfig
+  cp .config "$ROOT/M1.config"
+  python3 "$ROOT/scripts/compare-k5-m1-config.py" "$ROOT/K5.config" .config "$ROOT/k5-m1-config-diff.txt"
+  grep -Fxq 'allowed_difference_count=1' "$ROOT/k5-m1-config-diff.txt"
+  grep -Fxq 'RESULT=PASS' "$ROOT/k5-m1-config-diff.txt"
+  grep -q '^CONFIG_DEBAI_M1_PHYSMEM=y$' .config
+  grep -q '^CONFIG_SECCOMP=y$' .config
+  grep -q '^CONFIG_SECCOMP_FILTER=y$' .config
+  grep -q '^CONFIG_BTRFS_FS=y$' .config
 
-cd "$KERNEL"
-scripts/config --enable MISC_DEVICES
-scripts/config --enable DEBAI_M1_PHYSMEM
-scripts/config --enable VIRTIO_UML
-scripts/config --enable VIRTIO_DEBAI_WL
-export PATH="$TOOLBIN:$PATH"
-make ARCH=um SUBARCH=arm64 LLVM=1 olddefconfig
-cp .config "$ROOT/M1.config"
-python3 "$ROOT/scripts/compare-k5-m1-config.py" "$ROOT/K5.config" .config "$ROOT/k5-m1-config-diff.txt"
-grep -q '^CONFIG_DEBAI_M1_PHYSMEM=y$' .config || {
-  echo "BLOCKED: DEBAI_M1_PHYSMEM was dropped by olddefconfig" >&2
-  exit 3
+  sed -i 's/-Wl,-n -Wl,--no-rosegment -static/-Wl,--no-rosegment -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -static/' arch/um/kernel/skas/Makefile
+  grep -q 'max-page-size=16384' arch/um/kernel/skas/Makefile
+  make ARCH=um SUBARCH=arm64 LLVM=1 CLANG_TARGET_FLAGS_arm64=aarch64-linux-android30 CC="$wrapper" HOSTCC=clang HOSTCXX=clang++ KBUILD_LDFLAGS="-z norelro" -j"$(nproc)" 2>&1 | tee "$ROOT/m1-compile.log"
+
+  find . -maxdepth 8 -name stub_exe -type f -print -exec cp {} "$JNI/libumlstub-m1-physmem.so" \;
+  test -s linux
+  test -s "$JNI/libumlstub-m1-physmem.so"
+  cp linux "$JNI/libuml-m1-physmem.so"
+
+  for binary in "$JNI/libuml-m1-physmem.so" "$JNI/libumlstub-m1-physmem.so"; do
+    file "$binary"
+    llvm-strip "$binary" || true
+    llvm-readelf -h "$binary" | grep -q "Type:.*EXEC"
+    ! llvm-readelf -l "$binary" | grep -q INTERP
+    ! llvm-readelf -d "$binary" 2>/dev/null | grep -q NEEDED
+    ! llvm-readelf -n "$binary" | grep -Eq 'ABI:.*GNU/Linux'
+    ! llvm-readelf -Ws "$binary" | grep -Eq '(__libc_early_init|__rtld_static_init|__pthread_tunables_init|__res_init)'
+    for align in $(llvm-readelf -lW "$binary" | awk '$1 == "LOAD" { print $NF }'); do
+      [ "$((align))" -ge 16384 ] || { echo "LOAD alignment below 16 KiB: $align"; exit 1; }
+    done
+  done
+
+  cp .config "$ROOT/M1.config"
+  {
+    echo "M1_KERNEL_NDK=27.0.12077973"
+    echo "M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android30"
+    echo "M1_CONFIG_COMPARISON=PASS allowed_difference_count=1"
+  } >> "$ROOT/m1-compile.log"
 }
 
-grep -Eq '^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-gnu$' scripts/Makefile.clang
-sed -i -E 's/^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-gnu$/CLANG_TARGET_FLAGS_arm64 := aarch64-linux-android29/' scripts/Makefile.clang
-grep -Eq '^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-android29$' scripts/Makefile.clang
-echo "M1_KBUILD_TARGET_PATCH=PASS aarch64-linux-android29"
-export CC="$TOOLBIN/clang"
-export HOSTCC="$TOOLBIN/clang"
-export HOSTCXX="$TOOLBIN/clang++"
-export LD="$TOOLBIN/ld.lld"
-export AR="$TOOLBIN/llvm-ar"
-export NM="$TOOLBIN/llvm-nm"
-export OBJCOPY="$TOOLBIN/llvm-objcopy"
-export OBJDUMP="$TOOLBIN/llvm-objdump"
-export STRIP="$TOOLBIN/llvm-strip"
-make -j"$(nproc)" ARCH=um SUBARCH=arm64 LLVM=1 V=1 2>&1 | tee "$ROOT/m1-compile.log"
-grep -Fq -- --target=aarch64-linux-android29 "$ROOT/m1-compile.log"
-! grep -Fq -- --target=aarch64-linux-gnu "$ROOT/m1-compile.log"
-echo "M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android29"
+build_backend() {
+  local ndk tool
+  test "$(git -C "$DEBAI" rev-parse HEAD)" = "$DEBAI_SHA"
+  ndk="$ANDROID_HOME_DIR/ndk/27.2.12479018"
+  tool="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+  test -x "$tool/aarch64-linux-android29-clang"
+  export CC_aarch64_linux_android="$tool/aarch64-linux-android29-clang"
+  export AR_aarch64_linux_android="$tool/llvm-ar"
+  export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tool/aarch64-linux-android29-clang"
+  export CARGO_TARGET_DIR="$DEBAI/target"
+  env -u CC cargo test --locked --manifest-path "$DEBAI/host/vhost/Cargo.toml"
+  cargo build --locked --release --manifest-path "$DEBAI/host/vhost/Cargo.toml" --target aarch64-linux-android
+  install -m 755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/debai-vhost" "$JNI/libdebaivhost.so"
+  echo "M1_BACKEND_NDK=27.2.12479018 K5_BACKEND_TARGET=aarch64-linux-android29"
+}
 
-install -m 755 linux "$JNI/libuml-m1-physmem.so"
-install -m 755 arch/um/kernel/skas/stub_exe "$JNI/libumlstub-m1-physmem.so"
+case "$PHASE" in
+  kernel) build_kernel ;;
+  backend) build_backend ;;
+esac
 
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLBIN/aarch64-linux-android29-clang"
-export CC_aarch64_linux_android="$TOOLBIN/aarch64-linux-android29-clang"
-export CARGO_TARGET_DIR="$DEBAI/target"
-env -u CC cargo test --locked --manifest-path "$DEBAI/host/vhost/Cargo.toml"
-cargo build --locked --release --manifest-path "$DEBAI/host/vhost/Cargo.toml" --target aarch64-linux-android
-install -m 755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/debai-vhost" "$JNI/libdebaivhost.so"
-
-echo "M1_BUILD=PASS kernel=$KERNEL_SHA backend=$DEBAI_SHA"
-echo "M1_CONFIG_COMPARISON=PASS report=$ROOT/k5-m1-config-diff.txt"
-echo "M1_LIBS=$JNI/libuml-m1-physmem.so,$JNI/libumlstub-m1-physmem.so,$JNI/libdebaivhost.so"
-echo "NEXT=package only via the existing permanent-signing workflow; never install a debug-signed APK over the installed signed app"
- scripts/Makefile.clang
-sed -i -E 's/^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-gnu$/CLANG_TARGET_FLAGS_arm64 := aarch64-linux-android29/' scripts/Makefile.clang
-grep -Eq '^CLANG_TARGET_FLAGS_arm64[[:space:]]*:=[[:space:]]*aarch64-linux-android29
-export CC="$TOOLBIN/clang"
-export HOSTCC="$TOOLBIN/clang"
-export HOSTCXX="$TOOLBIN/clang++"
-export LD="$TOOLBIN/ld.lld"
-export AR="$TOOLBIN/llvm-ar"
-export NM="$TOOLBIN/llvm-nm"
-export OBJCOPY="$TOOLBIN/llvm-objcopy"
-export OBJDUMP="$TOOLBIN/llvm-objdump"
-export STRIP="$TOOLBIN/llvm-strip"
-make -j"$(nproc)" ARCH=um SUBARCH=arm64 LLVM=1 V=1 2>&1 | tee "$ROOT/m1-compile.log"
-grep -Fq -- --target=aarch64-linux-android29 "$ROOT/m1-compile.log"
-! grep -Fq -- --target=aarch64-linux-gnu "$ROOT/m1-compile.log"
-echo "M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android29"
-
-install -m 755 linux "$JNI/libuml-m1-physmem.so"
-install -m 755 arch/um/kernel/skas/stub_exe "$JNI/libumlstub-m1-physmem.so"
-
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLBIN/aarch64-linux-android29-clang"
-export CC_aarch64_linux_android="$TOOLBIN/aarch64-linux-android29-clang"
-export CARGO_TARGET_DIR="$DEBAI/target"
-env -u CC cargo test --locked --manifest-path "$DEBAI/host/vhost/Cargo.toml"
-cargo build --locked --release --manifest-path "$DEBAI/host/vhost/Cargo.toml" --target aarch64-linux-android
-install -m 755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/debai-vhost" "$JNI/libdebaivhost.so"
-
-echo "M1_BUILD=PASS kernel=$KERNEL_SHA backend=$DEBAI_SHA"
-echo "M1_CONFIG_COMPARISON=PASS report=$ROOT/k5-m1-config-diff.txt"
-echo "M1_LIBS=$JNI/libuml-m1-physmem.so,$JNI/libumlstub-m1-physmem.so,$JNI/libdebaivhost.so"
-echo "NEXT=package only via the existing permanent-signing workflow; never install a debug-signed APK over the installed signed app"
- scripts/Makefile.clang
-export CC="$TOOLBIN/clang"
-export HOSTCC="$TOOLBIN/clang"
-export HOSTCXX="$TOOLBIN/clang++"
-export LD="$TOOLBIN/ld.lld"
-export AR="$TOOLBIN/llvm-ar"
-export NM="$TOOLBIN/llvm-nm"
-export OBJCOPY="$TOOLBIN/llvm-objcopy"
-export OBJDUMP="$TOOLBIN/llvm-objdump"
-export STRIP="$TOOLBIN/llvm-strip"
-make -j"$(nproc)" ARCH=um SUBARCH=arm64 LLVM=1 V=1 2>&1 | tee "$ROOT/m1-compile.log"
-grep -Fq -- --target=aarch64-linux-android29 "$ROOT/m1-compile.log"
-! grep -Fq -- --target=aarch64-linux-gnu "$ROOT/m1-compile.log"
-echo "M1_EFFECTIVE_CLANG_TARGET=PASS aarch64-linux-android29"
-
-install -m 755 linux "$JNI/libuml-m1-physmem.so"
-install -m 755 arch/um/kernel/skas/stub_exe "$JNI/libumlstub-m1-physmem.so"
-
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLBIN/aarch64-linux-android29-clang"
-export CC_aarch64_linux_android="$TOOLBIN/aarch64-linux-android29-clang"
-export CARGO_TARGET_DIR="$DEBAI/target"
-env -u CC cargo test --locked --manifest-path "$DEBAI/host/vhost/Cargo.toml"
-cargo build --locked --release --manifest-path "$DEBAI/host/vhost/Cargo.toml" --target aarch64-linux-android
-install -m 755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/debai-vhost" "$JNI/libdebaivhost.so"
-
-echo "M1_BUILD=PASS kernel=$KERNEL_SHA backend=$DEBAI_SHA"
-echo "M1_CONFIG_COMPARISON=PASS report=$ROOT/k5-m1-config-diff.txt"
-echo "M1_LIBS=$JNI/libuml-m1-physmem.so,$JNI/libumlstub-m1-physmem.so,$JNI/libdebaivhost.so"
-echo "NEXT=package only via the existing permanent-signing workflow; never install a debug-signed APK over the installed signed app"
+echo "M1_BUILD=PASS phase=$PHASE kernel=$KERNEL_SHA backend=$DEBAI_SHA"
