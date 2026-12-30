@@ -215,11 +215,16 @@ jobs:
           unzip -p "$APK" lib/arm64-v8a/libumlstub-k5.so | sha256sum | grep -Fq '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24'
           DEX_FOUND=0
           while IFS= read -r dex; do
-            if unzip -p "$APK" "$dex" | strings | grep -Fq 'M1 — test physmem'; then
-              DEX_FOUND=1
-              break
-            fi
-          done < <(unzip -Z1 "$APK" | grep -E '^classes([0-9]+)?\.dex
+            case "$dex" in
+              classes*.dex)
+                if unzip -p "$APK" "$dex" | strings | grep -Fq 'M1 — test physmem'; then
+                  DEX_FOUND=1
+                  break
+                fi
+                ;;
+            esac
+          done < <(unzip -Z1 "$APK")
+          test "$DEX_FOUND" -eq 1
           sha256sum "$APK" | tee apkarchy-m1-debug.apk.sha256
           sha256sum -c uml-binaries-K5.sha256
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so > m1-binaries.sha256
