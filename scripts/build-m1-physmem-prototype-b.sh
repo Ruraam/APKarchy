@@ -70,7 +70,7 @@ export STRIP="$TOOLBIN/llvm-strip"
 make -j"$(nproc)" ARCH=um SUBARCH=arm64 LLVM=1
 
 install -m 755 linux "$JNI/libuml-m1-physmem.so"
-install -m 755 stub_exe "$JNI/libumlstub-m1-physmem.so"
+install -m 755 arch/um/kernel/skas/stub_exe "$JNI/libumlstub-m1-physmem.so"
 
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLBIN/aarch64-linux-android29-clang"
 export CC_aarch64_linux_android="$TOOLBIN/aarch64-linux-android29-clang"
