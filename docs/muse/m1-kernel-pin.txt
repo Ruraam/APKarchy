@@ -1,0 +1,21 @@
+format=apkarchy-m1-kernel-pin-v1
+pinned=2026-12-30
+decision=Rom: on garde ce kernel, epingler tag+SHA, reutiliser sans recompilation
+repo=Ruraam/APKarchy
+branch=exp/m1-physmem-prototype-b
+commit=e6a38e286a061dda9a6d2dc15302b332b3596cc6
+ci_run=52830608675
+ci_number=31
+apk_version=0.1.9
+apk_version_code=23
+artifact=apkarchy-m1-kernel-payload
+artifact_zip_sha256=b7a1eae65963cd3557e0d72295c2d03eed26835c19e08fdec62e8254b0d2cef2
+kernel_sha256=47895ce0f3d5ce673d8b2bf036561e763cf725212c323bc59ac351217e334780
+stub_sha256=2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24
+m1_config_sha256=f837c30b2520797e40d53df9fc51edd95699a8674f7d971d0d422e291857f2f8
+kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750
+kernel_android_target=aarch64-linux-android30
+kernel_ndk=27.0.12077973
+config_delta=CONFIG_DEBAI_M1_PHYSMEM=y only vs K5
+hardware_proof=boot systemd login S24+ 2026-12-30T21:31:28Z, physmem-complete
+not_proven=M1_FD_RECEIVED, cross-pattern, memtable identity, M1_RESULT=PASS
