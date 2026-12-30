@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Strict option-by-option K5 vs M1 kernel config guard.
 
-Only CONFIG_DEBAI_M1_PHYSMEM=y is allowed to differ: it enables the
-M1-only reserved-physmem proof driver. Every K5 option/value must otherwise
-survive unchanged, and no unapproved M1-only symbol may appear.
+The only functional option delta allowed is CONFIG_DEBAI_M1_PHYSMEM=y,
+which enables the M1-only reserved-physmem proof driver. Six explicitly
+pinned assembler/compiler/Rust version stamps are separately allowed as
+toolchain-generated metadata. Every other K5 option/value must survive
+unchanged, and no unapproved M1-only symbol may appear.
 """
 from pathlib import Path
 import re
