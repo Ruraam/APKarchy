@@ -1,10 +1,19 @@
 diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
+index 53b7b2a..6ed8e5a 100644
 --- a/host/vhost/src/main.rs
 +++ b/host/vhost/src/main.rs
-@@ -14,1 +14,1 @@
+@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
+ 
+ use vmm_sys_util::sock_ctrl_msg::ScmSocket;
+ 
 -use vhost::vhost_user::message::VhostUserProtocolFeatures;
 +use vhost::vhost_user::message::{VhostUserProtocolFeatures, VhostUserVirtioFeatures};
-@@ -603,3 +603,7 @@
+ use vhost_user_backend::{VhostUserBackendMut, VhostUserDaemon, VringRwLock, VringT};
+ use virtio_queue::QueueT;
+ use vm_memory::{Bytes, GuestAddress, GuestAddressSpace, GuestMemory, GuestMemoryAtomic, GuestMemoryMmap, GuestMemoryRegion};
+@@ -601,7 +601,11 @@ impl VhostUserBackendMut for Backend {
+     }
+ 
      fn features(&self) -> u64 {
 -        VIRTIO_F_VERSION_1
 +        if self.m1_enabled {
@@ -12,25 +21,20 @@ diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
 +        } else {
 +            VIRTIO_F_VERSION_1
 +        }
-@@ -801,2 +801,26 @@
+     }
+ 
+     fn acked_features(&mut self, features: u64) {
+@@ -801,6 +805,24 @@ fn main() -> io::Result<()> {
  mod release_tests {
      use super::*;
-+
+ 
 +    #[test]
 +    fn m1_advertises_protocol_features_and_backend_request_channel() {
 +        let queue = Arc::new(Mutex::new(VecDeque::new()));
 +        let mut backend = Backend::new(queue);
 +        backend.m1_enabled = true;
-+
-+        assert_ne!(
-+            backend.features() & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits(),
-+            0,
-+            "M1 must advertise VHOST_USER_F_PROTOCOL_FEATURES",
-+        );
-+        assert!(
-+            backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ),
-+            "M1 must advertise BACKEND_REQ for UML SLAVE_REQ",
-+        );
++        assert_ne!(backend.features() & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits(), 0);
++        assert!(backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
 +    }
 +
 +    #[test]
@@ -38,11 +42,10 @@ diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
 +        let queue = Arc::new(Mutex::new(VecDeque::new()));
 +        let mut backend = Backend::new(queue);
 +        backend.m1_enabled = false;
-+
 +        assert_eq!(backend.features(), VIRTIO_F_VERSION_1);
-+        assert!(
-+            !backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ),
-+            "K5 must not enable the M1 backend request channel",
-+        );
++        assert!(!backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
 +    }
- 
++
+     fn request(cmd: u32, slot: u32, seed: u64, seq: u64) -> Vec<u8> {
+         let mut b = vec![0u8; Hdr::SIZE];
+         b[0..4].copy_from_slice(&MAGIC.to_ne_bytes());

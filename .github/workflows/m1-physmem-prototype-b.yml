@@ -146,7 +146,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          scripts/build-m1-physmem-prototype-b.sh backend
+          bash scripts/build-m1-physmem-prototype-b.sh backend
           test -s app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
           readelf -h app/src/main/jniLibs/arm64-v8a/libdebaivhost.so | grep -q 'Machine:.*AArch64'
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so > m1-binaries.sha256
