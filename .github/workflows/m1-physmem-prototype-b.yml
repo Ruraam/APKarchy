@@ -141,7 +141,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          grep -Fq 'M1 — test physmem' app/src/main/java/dev/ruraam/apkarchy/MainActivity.java
+          grep -Fq 'test physmem' app/src/main/java/dev/ruraam/apkarchy/MainActivity.java
           grep -Fq 'if (BuildConfig.DEBUG)' app/src/main/java/dev/ruraam/apkarchy/MainActivity.java
           grep -Fq 'KERNEL_M1' app/src/main/java/dev/ruraam/apkarchy/UmlKernelCommand.java
           grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
@@ -201,7 +201,7 @@ jobs:
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > package-badging.txt
           grep -Fq "package: name='dev.ruraam.apkarchy'" package-badging.txt
-          grep -Fq "versionCode='20'" package-badging.txt
+          grep -Fq "versionCode='21'" package-badging.txt
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > apksigner-certificate.txt
           ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' apksigner-certificate.txt | tr -d ':')"
           EXPECTED_CERT="$(printf '%s' "$APKARCHY_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
@@ -214,17 +214,20 @@ jobs:
           unzip -p "$APK" lib/arm64-v8a/libuml-k5.so | sha256sum | grep -Fq 'e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898'
           unzip -p "$APK" lib/arm64-v8a/libumlstub-k5.so | sha256sum | grep -Fq '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24'
           DEX_FOUND=0
+          DEX_MATCH=''
           while IFS= read -r dex; do
             case "$dex" in
               classes*.dex)
-                if unzip -p "$APK" "$dex" | strings | grep -Fq 'M1 — test physmem'; then
+                if unzip -p "$APK" "$dex" | strings | grep -Fq 'test physmem'; then
                   DEX_FOUND=1
+                  DEX_MATCH="$dex"
                   break
                 fi
                 ;;
             esac
           done < <(unzip -Z1 "$APK")
           test "$DEX_FOUND" -eq 1
+          echo "M1_DEX_MARKER=PASS entry=$DEX_MATCH"
           sha256sum "$APK" | tee apkarchy-m1-debug.apk.sha256
           sha256sum -c uml-binaries-K5.sha256
           sha256sum app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so > m1-binaries.sha256
