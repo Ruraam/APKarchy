@@ -659,6 +659,7 @@ driver = root / "drivers/misc/debai_m1_physmem.c"
 driver.write_text(r"""// SPDX-License-Identifier: GPL-2.0
 #include <linux/delay.h>
 #include <linux/dma-buf.h>
+#include <uapi/linux/dma-buf.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/kthread.h>
