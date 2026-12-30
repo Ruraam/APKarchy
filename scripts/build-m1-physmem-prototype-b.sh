@@ -64,7 +64,7 @@ EOF
   test -n "$EFFECTIVE_TARGET"
   : > "$ROOT/m1-compile.log"
   cat "$WORK/android-api-probe.log" >> "$ROOT/m1-compile.log"
-  printf 'M1_EFFECTIVE_CLANG_TARGET=PASS %s\\n' "$EFFECTIVE_TARGET" >> "$ROOT/m1-compile.log"
+  printf 'M1_EFFECTIVE_CLANG_TARGET=PASS %s\n' "$EFFECTIVE_TARGET" >> "$ROOT/m1-compile.log"
   echo "M1_CLANG_PROBE=PASS normalized_target=$EFFECTIVE_TARGET"
   export PATH="$tool:$PATH"
   export CC="$wrapper"
