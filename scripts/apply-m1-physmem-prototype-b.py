@@ -100,6 +100,7 @@ edit("arch/um/kernel/physmem.c",
 #include <linux/smp.h>
 #include <linux/string.h>
 #include <linux/dma-buf.h>
+#include <uapi/linux/dma-buf.h>
 #include <linux/spinlock.h>
 #include <linux/workqueue.h>
 #include <shared/m1_physmem.h>
