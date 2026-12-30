@@ -85,7 +85,7 @@ for key in sorted(set(k5) | set(m1)):
     if before == after:
         continue
     rule = allowed.get(key)
-    if rule and after == rule[0]:
+    if rule and (rule[0] is None or after == rule[0]):
         changes.append((key, before, after, rule[1]))
     else:
         violations.append((key, before, after))
