@@ -27,6 +27,8 @@ mkdir -p "$WORK" "$JNI"
 rm -rf "$KERNEL" "$DEBAI"
 git clone --filter=blob:none https://github.com/zalexdev/linux-um-arm64.git "$KERNEL"
 git -C "$KERNEL" checkout "$KERNEL_SHA"
+# Seed M1 from the exact K5 configuration restored and hash-verified by CI.
+install -m 644 "$ROOT/K5.config" "$KERNEL/.config"
 git clone --filter=blob:none https://github.com/Ruraam/DebAI-Launcher.git "$DEBAI"
 git -C "$DEBAI" fetch origin exp/m1-physmem-prototype-b
 git -C "$DEBAI" checkout -B exp/m1-physmem-prototype-b origin/exp/m1-physmem-prototype-b
@@ -49,7 +51,39 @@ scripts/config --enable VIRTIO_UML
 scripts/config --enable VIRTIO_DEBAI_WL
 export PATH="$TOOLBIN:$PATH"
 make ARCH=um SUBARCH=arm64 LLVM=1 olddefconfig
-grep -q '^CONFIG_DEBAI_M1_PHYSMEM=y$' .config || {
+cp .config "$ROOT/M1.config"
+python3 "$ROOT/scripts/compare-k5-m1-config.py" "$ROOT/K5.config" .config "$ROOT/k5-m1-config-diff.txt"
+grep -q '^CONFIG_DEBAI_M1_PHYSMEM=y
+  echo "BLOCKED: DEBAI_M1_PHYSMEM was dropped by olddefconfig" >&2
+  exit 3
+}
+
+export CC="$TOOLBIN/clang --target=aarch64-linux-android29"
+export HOSTCC="$TOOLBIN/clang"
+export HOSTCXX="$TOOLBIN/clang++"
+export LD="$TOOLBIN/ld.lld"
+export AR="$TOOLBIN/llvm-ar"
+export NM="$TOOLBIN/llvm-nm"
+export OBJCOPY="$TOOLBIN/llvm-objcopy"
+export OBJDUMP="$TOOLBIN/llvm-objdump"
+export STRIP="$TOOLBIN/llvm-strip"
+make -j"$(nproc)" ARCH=um SUBARCH=arm64 LLVM=1
+
+install -m 755 linux "$JNI/libuml-m1-physmem.so"
+install -m 755 stub_exe "$JNI/libumlstub-m1-physmem.so"
+
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLBIN/aarch64-linux-android29-clang"
+export CC_aarch64_linux_android="$TOOLBIN/aarch64-linux-android29-clang"
+export CARGO_TARGET_DIR="$DEBAI/target"
+env -u CC cargo test --locked --manifest-path "$DEBAI/host/vhost/Cargo.toml"
+cargo build --locked --release --manifest-path "$DEBAI/host/vhost/Cargo.toml" --target aarch64-linux-android
+install -m 755 "$CARGO_TARGET_DIR/aarch64-linux-android/release/debai-vhost" "$JNI/libdebaivhost.so"
+
+echo "M1_BUILD=PASS kernel=$KERNEL_SHA backend=$DEBAI_SHA"
+echo "M1_CONFIG_COMPARISON=PASS report=$ROOT/k5-m1-config-diff.txt"
+echo "M1_LIBS=$JNI/libuml-m1-physmem.so,$JNI/libumlstub-m1-physmem.so,$JNI/libdebaivhost.so"
+echo "NEXT=package only via the existing permanent-signing workflow; never install a debug-signed APK over the installed signed app"
+ .config || {
   echo "BLOCKED: DEBAI_M1_PHYSMEM was dropped by olddefconfig" >&2
   exit 3
 }
