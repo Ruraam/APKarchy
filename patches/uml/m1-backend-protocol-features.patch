@@ -137,15 +137,6 @@ diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
  }
  
 +#[derive(Clone, Copy, Debug)]
-+pub struct M1MemTableRegion {
-+    pub gpa: u64,
-+    pub size: u64,
-+    pub offset: u64,
-+    pub dev: u64,
-+    pub ino: u64,
-+    pub fd_size: u64,
-+}
-+
  pub struct M1MemTableSlot {
 -    gpa: Mutex<Option<u64>>,
 +    regions: Mutex<Vec<M1MemTableRegion>>,
