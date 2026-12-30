@@ -192,7 +192,7 @@ jobs:
             echo "format=apkarchy-m1-physmem-build-v1"
             echo "workflow_commit=$GITHUB_SHA"
             echo "kernel_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750"
-            echo "debai_source=Ruraam/DebAI-Launcher@b656ad404230482604eb3440bf1f3307ab318c95"
+            echo "debai_source=Ruraam/DebAI-Launcher@d238696d27ad76ca89cb086ee392c144d24612d0"
             echo "k5_artifact_run=$K5_ARTIFACT_RUN"
             echo "k5_artifact_sha256=$K5_ARTIFACT_SHA256"
             echo "rootfs_release=arch-rootfs-51869548063"
