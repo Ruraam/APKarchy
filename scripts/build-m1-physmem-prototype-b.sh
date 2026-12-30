@@ -38,7 +38,7 @@ git -C "$KERNEL" apply --check "$ROOT/patches/uml/defer-sigio-irq-free.patch"
 git -C "$KERNEL" apply "$ROOT/patches/uml/defer-sigio-irq-free.patch"
 (
   cd "$KERNEL"
-  "$DEBAI/scripts/uml-kernel-variant.sh" M1 .
+  bash "$DEBAI/scripts/uml-kernel-variant.sh" M1 .
 )
 python3 "$ROOT/scripts/apply-m1-physmem-prototype-b.py" "$KERNEL"
 
