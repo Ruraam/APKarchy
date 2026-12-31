@@ -1,8 +1,17 @@
 <p align="center">
-  <img src="assets/apkarchy-icon.svg" width="360" alt="URAAM logo">
+  <img src="assets/apkarchy-icon.svg" width="360" alt="APKarchy logo">
 </p>
 
 <h1 align="center">APKarchy</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Android-ARM64-A8D85A?style=flat-square&logo=android&logoColor=white" alt="Android ARM64">
+  <img src="https://img.shields.io/badge/Arch_Linux-Omarchy-8B9CF9?style=flat-square&logo=archlinux&logoColor=white" alt="Arch Linux Omarchy">
+  <img src="https://img.shields.io/badge/Kernel-UML_7.2.0--rc4-6FA8DC?style=flat-square&logo=linux&logoColor=white" alt="UML kernel">
+  <img src="https://img.shields.io/badge/Root-not_required-A8D85A?style=flat-square" alt="No root">
+  <img src="https://img.shields.io/badge/Filesystem-Btrfs-8B9CF9?style=flat-square" alt="Btrfs">
+</p>
+
 
 **Omarchy on Android, powered by User-Mode Linux (UML).**
 
