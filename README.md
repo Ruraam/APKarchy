@@ -24,6 +24,7 @@ Android remains the host operating system. APKarchy starts and manages its own U
 > Already proven on real hardware:
 > - Arch Linux ARM64 boots in the UML kernel (K5) from a standalone APK, no root, no flashing; the Btrfs rootfs is downloaded on first launch, never embedded in the APK.
 > - Hyprland renders through the shared-memory path: first frame on 2026-12-29, then a continuous session (30 fps cap, 0 fps at idle).
+> - GPU side: [Ruraam-Xclipse](https://github.com/Ruraam/Ruraam-Xclipse) provides hardware Vulkan (Mesa RADV + Zink, ~9x llvmpipe) on the S24+ Xclipse 940, host-side.
 > - Zero-copy DMA-BUF path, latest milestone: the UML guest reads and writes the *same* DMA-BUF exported from an AHardwareBuffer, cross-pattern verified host↔guest with 0 bytes of copy/shadow/staging.
 >
 > Not done yet, honestly:
