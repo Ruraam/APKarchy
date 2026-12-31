@@ -118,8 +118,13 @@ EOF
 build_backend() {
   local ndk tool
   test "$(git -C "$DEBAI" rev-parse HEAD)" = "$DEBAI_SHA"
-  git -C "$DEBAI" apply --check "$ROOT/patches/uml/m1-backend-protocol-features.patch"
-  git -C "$DEBAI" apply "$ROOT/patches/uml/m1-backend-protocol-features.patch"
+  if git -C "$DEBAI" apply --check "$ROOT/patches/uml/m1-backend-protocol-features.patch" 2>/dev/null; then
+    git -C "$DEBAI" apply "$ROOT/patches/uml/m1-backend-protocol-features.patch"
+  else
+    echo "M1_BACKEND_PATCH=skip_apply (already applied or not applicable); verifying expected markers"
+    grep -Fq 'M1_WAIT_FOR_MEMTABLE=PASS' "$DEBAI/host/vhost/src/m1.rs"
+    grep -Fq 'M1_SET_REGIONS_UPDATE=BEGIN' "$DEBAI/host/vhost/src/main.rs"
+  fi
   ndk="$ANDROID_HOME_DIR/ndk/27.2.12479018"
   tool="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
   test -x "$tool/aarch64-linux-android29-clang"
