@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/apkarchy-icon.svg" width="420" alt="URAAM logo">
+  <img src="assets/apkarchy-icon.svg" width="360" alt="URAAM logo">
 </p>
 
 <h1 align="center">APKarchy</h1>
