@@ -56,7 +56,7 @@ The guest disk is intended to use Btrfs. A possible subvolume layout is:
 
 The final layout will be specified and tested during implementation.
 
-## ULPM compatibility requirements
+## [ULPM](https://github.com/Ruraam/ulpm) compatibility requirements
 
 APKarchy aims to provide the guest-kernel and userspace capabilities needed by ULPM, including:
 
