@@ -238,7 +238,7 @@ index 194ddf7..3a81a88 100644
 +}
 +
 diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
-index 53b7b2a..94b3607 100644
+index 53b7b2a..d14572d 100644
 --- a/host/vhost/src/main.rs
 +++ b/host/vhost/src/main.rs
 @@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
@@ -250,16 +250,45 @@ index 53b7b2a..94b3607 100644
  use vhost_user_backend::{VhostUserBackendMut, VhostUserDaemon, VringRwLock, VringT};
  use virtio_queue::QueueT;
  use vm_memory::{Bytes, GuestAddress, GuestAddressSpace, GuestMemory, GuestMemoryAtomic, GuestMemoryMmap, GuestMemoryRegion};
-@@ -601,7 +601,7 @@ impl VhostUserBackendMut for Backend {
+@@ -601,10 +601,13 @@ impl VhostUserBackendMut for Backend {
      }
  
      fn features(&self) -> u64 {
 -        VIRTIO_F_VERSION_1
-+        VIRTIO_F_VERSION_1 | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits()
++        let features = VIRTIO_F_VERSION_1 | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits();
++        eprintln!("M1_VHOST features=0x{:x} m1_enabled={}", features, self.m1_enabled);
++        features
      }
  
      fn acked_features(&mut self, features: u64) {
-@@ -632,6 +632,7 @@ impl VhostUserBackendMut for Backend {
++        eprintln!("M1_VHOST acked_features=0x{:x} m1_enabled={}", features, self.m1_enabled);
+         self.acked = features;
+     }
+ 
+@@ -612,17 +615,20 @@ impl VhostUserBackendMut for Backend {
+         let base = VhostUserProtocolFeatures::MQ
+             | VhostUserProtocolFeatures::CONFIG
+             | VhostUserProtocolFeatures::REPLY_ACK;
+-        if self.m1_enabled {
++        let out = if self.m1_enabled {
+             base
+                 | VhostUserProtocolFeatures::BACKEND_REQ
+                 | VhostUserProtocolFeatures::BACKEND_SEND_FD
+                 | VhostUserProtocolFeatures::SHARED_OBJECT
+         } else {
+             base
+-        }
++        };
++        eprintln!("M1_VHOST protocol_features=0x{:x} m1_enabled={}", out.bits(), self.m1_enabled);
++        out
+     }
+ 
+     fn set_backend_req_fd(&mut self, backend: VhostBackendReq) {
++        eprintln!("M1_VHOST set_backend_req_fd m1_enabled={}", self.m1_enabled);
+         backend.set_shared_object_flag(self.m1_enabled);
+         self.m1_backend_req.set(backend);
+     }
+@@ -632,6 +638,7 @@ impl VhostUserBackendMut for Backend {
      }
  
      fn update_memory(&mut self, mem: GuestMemoryAtomic<GuestMemoryMmap>) -> io::Result<()> {
@@ -267,7 +296,7 @@ index 53b7b2a..94b3607 100644
          let memory = mem.memory();
          for region in memory.iter() {
              if let Some(offset) = region.file_offset() {
-@@ -644,27 +645,42 @@ impl VhostUserBackendMut for Backend {
+@@ -644,27 +651,45 @@ impl VhostUserBackendMut for Backend {
                      let dev = st.st_dev as u64;
                      let ino = st.st_ino as u64;
                      let fd_size = st.st_size as u64;
@@ -275,6 +304,18 @@ index 53b7b2a..94b3607 100644
 +                        "M1_SET_REGIONS_UPDATE region gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} fd={}",
 +                        region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size, fd
 +                    );
++                    let entry = m1::M1MemTableEntry {
++                        gpa: region.start_addr().0,
++                        size: region.len(),
++                        offset: offset.start(),
++                        dev,
++                        ino,
++                        fd_size,
++                    };
++                    // P1: record every file-backed region unconditionally when M1 is enabled,
++                    // even before M0 identity is known. Candidate recording != identity validation.
++                    // Strict identity validation remains in wait_for().
++                    self.m1_memtable.set(entry);
                      if let Some(expected) = *self.m1_identity.lock().unwrap() {
 -                        if region.len() == expected.size {
 -                            if offset.start() == expected.offset
@@ -301,35 +342,39 @@ index 53b7b2a..94b3607 100644
 +                            && ino == expected.ino
 +                            && fd_size == expected.size;
 +                        if exact {
-+                            let entry = m1::M1MemTableEntry {
-+                                gpa: region.start_addr().0,
-+                                size: region.len(),
-+                                offset: offset.start(),
-+                                dev,
-+                                ino,
-+                                fd_size,
-+                            };
-+                            self.m1_memtable.set(entry);
 +                            eprintln!(
-+                                "M1_BACKEND_MEMTABLE_IDENTITY=PASS gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} fd={}",
++                                "M1_BACKEND_MEMTABLE_IDENTITY=CANDIDATE_EXACT_MATCH gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} fd={}",
 +                                region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size, fd
 +                            );
 +                        } else {
 +                            eprintln!(
-+                                "M1_BACKEND_MEMTABLE_IDENTITY=MISMATCH gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} expected_size={} expected_offset={} expected_dev={} expected_ino={}",
++                                "M1_BACKEND_MEMTABLE_IDENTITY=CANDIDATE_MISMATCH gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} expected_size={} expected_offset={} expected_dev={} expected_ino={} fd={}",
 +                                region.start_addr().0, region.len(), offset.start(), dev, ino,
-+                                fd_size, expected.size, expected.offset, expected.dev, expected.ino
++                                fd_size, expected.size, expected.offset, expected.dev, expected.ino, fd
 +                            );
                          }
 +                    } else {
 +                        eprintln!(
-+                            "M1_BACKEND_MEMTABLE_IDENTITY=DEFER_NO_IDENTITY gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={}",
-+                            region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size
++                            "M1_BACKEND_MEMTABLE_IDENTITY=CANDIDATE_RECORDED_NO_IDENTITY_YET gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} fd={}",
++                            region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size, fd
 +                        );
                      }
                      (dev, ino, fd_size)
                  } else {
-@@ -933,6 +949,35 @@ mod release_tests {
+@@ -767,6 +792,12 @@ fn main() -> io::Result<()> {
+     let mut backend = Backend::with_control(control, release_queue);
+     backend.release_eventfd = Some(Arc::clone(&release_eventfd));
+     backend.exit_eventfd = Some(Arc::clone(&exit_eventfd));
++    eprintln!(
++        "M1_BACKEND_STARTUP marker=m1-backend-protocol-features-v27p1 m1_enabled={} control_path={} listener_will_spawn={}",
++        backend.m1_enabled,
++        control_path.is_some(),
++        control_path.is_some() && backend.m1_enabled
++    );
+     if control_path.is_some() && backend.m1_enabled {
+         m1::spawn_listener(
+             Arc::clone(&backend.m1_backend_req),
+@@ -933,6 +964,35 @@ mod release_tests {
          assert_eq!(done.bytes, VERSION_V3 as u64);
      }
  
