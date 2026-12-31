@@ -1,13 +1,13 @@
 diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
-index 194ddf7..3125b58 100644
+index 194ddf7..3a81a88 100644
 --- a/host/vhost/src/m1.rs
 +++ b/host/vhost/src/m1.rs
-@@ -76,6 +76,16 @@ pub struct M1Identity {
+@@ -76,6 +76,25 @@ pub struct M1Identity {
      pub length: u64,
  }
  
-+#[derive(Clone, Copy, Debug)]
-+pub struct M1MemTableRegion {
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct M1MemTableEntry {
 +    pub gpa: u64,
 +    pub size: u64,
 +    pub offset: u64,
@@ -16,193 +16,248 @@ index 194ddf7..3125b58 100644
 +    pub fd_size: u64,
 +}
 +
++impl M1MemTableEntry {
++    pub fn describe(&self) -> String {
++        format!(
++            "gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={}",
++            self.gpa, self.size, self.offset, self.dev, self.ino, self.fd_size
++        )
++    }
++}
++
  pub struct BackendReqSlot {
      backend: Mutex<Option<VhostBackendReq>>,
      ready: Condvar,
-@@ -109,41 +119,60 @@ impl BackendReqSlot {
+@@ -109,41 +128,89 @@ impl BackendReqSlot {
      }
  }
  
-+#[derive(Debug)]
++#[derive(Clone, Debug, Default)]
++struct M1MemTableState {
++    entries: Vec<M1MemTableEntry>,
++    generation: u64,
++}
++
  pub struct M1MemTableSlot {
 -    gpa: Mutex<Option<u64>>,
-+    regions: Mutex<Vec<M1MemTableRegion>>,
++    state: Mutex<M1MemTableState>,
      ready: Condvar,
  }
  
  impl M1MemTableSlot {
      pub fn new() -> Self {
 -        Self { gpa: Mutex::new(None), ready: Condvar::new() }
-+        Self { regions: Mutex::new(Vec::new()), ready: Condvar::new() }
++        Self { state: Mutex::new(M1MemTableState::default()), ready: Condvar::new() }
      }
  
 -    pub fn set(&self, gpa: u64) {
 -        *self.gpa.lock().unwrap() = Some(gpa);
-+    pub fn set_regions(&self, regions: Vec<M1MemTableRegion>) {
-+        *self.regions.lock().unwrap() = regions;
++    pub fn set(&self, entry: M1MemTableEntry) {
++        let mut state = self.state.lock().unwrap();
++        state.generation = state.generation.saturating_add(1);
++        let generation = state.generation;
++        // Non-destructive: keep all seen entries (bounded), never erase previous ones.
++        if !state.entries.contains(&entry) {
++            state.entries.push(entry);
++            if state.entries.len() > 16 {
++                let drop = state.entries.len() - 16;
++                state.entries.drain(0..drop);
++            }
++        }
++        eprintln!(
++            "M1_SET_REGIONS_UPDATE generation={} action=record {} total_entries={}",
++            generation,
++            entry.describe(),
++            state.entries.len()
++        );
          self.ready.notify_all();
      }
  
 -    fn wait_for(&self, expected_gpa: u64) -> io::Result<()> {
-+    fn wait_for(&self, expected: M1Identity, expected_gpa: u64) -> io::Result<M1MemTableRegion> {
-         let deadline = Instant::now() + Duration::from_secs(30);
+-        let deadline = Instant::now() + Duration::from_secs(30);
 -        let mut guard = self.gpa.lock().unwrap();
 -        while guard.is_none() {
-+        let mut guard = self.regions.lock().unwrap();
++    fn wait_for(&self, expected: M1MemTableEntry) -> io::Result<()> {
++        self.wait_for_timeout(expected, Duration::from_secs(30))
++    }
++
++    fn wait_for_timeout(&self, expected: M1MemTableEntry, timeout: Duration) -> io::Result<()> {
++        let deadline = Instant::now() + timeout;
++        let mut guard = self.state.lock().unwrap();
++        let mut last_mismatch_generation = 0u64;
 +        loop {
-+            if let Some(region) = guard.iter().copied().find(|region| {
-+                region.gpa == expected_gpa
-+                    && region.size == expected.size
-+                    && region.offset == expected.offset
-+                    && region.dev == expected.dev
-+                    && region.ino == expected.ino
-+                    && region.fd_size == expected.size
-+                    && expected.length == expected.size
-+            }) {
-+                return Ok(region);
++            if guard.entries.iter().any(|e| *e == expected) {
++                eprintln!(
++                    "M1_WAIT_FOR_MEMTABLE=PASS generation={} {} total_entries={}",
++                    guard.generation,
++                    expected.describe(),
++                    guard.entries.len()
++                );
++                return Ok(());
 +            }
-+            if let Some(region) = guard.iter().find(|region| region.size == expected.size) {
-+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!(
-+                    "M1 SET_MEM_TABLE identity mismatch expected_dev={} expected_ino={} expected_size={} expected_offset={} expected_gpa=0x{:x}; actual_dev={} actual_ino={} actual_size={} actual_offset={} actual_fd_size={} actual_gpa=0x{:x}",
-+                    expected.dev, expected.ino, expected.size, expected.offset, expected_gpa,
-+                    region.dev, region.ino, region.size, region.offset, region.fd_size, region.gpa
-+                )));
++            if guard.generation != last_mismatch_generation {
++                let actual = guard.entries.last().map(|e| e.describe()).unwrap_or_else(|| "none".into());
++                eprintln!(
++                    "M1_WAIT_FOR_MEMTABLE=MISMATCH_WAIT generation={} expected={} last_actual={} total_entries={}",
++                    guard.generation,
++                    expected.describe(),
++                    actual,
++                    guard.entries.len()
++                );
++                last_mismatch_generation = guard.generation;
 +            }
              let now = Instant::now();
              if now >= deadline {
 -                return Err(io::Error::new(io::ErrorKind::TimedOut, "M1 SET_MEM_TABLE region identity timeout"));
-+                return Err(io::Error::new(io::ErrorKind::TimedOut, format!(
-+                    "M1 SET_MEM_TABLE region identity timeout expected_dev={} expected_ino={} expected_size={} expected_offset={} expected_gpa=0x{:x} observed_regions={}",
-+                    expected.dev, expected.ino, expected.size, expected.offset, expected_gpa, guard.len()
-+                )));
++                let actual = guard.entries.last().map(|e| e.describe()).unwrap_or_else(|| "none".into());
++                return Err(io::Error::new(
++                    io::ErrorKind::TimedOut,
++                    format!(
++                        "M1 SET_MEM_TABLE region identity timeout generation={} expected={} last_actual={} total_entries={}",
++                        guard.generation,
++                        expected.describe(),
++                        actual,
++                        guard.entries.len()
++                    ),
++                ));
              }
-             let (next, timed) = self.ready.wait_timeout(guard, deadline - now).unwrap();
+-            let (next, timed) = self.ready.wait_timeout(guard, deadline - now).unwrap();
++            let (next, _timed) = self.ready.wait_timeout(guard, deadline - now).unwrap();
              guard = next;
 -            if timed.timed_out() && guard.is_none() {
 -                return Err(io::Error::new(io::ErrorKind::TimedOut, "M1 SET_MEM_TABLE region identity timeout"));
-+            if timed.timed_out() {
-+                return Err(io::Error::new(io::ErrorKind::TimedOut, format!(
-+                    "M1 SET_MEM_TABLE region identity timeout expected_dev={} expected_ino={} expected_size={} expected_offset={} expected_gpa=0x{:x} observed_regions={}",
-+                    expected.dev, expected.ino, expected.size, expected.offset, expected_gpa, guard.len()
-+                )));
-             }
-         }
+-            }
+-        }
 -        if *guard != Some(expected_gpa) {
 -            return Err(io::Error::new(io::ErrorKind::InvalidData, format!(
 -                "M1 SET_MEM_TABLE GPA mismatch expected=0x{expected_gpa:x} actual={:?}", *guard
 -            )));
--        }
+         }
 -        Ok(())
      }
  }
  
-@@ -295,8 +324,10 @@ fn handle_packet(
-     uuid_bytes[..8].copy_from_slice(&actual.dev.to_ne_bytes());
-     uuid_bytes[8..].copy_from_slice(&actual.ino.to_ne_bytes());
-     let shared = VhostUserSharedMsg { uuid: Uuid::from_bytes(uuid_bytes) };
-+    eprintln!("M1_BACKEND_SHARED_LOOKUP_BEGIN dev={} ino={} fd={}", actual.dev, actual.ino, file.as_raw_fd());
-     let ack = req.shared_object_lookup(&shared, &file)
-         .map_err(|e| M1Failure::new("vhost_user_shared_object_lookup", e))?;
-+    eprintln!("M1_BACKEND_SHARED_LOOKUP_ACK ack={}", ack);
-     if ack != 0 {
-         return Err(M1Failure {
-             errno: libc::EIO,
-@@ -319,7 +350,12 @@ fn handle_packet(
+@@ -319,20 +386,42 @@ fn handle_packet(
      let test = m1_cross_pattern(file.as_raw_fd(), map as *mut u8, actual.size as usize);
      unsafe { libc::munmap(map, actual.size as usize); }
      let gpa = test?;
 -    memtable.wait_for(gpa).map_err(|e| M1Failure::errno("backend_memtable_identity", e))?;
-+    let region = memtable.wait_for(actual, gpa)
-+        .map_err(|e| M1Failure::errno("backend_memtable_identity", e))?;
-+    eprintln!(
-+        "M1_BACKEND_MEMTABLE_IDENTITY=PASS gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={}",
-+        region.gpa, region.size, region.offset, region.dev, region.ino, region.fd_size
-+    );
++    let expected = M1MemTableEntry {
++        gpa,
++        size: actual.size,
++        offset: actual.offset,
++        dev: actual.dev,
++        ino: actual.ino,
++        fd_size: actual.size,
++    };
++    eprintln!("M1_WAIT_FOR_MEMTABLE=BEGIN {}", expected.describe());
++    memtable.wait_for(expected).map_err(|e| M1Failure::errno("backend_memtable_identity", e))?;
++    eprintln!("M1_BACKEND_MEMTABLE_IDENTITY=PASS {}", format!("gpa=0x{gpa:x} size={} offset={} dev={} ino={} fd_size={}", actual.size, actual.offset, actual.dev, actual.ino, actual.size));
      Ok(())
  }
  
-@@ -473,3 +509,42 @@ fn send_ack(conn: &UnixStream, success: bool, error: i32, operation: &str) {
+ fn m1_cross_pattern(fd: i32, base: *mut u8, size: usize) -> Result<u64, M1Failure> {
+     let hdr = base as *mut M1Shared;
+     let deadline = Instant::now() + Duration::from_secs(30);
++    eprintln!("M1_GUEST_HEADER_WAIT=BEGIN timeout_s=30 size={size}");
++    let mut last_log = Instant::now();
+     loop {
+         let magic = unsafe { ptr::read_volatile(&(*hdr).magic) };
++        let phase = unsafe { ptr::read_volatile(&(*hdr).phase) };
++        let version = unsafe { ptr::read_volatile(&(*hdr).version) };
+         fence(Ordering::Acquire);
+-        if magic == M1_MAGIC { break; }
++        if magic == M1_MAGIC {
++            eprintln!("M1_GUEST_HEADER_WAIT=READY magic=0x{magic:08x} version={version} phase={phase}");
++            break;
++        }
+         if Instant::now() >= deadline {
++            eprintln!("M1_GUEST_HEADER_WAIT=TIMEOUT magic=0x{magic:08x} version={version} phase={phase}");
+             return Err(M1Failure { errno: libc::ETIMEDOUT, operation: "guest_header_wait", detail: "guest did not initialize shared header".into() });
+         }
++        if last_log.elapsed() >= Duration::from_secs(5) {
++            eprintln!("M1_GUEST_HEADER_WAIT=PENDING magic=0x{magic:08x} version={version} phase={phase}");
++            last_log = Instant::now();
++        }
+         thread::sleep(Duration::from_millis(2));
+     }
+     let version = unsafe { ptr::read_volatile(&(*hdr).version) };
+@@ -473,3 +562,54 @@ fn send_ack(conn: &UnixStream, success: bool, error: i32, operation: &str) {
          );
      }
  }
 +
-+
 +#[cfg(test)]
-+mod memtable_tests {
++mod tests {
 +    use super::*;
++    use std::sync::Arc;
++    use std::thread;
++    use std::time::Duration;
 +
-+    fn expected() -> M1Identity {
-+        M1Identity { dev: 7, ino: 11, size: M1_SIZE, offset: 0, length: M1_SIZE }
-+    }
-+
-+    fn region(ino: u64) -> M1MemTableRegion {
-+        M1MemTableRegion {
-+            gpa: 0x4000_0000,
-+            size: M1_SIZE,
-+            offset: 0,
-+            dev: 7,
-+            ino,
-+            fd_size: M1_SIZE,
-+        }
++    fn entry(gpa: u64, dev: u64, ino: u64, size: u64, offset: u64, fd_size: u64) -> M1MemTableEntry {
++        M1MemTableEntry { gpa, size, offset, dev, ino, fd_size }
 +    }
 +
 +    #[test]
-+    fn set_mem_table_before_scm_identity_is_retained_and_validated() {
++    fn wait_for_accepts_exact_identity() {
 +        let slot = M1MemTableSlot::new();
-+        slot.set_regions(vec![region(11)]);
-+        let matched = slot.wait_for(expected(), 0x4000_0000).unwrap();
-+        assert_eq!(matched.ino, 11);
-+        assert_eq!(matched.gpa, 0x4000_0000);
++        let e = entry(0x7f814000, 9, 269828, 8_294_400, 0, 8_294_400);
++        slot.set(e);
++        slot.wait_for(e).unwrap();
 +    }
 +
 +    #[test]
-+    fn set_mem_table_rejects_same_size_region_with_wrong_inode() {
++    fn wait_for_ignores_mismatch_then_accepts_exact_match() {
++        let slot = Arc::new(M1MemTableSlot::new());
++        let wrong = entry(0x7f814000, 9, 111, 8_294_400, 0, 8_294_400); // same gpa/size, wrong ino
++        let right = entry(0x7f814000, 9, 269828, 8_294_400, 0, 8_294_400);
++        let slot2 = Arc::clone(&slot);
++        let t = thread::spawn(move || {
++            // anticipatory wrong entry must not poison the wait
++            slot2.set(wrong);
++            thread::sleep(Duration::from_millis(50));
++            slot2.set(right);
++        });
++        slot.wait_for(right).unwrap();
++        t.join().unwrap();
++    }
++
++    #[test]
++    fn wait_for_times_out_on_identity_mismatch() {
 +        let slot = M1MemTableSlot::new();
-+        slot.set_regions(vec![region(12)]);
-+        let error = slot.wait_for(expected(), 0x4000_0000).unwrap_err();
-+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-+        assert!(error.to_string().contains("expected_ino=11"));
++        let wrong = entry(0x7f814000, 9, 111, 8_294_400, 0, 8_294_400);
++        let expected = entry(0x7f814000, 9, 269828, 8_294_400, 0, 8_294_400);
++        slot.set(wrong);
++        let err = slot.wait_for_timeout(expected, Duration::from_millis(50)).unwrap_err();
++        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
++        let msg = err.to_string();
++        assert!(msg.contains("generation=1"));
++        assert!(msg.contains("expected="));
++        assert!(msg.contains("last_actual="));
 +    }
 +}
++
 diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
-index 53b7b2a..0852b53 100644
+index 53b7b2a..7d2ae52 100644
 --- a/host/vhost/src/main.rs
 +++ b/host/vhost/src/main.rs
-@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
- 
- use vmm_sys_util::sock_ctrl_msg::ScmSocket;
- 
--use vhost::vhost_user::message::VhostUserProtocolFeatures;
-+use vhost::vhost_user::message::{VhostUserProtocolFeatures, VhostUserVirtioFeatures};
- use vhost_user_backend::{VhostUserBackendMut, VhostUserDaemon, VringRwLock, VringT};
- use virtio_queue::QueueT;
- use vm_memory::{Bytes, GuestAddress, GuestAddressSpace, GuestMemory, GuestMemoryAtomic, GuestMemoryMmap, GuestMemoryRegion};
-@@ -601,7 +601,11 @@ impl VhostUserBackendMut for Backend {
+@@ -632,6 +632,7 @@ impl VhostUserBackendMut for Backend {
      }
- 
-     fn features(&self) -> u64 {
--        VIRTIO_F_VERSION_1
-+        if self.m1_enabled {
-+            VIRTIO_F_VERSION_1 | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits()
-+        } else {
-+            VIRTIO_F_VERSION_1
-+        }
-     }
- 
-     fn acked_features(&mut self, features: u64) {
-@@ -633,6 +637,7 @@ impl VhostUserBackendMut for Backend {
  
      fn update_memory(&mut self, mem: GuestMemoryAtomic<GuestMemoryMmap>) -> io::Result<()> {
++        eprintln!("M1_SET_REGIONS_UPDATE=BEGIN enabled={} regions={}", self.m1_enabled, mem.memory().iter().count());
          let memory = mem.memory();
-+        let mut m1_regions = Vec::new();
          for region in memory.iter() {
              if let Some(offset) = region.file_offset() {
-                 let fd = offset.file().as_raw_fd();
-@@ -644,28 +649,23 @@ impl VhostUserBackendMut for Backend {
+@@ -644,27 +645,42 @@ impl VhostUserBackendMut for Backend {
                      let dev = st.st_dev as u64;
                      let ino = st.st_ino as u64;
                      let fd_size = st.st_size as u64;
--                    if let Some(expected) = *self.m1_identity.lock().unwrap() {
++                    eprintln!(
++                        "M1_SET_REGIONS_UPDATE region gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} fd={}",
++                        region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size, fd
++                    );
+                     if let Some(expected) = *self.m1_identity.lock().unwrap() {
 -                        if region.len() == expected.size {
 -                            if offset.start() == expected.offset
 -                                && dev == expected.dev
@@ -222,60 +277,37 @@ index 53b7b2a..0852b53 100644
 -                                    fd_size, expected.offset, expected.dev, expected.ino, expected.size
 -                                );
 -                            }
--                        }
--                    }
-+                    m1_regions.push(m1::M1MemTableRegion {
-+                        gpa: region.start_addr().0,
-+                        size: region.len(),
-+                        offset: offset.start(),
-+                        dev,
-+                        ino,
-+                        fd_size,
-+                    });
-+                    let identity_state = if self.m1_identity.lock().unwrap().is_some() {
-+                        "known"
++                        let exact = region.len() == expected.size
++                            && offset.start() == expected.offset
++                            && dev == expected.dev
++                            && ino == expected.ino
++                            && fd_size == expected.size;
++                        if exact {
++                            let entry = m1::M1MemTableEntry {
++                                gpa: region.start_addr().0,
++                                size: region.len(),
++                                offset: offset.start(),
++                                dev,
++                                ino,
++                                fd_size,
++                            };
++                            self.m1_memtable.set(entry);
++                            eprintln!(
++                                "M1_BACKEND_MEMTABLE_IDENTITY=PASS gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} fd={}",
++                                region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size, fd
++                            );
++                        } else {
++                            eprintln!(
++                                "M1_BACKEND_MEMTABLE_IDENTITY=MISMATCH gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} expected_size={} expected_offset={} expected_dev={} expected_ino={}",
++                                region.start_addr().0, region.len(), offset.start(), dev, ino,
++                                fd_size, expected.size, expected.offset, expected.dev, expected.ino
++                            );
+                         }
 +                    } else {
-+                        "pending"
-+                    };
-+                    eprintln!(
-+                        "M1_BACKEND_MEMTABLE_REGION_STAGED identity={} gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={}",
-+                        identity_state, region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size
-+                    );
++                        eprintln!(
++                            "M1_BACKEND_MEMTABLE_IDENTITY=DEFER_NO_IDENTITY gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={}",
++                            region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size
++                        );
+                     }
                      (dev, ino, fd_size)
                  } else {
-                     (0, 0, 0)
-@@ -702,6 +702,9 @@ impl VhostUserBackendMut for Backend {
-                 );
-             }
-         }
-+        if self.m1_enabled {
-+            self.m1_memtable.set_regions(m1_regions);
-+        }
-         self.mem = mem;
-         Ok(())
-     }
-@@ -801,6 +804,24 @@ fn main() -> io::Result<()> {
- mod release_tests {
-     use super::*;
- 
-+    #[test]
-+    fn m1_advertises_protocol_features_and_backend_request_channel() {
-+        let queue = Arc::new(Mutex::new(VecDeque::new()));
-+        let mut backend = Backend::new(queue);
-+        backend.m1_enabled = true;
-+        assert_ne!(backend.features() & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits(), 0);
-+        assert!(backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
-+    }
-+
-+    #[test]
-+    fn k5_keeps_protocol_features_advertisement_unchanged() {
-+        let queue = Arc::new(Mutex::new(VecDeque::new()));
-+        let mut backend = Backend::new(queue);
-+        backend.m1_enabled = false;
-+        assert_eq!(backend.features(), VIRTIO_F_VERSION_1);
-+        assert!(!backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
-+    }
-+
-     fn request(cmd: u32, slot: u32, seed: u64, seq: u64) -> Vec<u8> {
-         let mut b = vec![0u8; Hdr::SIZE];
-         b[0..4].copy_from_slice(&MAGIC.to_ne_bytes());

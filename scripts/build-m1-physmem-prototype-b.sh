@@ -118,6 +118,8 @@ EOF
 build_backend() {
   local ndk tool
   test "$(git -C "$DEBAI" rev-parse HEAD)" = "$DEBAI_SHA"
+  git -C "$DEBAI" apply --check "$ROOT/patches/uml/m1-backend-protocol-features.patch"
+  git -C "$DEBAI" apply "$ROOT/patches/uml/m1-backend-protocol-features.patch"
   ndk="$ANDROID_HOME_DIR/ndk/27.2.12479018"
   tool="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
   test -x "$tool/aarch64-linux-android29-clang"
