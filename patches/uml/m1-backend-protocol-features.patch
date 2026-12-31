@@ -238,7 +238,7 @@ index 194ddf7..3a81a88 100644
 +}
 +
 diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
-index 53b7b2a..8598cee 100644
+index 53b7b2a..439a651 100644
 --- a/host/vhost/src/main.rs
 +++ b/host/vhost/src/main.rs
 @@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
@@ -250,7 +250,17 @@ index 53b7b2a..8598cee 100644
  use vhost_user_backend::{VhostUserBackendMut, VhostUserDaemon, VringRwLock, VringT};
  use virtio_queue::QueueT;
  use vm_memory::{Bytes, GuestAddress, GuestAddressSpace, GuestMemory, GuestMemoryAtomic, GuestMemoryMmap, GuestMemoryRegion};
-@@ -601,10 +601,13 @@ impl VhostUserBackendMut for Backend {
+@@ -593,18 +593,23 @@ impl VhostUserBackendMut for Backend {
+     type Vring = VringRwLock;
+ 
+     fn num_queues(&self) -> usize {
++        eprintln!("M1_VHOST num_queues=2 m1_enabled={}", self.m1_enabled);
+         2
+     }
+ 
+     fn max_queue_size(&self) -> usize {
++        eprintln!("M1_VHOST max_queue_size=256 m1_enabled={}", self.m1_enabled);
+         256
      }
  
      fn features(&self) -> u64 {
@@ -265,7 +275,7 @@ index 53b7b2a..8598cee 100644
          self.acked = features;
      }
  
-@@ -612,17 +615,20 @@ impl VhostUserBackendMut for Backend {
+@@ -612,26 +617,33 @@ impl VhostUserBackendMut for Backend {
          let base = VhostUserProtocolFeatures::MQ
              | VhostUserProtocolFeatures::CONFIG
              | VhostUserProtocolFeatures::REPLY_ACK;
@@ -288,7 +298,10 @@ index 53b7b2a..8598cee 100644
          backend.set_shared_object_flag(self.m1_enabled);
          self.m1_backend_req.set(backend);
      }
-@@ -632,6 +638,9 @@ impl VhostUserBackendMut for Backend {
+ 
+     fn set_event_idx(&mut self, enabled: bool) {
++        eprintln!("M1_VHOST set_event_idx enabled={} m1_enabled={}", enabled, self.m1_enabled);
+         self.event_idx = enabled;
      }
  
      fn update_memory(&mut self, mem: GuestMemoryAtomic<GuestMemoryMmap>) -> io::Result<()> {
@@ -298,7 +311,7 @@ index 53b7b2a..8598cee 100644
          let memory = mem.memory();
          for region in memory.iter() {
              if let Some(offset) = region.file_offset() {
-@@ -644,27 +653,45 @@ impl VhostUserBackendMut for Backend {
+@@ -644,27 +656,45 @@ impl VhostUserBackendMut for Backend {
                      let dev = st.st_dev as u64;
                      let ino = st.st_ino as u64;
                      let fd_size = st.st_size as u64;
@@ -363,7 +376,7 @@ index 53b7b2a..8598cee 100644
                      }
                      (dev, ino, fd_size)
                  } else {
-@@ -702,7 +729,9 @@ impl VhostUserBackendMut for Backend {
+@@ -702,7 +732,9 @@ impl VhostUserBackendMut for Backend {
                  );
              }
          }
@@ -373,7 +386,7 @@ index 53b7b2a..8598cee 100644
          Ok(())
      }
  
-@@ -767,6 +796,12 @@ fn main() -> io::Result<()> {
+@@ -767,6 +799,12 @@ fn main() -> io::Result<()> {
      let mut backend = Backend::with_control(control, release_queue);
      backend.release_eventfd = Some(Arc::clone(&release_eventfd));
      backend.exit_eventfd = Some(Arc::clone(&exit_eventfd));
@@ -386,7 +399,15 @@ index 53b7b2a..8598cee 100644
      if control_path.is_some() && backend.m1_enabled {
          m1::spawn_listener(
              Arc::clone(&backend.m1_backend_req),
-@@ -933,6 +968,35 @@ mod release_tests {
+@@ -793,6 +831,7 @@ fn main() -> io::Result<()> {
+             return Err(io::Error::other(e.to_string()));
+         }
+     }
++    eprintln!("M1_VHOST serve_start path={} m1_enabled={}", path, std::env::var("APKARCHY_M1_PHYSMEM").map(|v| v == "1").unwrap_or(false));
+     eprintln!("debai-wl: listening on {path}");
+     daemon.serve(&path).map_err(|e| io::Error::other(e.to_string()))
+ }
+@@ -933,6 +972,35 @@ mod release_tests {
          assert_eq!(done.bytes, VERSION_V3 as u64);
      }
  
