@@ -13,7 +13,7 @@
 </p>
 
 
-**Omarchy on Android, powered by User-Mode Linux (UML).**
+**Omarchy on Android, powered by User-Mode Linux [(UML)](https://github.com/Ruraam/Ruraam-uml).**
 
 APKarchy is an independent, installable Android application designed to run an Omarchy-based Arch Linux ARM64 environment on Android devices **without root access** and without depending on OmaLauncher.
 
