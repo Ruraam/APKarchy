@@ -238,9 +238,27 @@ index 194ddf7..3a81a88 100644
 +}
 +
 diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
-index 53b7b2a..7d2ae52 100644
+index 53b7b2a..94b3607 100644
 --- a/host/vhost/src/main.rs
 +++ b/host/vhost/src/main.rs
+@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
+ 
+ use vmm_sys_util::sock_ctrl_msg::ScmSocket;
+ 
+-use vhost::vhost_user::message::VhostUserProtocolFeatures;
++use vhost::vhost_user::message::{VhostUserProtocolFeatures, VhostUserVirtioFeatures};
+ use vhost_user_backend::{VhostUserBackendMut, VhostUserDaemon, VringRwLock, VringT};
+ use virtio_queue::QueueT;
+ use vm_memory::{Bytes, GuestAddress, GuestAddressSpace, GuestMemory, GuestMemoryAtomic, GuestMemoryMmap, GuestMemoryRegion};
+@@ -601,7 +601,7 @@ impl VhostUserBackendMut for Backend {
+     }
+ 
+     fn features(&self) -> u64 {
+-        VIRTIO_F_VERSION_1
++        VIRTIO_F_VERSION_1 | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits()
+     }
+ 
+     fn acked_features(&mut self, features: u64) {
 @@ -632,6 +632,7 @@ impl VhostUserBackendMut for Backend {
      }
  
@@ -311,3 +329,39 @@ index 53b7b2a..7d2ae52 100644
                      }
                      (dev, ino, fd_size)
                  } else {
+@@ -933,6 +949,35 @@ mod release_tests {
+         assert_eq!(done.bytes, VERSION_V3 as u64);
+     }
+ 
++    #[test]
++    fn m1_advertises_protocol_features_and_backend_request_channel() {
++        let queue = Arc::new(Mutex::new(VecDeque::new()));
++        let mut backend = Backend::new(queue);
++        backend.m1_enabled = true;
++        let features = backend.features();
++        assert_ne!(features & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits(), 0);
++        let proto = backend.protocol_features();
++        assert!(proto.contains(VhostUserProtocolFeatures::BACKEND_REQ));
++        assert!(proto.contains(VhostUserProtocolFeatures::BACKEND_SEND_FD));
++        assert!(proto.contains(VhostUserProtocolFeatures::SHARED_OBJECT));
++    }
++
++    #[test]
++    fn k5_keeps_protocol_features_advertisement_unchanged() {
++        let queue = Arc::new(Mutex::new(VecDeque::new()));
++        let mut backend = Backend::new(queue);
++        backend.m1_enabled = false;
++        let features = backend.features();
++        assert_ne!(features & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits(), 0);
++        let proto = backend.protocol_features();
++        assert!(proto.contains(VhostUserProtocolFeatures::MQ));
++        assert!(proto.contains(VhostUserProtocolFeatures::CONFIG));
++        assert!(proto.contains(VhostUserProtocolFeatures::REPLY_ACK));
++        assert!(!proto.contains(VhostUserProtocolFeatures::BACKEND_REQ));
++        assert!(!proto.contains(VhostUserProtocolFeatures::BACKEND_SEND_FD));
++        assert!(!proto.contains(VhostUserProtocolFeatures::SHARED_OBJECT));
++    }
++
+     #[test]
+     fn b3_saturation_backpressures_without_loss() {
+         use std::os::unix::net::UnixStream;
