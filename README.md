@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="assets/apkarchy-logo.svg" width="420" alt="URAAM logo">
+  <img src="assets/apkarchy-icon.svg" width="420" alt="URAAM logo">
 </p>
+
+<h1 align="center">APKarchy</h1>
 
 **Omarchy on Android, powered by User-Mode Linux (UML).**
 
