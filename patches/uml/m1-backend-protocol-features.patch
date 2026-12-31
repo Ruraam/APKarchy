@@ -23,7 +23,7 @@ index 194ddf7..3125b58 100644
      }
  }
  
-+#[derive(Clone, Copy, Debug)]
++#[derive(Debug)]
  pub struct M1MemTableSlot {
 -    gpa: Mutex<Option<u64>>,
 +    regions: Mutex<Vec<M1MemTableRegion>>,
