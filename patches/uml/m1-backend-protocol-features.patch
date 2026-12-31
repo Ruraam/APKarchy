@@ -238,7 +238,7 @@ index 194ddf7..3a81a88 100644
 +}
 +
 diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
-index 53b7b2a..d14572d 100644
+index 53b7b2a..8598cee 100644
 --- a/host/vhost/src/main.rs
 +++ b/host/vhost/src/main.rs
 @@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
@@ -288,15 +288,17 @@ index 53b7b2a..d14572d 100644
          backend.set_shared_object_flag(self.m1_enabled);
          self.m1_backend_req.set(backend);
      }
-@@ -632,6 +638,7 @@ impl VhostUserBackendMut for Backend {
+@@ -632,6 +638,9 @@ impl VhostUserBackendMut for Backend {
      }
  
      fn update_memory(&mut self, mem: GuestMemoryAtomic<GuestMemoryMmap>) -> io::Result<()> {
-+        eprintln!("M1_SET_REGIONS_UPDATE=BEGIN enabled={} regions={}", self.m1_enabled, mem.memory().iter().count());
++        let region_count = mem.memory().iter().count();
++        eprintln!("M1_SET_MEM_TABLE_DISPATCH=update_memory_entered enabled={} regions={}", self.m1_enabled, region_count);
++        eprintln!("M1_SET_REGIONS_UPDATE=BEGIN enabled={} regions={}", self.m1_enabled, region_count);
          let memory = mem.memory();
          for region in memory.iter() {
              if let Some(offset) = region.file_offset() {
-@@ -644,27 +651,45 @@ impl VhostUserBackendMut for Backend {
+@@ -644,27 +653,45 @@ impl VhostUserBackendMut for Backend {
                      let dev = st.st_dev as u64;
                      let ino = st.st_ino as u64;
                      let fd_size = st.st_size as u64;
@@ -361,7 +363,17 @@ index 53b7b2a..d14572d 100644
                      }
                      (dev, ino, fd_size)
                  } else {
-@@ -767,6 +792,12 @@ fn main() -> io::Result<()> {
+@@ -702,7 +729,9 @@ impl VhostUserBackendMut for Backend {
+                 );
+             }
+         }
++        let applied_regions = mem.memory().iter().count();
+         self.mem = mem;
++        eprintln!("M1_SET_MEM_TABLE_DISPATCH=update_memory_done applied_regions={}", applied_regions);
+         Ok(())
+     }
+ 
+@@ -767,6 +796,12 @@ fn main() -> io::Result<()> {
      let mut backend = Backend::with_control(control, release_queue);
      backend.release_eventfd = Some(Arc::clone(&release_eventfd));
      backend.exit_eventfd = Some(Arc::clone(&exit_eventfd));
@@ -374,7 +386,7 @@ index 53b7b2a..d14572d 100644
      if control_path.is_some() && backend.m1_enabled {
          m1::spawn_listener(
              Arc::clone(&backend.m1_backend_req),
-@@ -933,6 +964,35 @@ mod release_tests {
+@@ -933,6 +968,35 @@ mod release_tests {
          assert_eq!(done.bytes, VERSION_V3 as u64);
      }
  
