@@ -967,3 +967,102 @@ if "memfd" in _source.lower():
 if "stub_exe=<path> is required" not in _source:
     raise SystemExit("M1 file-backed stub requirement missing")
 _process.write_text(_source)
+
+# M1 observability-only: SET_MEM_TABLE / find_vqs markers (no behavior change)
+edit("arch/um/drivers/virtio_uml.c",
+"""static int vhost_user_set_mem_table(struct virtio_uml_device *vu_dev)
+{
+	struct vhost_user_msg msg = {
+		.header.request = VHOST_USER_SET_MEM_TABLE,
+		.header.size = offsetof(typeof(msg.payload.mem_regions), regions[1]),
+		.payload.mem_regions.num = 1,
+	};
+	unsigned long reserved = uml_reserved - uml_physmem;
+	int fds[2];
+	int rc;
+""",
+"""static int vhost_user_set_mem_table(struct virtio_uml_device *vu_dev)
+{
+	struct vhost_user_msg msg = {
+		.header.request = VHOST_USER_SET_MEM_TABLE,
+		.header.size = offsetof(typeof(msg.payload.mem_regions), regions[1]),
+		.payload.mem_regions.num = 1,
+	};
+	unsigned long reserved = uml_reserved - uml_physmem;
+	int fds[2];
+	int rc;
+
+	pr_info("UML_SET_MEM_TABLE_BEGIN\\n");
+""")
+
+edit("arch/um/drivers/virtio_uml.c",
+"""	rc = vhost_user_init_mem_region(reserved, physmem_size - reserved,
+					&fds[0],
+					&msg.payload.mem_regions.regions[0]);
+
+	if (rc < 0)
+		return rc;
+
+	return vhost_user_send(vu_dev, false, &msg, fds,
+			       msg.payload.mem_regions.num);
+}""",
+"""	rc = vhost_user_init_mem_region(reserved, physmem_size - reserved,
+					&fds[0],
+					&msg.payload.mem_regions.regions[0]);
+
+	if (rc < 0) {
+		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d\\n", rc);
+		return rc;
+	}
+
+	rc = vhost_user_send(vu_dev, false, &msg, fds,
+			       msg.payload.mem_regions.num);
+	if (rc)
+		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL send_rc=%d ack_wait=false\\n", rc);
+	else
+		pr_info("UML_SET_MEM_TABLE_RESULT=OK send_rc=0 ack_wait=false\\n");
+	return rc;
+}""")
+
+edit("arch/um/drivers/virtio_uml.c",
+"""static int vu_find_vqs(struct virtio_device *vdev, unsigned nvqs,
+		       struct virtqueue *vqs[],
+		       struct virtqueue_info vqs_info[],
+		       struct irq_affinity *desc)
+{
+	struct virtio_uml_device *vu_dev = to_virtio_uml_device(vdev);
+	int i, queue_idx = 0, rc;
+	struct virtqueue *vq;
+
+	/* not supported for now */
+	if (WARN(nvqs > 64 || nvqs > vu_dev->max_vqs,
+		 "%d VQs requested, only up to 64 or %lld supported\\n",
+		 nvqs, vu_dev->max_vqs))
+		return -EINVAL;
+
+	rc = vhost_user_set_mem_table(vu_dev);
+	if (rc)
+		return rc;""",
+"""static int vu_find_vqs(struct virtio_device *vdev, unsigned nvqs,
+		       struct virtqueue *vqs[],
+		       struct virtqueue_info vqs_info[],
+		       struct irq_affinity *desc)
+{
+	struct virtio_uml_device *vu_dev = to_virtio_uml_device(vdev);
+	int i, queue_idx = 0, rc;
+	struct virtqueue *vq;
+
+	pr_info("UML_FIND_VQS_ENTER nvqs=%u\\n", nvqs);
+
+	/* not supported for now */
+	if (WARN(nvqs > 64 || nvqs > vu_dev->max_vqs,
+		 "%d VQs requested, only up to 64 or %lld supported\\n",
+		 nvqs, vu_dev->max_vqs))
+		return -EINVAL;
+
+	rc = vhost_user_set_mem_table(vu_dev);
+	if (rc) {
+		pr_info("UML_FIND_VQS_RESULT=FAIL set_mem_table_rc=%d\\n", rc);
+		return rc;
+	}
+	pr_info("UML_FIND_VQS_MEM_TABLE_OK\\n");""")
