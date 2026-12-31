@@ -1,4 +1,6 @@
-# APKarchy
+<p align="center">
+  <img src="assets/apkarchy-logo.svg" width="420" alt="URAAM logo">
+</p>
 
 **Omarchy on Android, powered by User-Mode Linux (UML).**
 
