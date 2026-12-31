@@ -1,121 +1,8 @@
-diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
---- a/host/vhost/src/main.rs
-+++ b/host/vhost/src/main.rs
-@@ -11,7 +11,7 @@
- 
- use vmm_sys_util::sock_ctrl_msg::ScmSocket;
- 
--use vhost::vhost_user::message::VhostUserProtocolFeatures;
-+use vhost::vhost_user::message::{VhostUserProtocolFeatures, VhostUserVirtioFeatures};
- use vhost_user_backend::{VhostUserBackendMut, VhostUserDaemon, VringRwLock, VringT};
- use virtio_queue::QueueT;
- use vm_memory::{Bytes, GuestAddress, GuestAddressSpace, GuestMemory, GuestMemoryAtomic, GuestMemoryMmap, GuestMemoryRegion};
-@@ -601,7 +601,11 @@
-     }
- 
-     fn features(&self) -> u64 {
--        VIRTIO_F_VERSION_1
-+        if self.m1_enabled {
-+            VIRTIO_F_VERSION_1 | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits()
-+        } else {
-+            VIRTIO_F_VERSION_1
-+        }
-     }
- 
-     fn acked_features(&mut self, features: u64) {
-@@ -633,6 +637,7 @@
- 
-     fn update_memory(&mut self, mem: GuestMemoryAtomic<GuestMemoryMmap>) -> io::Result<()> {
-         let memory = mem.memory();
-+        let mut m1_regions = Vec::new();
-         for region in memory.iter() {
-             if let Some(offset) = region.file_offset() {
-                 let fd = offset.file().as_raw_fd();
-@@ -644,28 +649,23 @@
-                     let dev = st.st_dev as u64;
-                     let ino = st.st_ino as u64;
-                     let fd_size = st.st_size as u64;
--                    if let Some(expected) = *self.m1_identity.lock().unwrap() {
--                        if region.len() == expected.size {
--                            if offset.start() == expected.offset
--                                && dev == expected.dev
--                                && ino == expected.ino
--                                && fd_size == expected.size
--                            {
--                                let gpa = region.start_addr().0;
--                                self.m1_memtable.set(gpa);
--                                eprintln!(
--                                    "M1_BACKEND_MEMTABLE_IDENTITY=PASS gpa=0x{:x} size={} offset={} dev={} ino={} fd={}",
--                                    gpa, region.len(), offset.start(), dev, ino, fd
--                                );
--                            } else {
--                                eprintln!(
--                                    "M1_BACKEND_MEMTABLE_IDENTITY=BLOCKED gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} expected_offset={} expected_dev={} expected_ino={} expected_size={}",
--                                    region.start_addr().0, region.len(), offset.start(), dev, ino,
--                                    fd_size, expected.offset, expected.dev, expected.ino, expected.size
--                                );
--                            }
--                        }
--                    }
-+                    m1_regions.push(m1::M1MemTableRegion {
-+                        gpa: region.start_addr().0,
-+                        size: region.len(),
-+                        offset: offset.start(),
-+                        dev,
-+                        ino,
-+                        fd_size,
-+                    });
-+                    let identity_state = if self.m1_identity.lock().unwrap().is_some() {
-+                        "known"
-+                    } else {
-+                        "pending"
-+                    };
-+                    eprintln!(
-+                        "M1_BACKEND_MEMTABLE_REGION_STAGED identity={} gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={}",
-+                        identity_state, region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size
-+                    );
-                     (dev, ino, fd_size)
-                 } else {
-                     (0, 0, 0)
-@@ -702,6 +702,9 @@
-                 );
-             }
-         }
-+        if self.m1_enabled {
-+            self.m1_memtable.set_regions(m1_regions);
-+        }
-         self.mem = mem;
-         Ok(())
-     }
-@@ -801,6 +804,24 @@
- mod release_tests {
-     use super::*;
- 
-+    #[test]
-+    fn m1_advertises_protocol_features_and_backend_request_channel() {
-+        let queue = Arc::new(Mutex::new(VecDeque::new()));
-+        let mut backend = Backend::new(queue);
-+        backend.m1_enabled = true;
-+        assert_ne!(backend.features() & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits(), 0);
-+        assert!(backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
-+    }
-+
-+    #[test]
-+    fn k5_keeps_protocol_features_advertisement_unchanged() {
-+        let queue = Arc::new(Mutex::new(VecDeque::new()));
-+        let mut backend = Backend::new(queue);
-+        backend.m1_enabled = false;
-+        assert_eq!(backend.features(), VIRTIO_F_VERSION_1);
-+        assert!(!backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
-+    }
-+
-     fn request(cmd: u32, slot: u32, seed: u64, seq: u64) -> Vec<u8> {
-         let mut b = vec![0u8; Hdr::SIZE];
-         b[0..4].copy_from_slice(&MAGIC.to_ne_bytes());
 diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
+index 194ddf7..3125b58 100644
 --- a/host/vhost/src/m1.rs
 +++ b/host/vhost/src/m1.rs
-@@ -76,6 +76,16 @@
+@@ -76,6 +76,16 @@ pub struct M1Identity {
      pub length: u64,
  }
  
@@ -132,7 +19,7 @@ diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
  pub struct BackendReqSlot {
      backend: Mutex<Option<VhostBackendReq>>,
      ready: Condvar,
-@@ -109,41 +119,69 @@
+@@ -109,41 +119,60 @@ impl BackendReqSlot {
      }
  }
  
@@ -209,7 +96,7 @@ diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
      }
  }
  
-@@ -295,8 +333,10 @@
+@@ -295,8 +324,10 @@ fn handle_packet(
      uuid_bytes[..8].copy_from_slice(&actual.dev.to_ne_bytes());
      uuid_bytes[8..].copy_from_slice(&actual.ino.to_ne_bytes());
      let shared = VhostUserSharedMsg { uuid: Uuid::from_bytes(uuid_bytes) };
@@ -220,7 +107,7 @@ diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
      if ack != 0 {
          return Err(M1Failure {
              errno: libc::EIO,
-@@ -319,7 +359,12 @@
+@@ -319,7 +350,12 @@ fn handle_packet(
      let test = m1_cross_pattern(file.as_raw_fd(), map as *mut u8, actual.size as usize);
      unsafe { libc::munmap(map, actual.size as usize); }
      let gpa = test?;
@@ -234,7 +121,7 @@ diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
      Ok(())
  }
  
-@@ -473,3 +518,42 @@
+@@ -473,3 +509,42 @@ fn send_ack(conn: &UnixStream, success: bool, error: i32, operation: &str) {
          );
      }
  }
@@ -277,3 +164,118 @@ diff --git a/host/vhost/src/m1.rs b/host/vhost/src/m1.rs
 +        assert!(error.to_string().contains("expected_ino=11"));
 +    }
 +}
+diff --git a/host/vhost/src/main.rs b/host/vhost/src/main.rs
+index 53b7b2a..0852b53 100644
+--- a/host/vhost/src/main.rs
++++ b/host/vhost/src/main.rs
+@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
+ 
+ use vmm_sys_util::sock_ctrl_msg::ScmSocket;
+ 
+-use vhost::vhost_user::message::VhostUserProtocolFeatures;
++use vhost::vhost_user::message::{VhostUserProtocolFeatures, VhostUserVirtioFeatures};
+ use vhost_user_backend::{VhostUserBackendMut, VhostUserDaemon, VringRwLock, VringT};
+ use virtio_queue::QueueT;
+ use vm_memory::{Bytes, GuestAddress, GuestAddressSpace, GuestMemory, GuestMemoryAtomic, GuestMemoryMmap, GuestMemoryRegion};
+@@ -601,7 +601,11 @@ impl VhostUserBackendMut for Backend {
+     }
+ 
+     fn features(&self) -> u64 {
+-        VIRTIO_F_VERSION_1
++        if self.m1_enabled {
++            VIRTIO_F_VERSION_1 | VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits()
++        } else {
++            VIRTIO_F_VERSION_1
++        }
+     }
+ 
+     fn acked_features(&mut self, features: u64) {
+@@ -633,6 +637,7 @@ impl VhostUserBackendMut for Backend {
+ 
+     fn update_memory(&mut self, mem: GuestMemoryAtomic<GuestMemoryMmap>) -> io::Result<()> {
+         let memory = mem.memory();
++        let mut m1_regions = Vec::new();
+         for region in memory.iter() {
+             if let Some(offset) = region.file_offset() {
+                 let fd = offset.file().as_raw_fd();
+@@ -644,28 +649,23 @@ impl VhostUserBackendMut for Backend {
+                     let dev = st.st_dev as u64;
+                     let ino = st.st_ino as u64;
+                     let fd_size = st.st_size as u64;
+-                    if let Some(expected) = *self.m1_identity.lock().unwrap() {
+-                        if region.len() == expected.size {
+-                            if offset.start() == expected.offset
+-                                && dev == expected.dev
+-                                && ino == expected.ino
+-                                && fd_size == expected.size
+-                            {
+-                                let gpa = region.start_addr().0;
+-                                self.m1_memtable.set(gpa);
+-                                eprintln!(
+-                                    "M1_BACKEND_MEMTABLE_IDENTITY=PASS gpa=0x{:x} size={} offset={} dev={} ino={} fd={}",
+-                                    gpa, region.len(), offset.start(), dev, ino, fd
+-                                );
+-                            } else {
+-                                eprintln!(
+-                                    "M1_BACKEND_MEMTABLE_IDENTITY=BLOCKED gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={} expected_offset={} expected_dev={} expected_ino={} expected_size={}",
+-                                    region.start_addr().0, region.len(), offset.start(), dev, ino,
+-                                    fd_size, expected.offset, expected.dev, expected.ino, expected.size
+-                                );
+-                            }
+-                        }
+-                    }
++                    m1_regions.push(m1::M1MemTableRegion {
++                        gpa: region.start_addr().0,
++                        size: region.len(),
++                        offset: offset.start(),
++                        dev,
++                        ino,
++                        fd_size,
++                    });
++                    let identity_state = if self.m1_identity.lock().unwrap().is_some() {
++                        "known"
++                    } else {
++                        "pending"
++                    };
++                    eprintln!(
++                        "M1_BACKEND_MEMTABLE_REGION_STAGED identity={} gpa=0x{:x} size={} offset={} dev={} ino={} fd_size={}",
++                        identity_state, region.start_addr().0, region.len(), offset.start(), dev, ino, fd_size
++                    );
+                     (dev, ino, fd_size)
+                 } else {
+                     (0, 0, 0)
+@@ -702,6 +702,9 @@ impl VhostUserBackendMut for Backend {
+                 );
+             }
+         }
++        if self.m1_enabled {
++            self.m1_memtable.set_regions(m1_regions);
++        }
+         self.mem = mem;
+         Ok(())
+     }
+@@ -801,6 +804,24 @@ fn main() -> io::Result<()> {
+ mod release_tests {
+     use super::*;
+ 
++    #[test]
++    fn m1_advertises_protocol_features_and_backend_request_channel() {
++        let queue = Arc::new(Mutex::new(VecDeque::new()));
++        let mut backend = Backend::new(queue);
++        backend.m1_enabled = true;
++        assert_ne!(backend.features() & VhostUserVirtioFeatures::PROTOCOL_FEATURES.bits(), 0);
++        assert!(backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
++    }
++
++    #[test]
++    fn k5_keeps_protocol_features_advertisement_unchanged() {
++        let queue = Arc::new(Mutex::new(VecDeque::new()));
++        let mut backend = Backend::new(queue);
++        backend.m1_enabled = false;
++        assert_eq!(backend.features(), VIRTIO_F_VERSION_1);
++        assert!(!backend.protocol_features().contains(VhostUserProtocolFeatures::BACKEND_REQ));
++    }
++
+     fn request(cmd: u32, slot: u32, seed: u64, seq: u64) -> Vec<u8> {
+         let mut b = vec![0u8; Hdr::SIZE];
+         b[0..4].copy_from_slice(&MAGIC.to_ne_bytes());
