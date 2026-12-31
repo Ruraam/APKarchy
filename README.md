@@ -13,13 +13,23 @@
 </p>
 
 
-**Omarchy on Android, powered by User-Mode Linux [(UML)](https://github.com/Ruraam/Ruraam-uml).**
+**Omarchy on Android, powered by User-Mode Linux (UML).**
 
 APKarchy is an independent, installable Android application designed to run an Omarchy-based Arch Linux ARM64 environment on Android devices **without root access** and without depending on OmaLauncher.
 
 Android remains the host operating system. APKarchy starts and manages its own UML Linux environment and presents its own integrated interface.
 
-> **Project status:** early-stage project definition. This repository currently documents the target architecture; it does not yet contain a working APK or a complete Omarchy image.
+> **Project status:** working prototype, validated on a Galaxy S24+ (SM-S926B, Android 16). Not a public release yet.
+
+> Already proven on real hardware:
+> - Arch Linux ARM64 boots in the UML kernel (K5) from a standalone APK, no root, no flashing; the Btrfs rootfs is downloaded on first launch, never embedded in the APK.
+> - Hyprland renders through the shared-memory path: first frame on 2026-12-29, then a continuous session (30 fps cap, 0 fps at idle).
+> - Zero-copy DMA-BUF path, latest milestone: the UML guest reads and writes the *same* DMA-BUF exported from an AHardwareBuffer, cross-pattern verified host↔guest with 0 bytes of copy/shadow/staging.
+>
+> Not done yet, honestly:
+> - The full GPU pipeline in the guest (DMA-BUF → RADV import) is not qualified end to end; software rendering (llvmpipe) is ~1.4 fps under load, which is exactly why the DMA-BUF work exists.
+> - Touch/keyboard/resize and the complete Omarchy shell are the next slices.
+> - No public APK release yet: builds are qualified on the reference device first, CI 100% green or nothing gets installed.
 
 ## Project goals
 
@@ -56,7 +66,7 @@ The guest disk is intended to use Btrfs. A possible subvolume layout is:
 
 The final layout will be specified and tested during implementation.
 
-## [ULPM](https://github.com/Ruraam/ulpm) compatibility requirements
+## ULPM compatibility requirements
 
 APKarchy aims to provide the guest-kernel and userspace capabilities needed by ULPM, including:
 
