@@ -61,6 +61,11 @@ public final class UmlService extends Service {
     private static final String CHANNEL = "apkarchy-uml";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService probeWorker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "apkarchy-mconsole-probe");
+        t.setDaemon(true);
+        return t;
+    });
     private volatile Process process;
     private volatile boolean guestStartPending;
     private volatile boolean agentMaintenancePending;
@@ -598,8 +603,12 @@ public final class UmlService extends Service {
                 return START_NOT_STICKY;
             }
             final Intent probeIntent = intent;
-            appendLogLine(logFile(), "APKARCHY_MCONSOLE_PROBE_ENQUEUED ts_ms=" + System.currentTimeMillis());
-            worker.execute(() -> runMconsoleProbe(probeIntent));
+            appendLogLine(logFile(), "APKARCHY_MCONSOLE_PROBE_ENQUEUED ts_ms=" + System.currentTimeMillis() + " executor=probeWorker");
+            probeWorker.execute(() -> {
+                appendLogLine(logFile(), "APKARCHY_MCONSOLE_PROBE_EXECUTOR_ENTER ts_ms=" + System.currentTimeMillis()
+                        + " thread=" + Thread.currentThread().getName());
+                runMconsoleProbe(probeIntent);
+            });
             return START_NOT_STICKY;
         }
         if (ACTION_DEPLOY_AGENT.equals(action) || ACTION_ROLLBACK_AGENT.equals(action)) {
