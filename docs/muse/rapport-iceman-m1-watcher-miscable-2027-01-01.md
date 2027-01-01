@@ -1,0 +1,2 @@
+# Watcher mis-câblé
+Action installer watcher Hyprland routée maintainP4ProbeSupport, P4 installé au lieu watcher, script instrumenté contourné, stall seq39 cause non capturée. M1 PASS conservé. Correction câblage installation/lancement watcher Hyprland supporté, exécuter script instrumenté, EXIT/stderr/hyprland.log, cause exacte, flux 5min pause/reprise contenu. Rootfs maintenance autorisée seulement, taille/marqueur vérifiés.
