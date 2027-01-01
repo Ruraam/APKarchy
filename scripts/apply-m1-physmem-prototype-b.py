@@ -1109,3 +1109,104 @@ edit("arch/um/drivers/virtio_uml.c",
 		return rc;
 	}
 	pr_info("UML_FIND_VQS_MEM_TABLE_OK\\n");""")
+
+
+# M1 observability-only: trace the VirtIO core transition from feature
+# finalization through the driver probe call. No matching or feature behavior
+# is changed.
+edit("drivers/virtio/virtio.c",
+"""	u64 driver_features_legacy;
+
+	/* We have a driver! */
+	virtio_add_status(dev, VIRTIO_CONFIG_S_DRIVER);""",
+"""	u64 driver_features_legacy;
+	const char *m1_probe_stage = "enter";
+	dev_info(_d,
+		 "VIRTIO_CORE_PROBE_ENTER device=%s vendor=0x%04x device_id=0x%04x driver=%s status=0x%02x\n",
+		 dev_name(_d), dev->id.vendor, dev->id.device,
+		 drv->driver.name ?: "(unnamed)", dev->config->get_status(dev));
+	/* We have a driver! */
+	virtio_add_status(dev, VIRTIO_CONFIG_S_DRIVER);""")
+
+edit("drivers/virtio/virtio.c",
+"""	err = dev->config->finalize_features(dev);
+	if (err)
+		goto err;
+
+	if (drv->validate) {""",
+"""	m1_probe_stage = "finalize_features";
+	err = dev->config->finalize_features(dev);
+	dev_info(_d, "VIRTIO_FINALIZE_RESULT stage=initial rc=%d status=0x%02x\n",
+		 err, dev->config->get_status(dev));
+	if (err)
+		goto err;
+
+	if (drv->validate) {
+		m1_probe_stage = "driver_validate";""")
+
+edit("drivers/virtio/virtio.c",
+"""		err = drv->validate(dev);
+		if (err)
+			goto err;""",
+"""		err = drv->validate(dev);
+		dev_info(_d, "VIRTIO_VALIDATE_RESULT rc=%d status=0x%02x\n",
+			 err, dev->config->get_status(dev));
+		if (err)
+			goto err;""")
+
+edit("drivers/virtio/virtio.c",
+"""			err = dev->config->finalize_features(dev);
+			if (err)
+				goto err;""",
+"""			m1_probe_stage = "finalize_features_after_validate";
+			err = dev->config->finalize_features(dev);
+			dev_info(_d, "VIRTIO_FINALIZE_RESULT stage=after_validate rc=%d status=0x%02x\n",
+				 err, dev->config->get_status(dev));
+			if (err)
+				goto err;""")
+
+edit("drivers/virtio/virtio.c",
+"""	err = virtio_features_ok(dev);
+	if (err)
+		goto err;
+
+	err = drv->probe(dev);
+	if (err)
+		goto err;""",
+"""	m1_probe_stage = "virtio_features_ok";
+	err = virtio_features_ok(dev);
+	dev_info(_d, "VIRTIO_FEATURES_OK_RESULT rc=%d status=0x%02x\n",
+		 err, dev->config->get_status(dev));
+	if (err)
+		goto err;
+
+	m1_probe_stage = "driver_probe";
+	dev_info(_d,
+		 "VIRTIO_DRIVER_PROBE_CALL device=%s vendor=0x%04x device_id=0x%04x driver=%s status=0x%02x\n",
+		 dev_name(_d), dev->id.vendor, dev->id.device,
+		 drv->driver.name ?: "(unnamed)", dev->config->get_status(dev));
+	err = drv->probe(dev);
+	dev_info(_d, "VIRTIO_DRIVER_PROBE_RESULT driver=%s rc=%d status=0x%02x\n",
+		 drv->driver.name ?: "(unnamed)", err, dev->config->get_status(dev));
+	if (err)
+		goto err;""")
+
+edit("drivers/virtio/virtio.c",
+"""	virtio_config_core_enable(dev);
+
+	return 0;
+
+err:
+	virtio_add_status(dev, VIRTIO_CONFIG_S_FAILED);
+	return err;""",
+"""	virtio_config_core_enable(dev);
+	dev_info(_d, "VIRTIO_CORE_PROBE_EXIT rc=0 stage=complete status=0x%02x\n",
+		 dev->config->get_status(dev));
+	return 0;
+
+err:
+	dev_info(_d,
+		 "VIRTIO_CORE_PROBE_EXIT rc=%d stage=%s status_before_failed=0x%02x\n",
+		 err, m1_probe_stage, dev->config->get_status(dev));
+	virtio_add_status(dev, VIRTIO_CONFIG_S_FAILED);
+	return err;""")
