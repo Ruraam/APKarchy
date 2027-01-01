@@ -444,9 +444,18 @@ index 53b7b2a..439a651 100644
      fn b3_saturation_backpressures_without_loss() {
          use std::os::unix::net::UnixStream;
 diff --git a/patches/uml/debai-wl-g1.patch b/patches/uml/debai-wl-g1.patch
-index c4b1b99..cabc433 100644
+index c4b1b99..6c841d9 100644
 --- a/patches/uml/debai-wl-g1.patch
 +++ b/patches/uml/debai-wl-g1.patch
+@@ -28,7 +28,7 @@ new file mode 100644
+ index 000000000..000000000
+ --- /dev/null
+ +++ b/drivers/virtio/virtio_debai_wl.c
+-@@ -0,0 +1,775 @@
++@@ -0,0 +1,797 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +#include <linux/device.h>
+ +#include <linux/fs.h>
 @@ -710,9 +710,12 @@ index 000000000..000000000
  +	struct debwl_done *buf;
  +	int i, ret;
