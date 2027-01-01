@@ -444,7 +444,7 @@ index 53b7b2a..439a651 100644
      fn b3_saturation_backpressures_without_loss() {
          use std::os::unix::net::UnixStream;
 diff --git a/patches/uml/debai-wl-g1.patch b/patches/uml/debai-wl-g1.patch
-index c4b1b99..e7e4a98 100644
+index c4b1b99..36c2d81 100644
 --- a/patches/uml/debai-wl-g1.patch
 +++ b/patches/uml/debai-wl-g1.patch
 @@ -28,7 +28,7 @@ new file mode 100644
@@ -452,14 +452,15 @@ index c4b1b99..e7e4a98 100644
  --- /dev/null
  +++ b/drivers/virtio/virtio_debai_wl.c
 -@@ -0,0 +1,775 @@
-+@@ -0,0 +1,786 @@
++@@ -0,0 +1,787 @@
  +// SPDX-License-Identifier: GPL-2.0-only
  +#include <linux/device.h>
  +#include <linux/fs.h>
-@@ -710,9 +710,12 @@ index 000000000..000000000
+@@ -710,9 +710,13 @@ index 000000000..000000000
  +	struct debwl_done *buf;
  +	int i, ret;
  +
+++	pr_info("DEBAI_WL_DRIVER_REGISTER\n");
 ++	pr_info("DEBAI_WL_PROBE_ENTER\n");
  +	d = kzalloc(sizeof(*d), GFP_KERNEL);
 -+	if (!d)
@@ -470,7 +471,7 @@ index c4b1b99..e7e4a98 100644
  +	d->vdev = vdev;
  +	mutex_init(&d->ioctl_lock);
  +	spin_lock_init(&d->lock);
-@@ -723,8 +726,10 @@ index 000000000..000000000
+@@ -723,8 +727,10 @@ index 000000000..000000000
  +	vdev->priv = d;
  +
  +	ret = virtio_find_vqs(vdev, 2, vqs, info, NULL);
@@ -482,7 +483,7 @@ index c4b1b99..e7e4a98 100644
  +	d->ctrl = vqs[0];
  +	d->event = vqs[1];
  +
-@@ -754,11 +759,17 @@ index 000000000..000000000
+@@ -754,11 +760,17 @@ index 000000000..000000000
  +
  +	virtio_device_ready(vdev);
  +	dev_info(&vdev->dev, "debai-wl ready\n");
