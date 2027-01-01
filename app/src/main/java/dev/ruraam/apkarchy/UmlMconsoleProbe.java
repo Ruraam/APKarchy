@@ -10,9 +10,12 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
-import java.util.Locale;
+import java.util.List;
 import java.util.Set;
 
 final class UmlMconsoleProbe {
@@ -24,6 +27,7 @@ final class UmlMconsoleProbe {
     static final int REPLY_SIZE = REPLY_HEADER_SIZE + MCONSOLE_MAX_DATA;
     static final int READ_TIMEOUT_MS = 2000;
     static final int GLOBAL_TIMEOUT_MS = 5000;
+    static final int DISCOVERY_TIMEOUT_MS = 1500;
     static final int MAX_PACKETS = 128;
 
     private static final Set<String> ALLOWED = new LinkedHashSet<String>(
@@ -33,6 +37,18 @@ final class UmlMconsoleProbe {
         final boolean ok;
         final String text;
         Result(boolean ok, String text) { this.ok = ok; this.text = text; }
+    }
+
+    static final class SocketCandidate {
+        final File socket;
+        final File dir;
+        final long mtime;
+        final String pidFileValue;
+        final boolean pidMatchesActive;
+        SocketCandidate(File socket, File dir, long mtime, String pidFileValue, boolean pidMatchesActive) {
+            this.socket = socket; this.dir = dir; this.mtime = mtime;
+            this.pidFileValue = pidFileValue; this.pidMatchesActive = pidMatchesActive;
+        }
     }
 
     private UmlMconsoleProbe() {}
@@ -46,6 +62,10 @@ final class UmlMconsoleProbe {
     }
 
     static Result query(String socketPath, String command, File clientDir) {
+        return query(socketPath, command, clientDir, READ_TIMEOUT_MS, GLOBAL_TIMEOUT_MS);
+    }
+
+    static Result query(String socketPath, String command, File clientDir, int readTimeoutMs, int globalTimeoutMs) {
         long start = System.currentTimeMillis();
         StringBuilder out = new StringBuilder();
         out.append("META ts_ms=").append(start).append('\n');
@@ -66,19 +86,15 @@ final class UmlMconsoleProbe {
         }
         File dir = clientDir != null ? clientDir : new File("/tmp");
         File clientSocket = new File(dir, "mconsole-probe." + android.os.Process.myPid()
-                + "." + Thread.currentThread().getId() + ".sock");
-        try {
-            //noinspection ResultOfMethodCallIgnored
-            clientSocket.delete();
-        } catch (Exception ignored) {
-        }
+                + "." + Thread.currentThread().getId() + "." + System.nanoTime() + ".sock");
+        try { clientSocket.delete(); } catch (Exception ignored) {}
 
         LocalSocket socket = null;
         try {
             socket = new LocalSocket(LocalSocket.SOCKET_DGRAM);
             socket.bind(new LocalSocketAddress(clientSocket.getAbsolutePath(), LocalSocketAddress.Namespace.FILESYSTEM));
             socket.connect(new LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM));
-            socket.setSoTimeout(READ_TIMEOUT_MS);
+            socket.setSoTimeout(readTimeoutMs);
 
             byte[] req = new byte[REQUEST_SIZE];
             ByteBuffer bb = ByteBuffer.wrap(req).order(ByteOrder.LITTLE_ENDIAN);
@@ -86,7 +102,6 @@ final class UmlMconsoleProbe {
             bb.putInt(MCONSOLE_VERSION);
             bb.putInt(cmdBytes.length);
             bb.put(cmdBytes);
-            // remaining bytes already zero
             OutputStream os = socket.getOutputStream();
             os.write(req);
             os.flush();
@@ -98,13 +113,13 @@ final class UmlMconsoleProbe {
             boolean sawFinal = false;
             while (true) {
                 long elapsed = System.currentTimeMillis() - start;
-                if (elapsed > GLOBAL_TIMEOUT_MS) {
+                if (elapsed > globalTimeoutMs) {
                     out.append("ERR global-timeout elapsed_ms=").append(elapsed)
                             .append(" packets=").append(packets).append('\n');
                     return new Result(false, out.toString());
                 }
                 byte[] rep = new byte[REPLY_SIZE];
-                int n = readFullyDatagram(is, rep);
+                int n = is.read(rep);
                 if (n < 0) {
                     out.append("ERR eof elapsed_ms=").append(System.currentTimeMillis() - start)
                             .append(" packets=").append(packets).append('\n');
@@ -134,7 +149,7 @@ final class UmlMconsoleProbe {
                             .append(" avail=").append(payloadAvail).append('\n');
                     return new Result(false, out.toString());
                 }
-                int textLen = len > 0 ? len - 1 : 0; // server includes trailing NUL
+                int textLen = len > 0 ? len - 1 : 0;
                 if (textLen < 0) textLen = 0;
                 String data = new String(rep, REPLY_HEADER_SIZE, Math.min(textLen, payloadAvail), StandardCharsets.UTF_8);
                 out.append("DATA_BEGIN\n");
@@ -163,39 +178,45 @@ final class UmlMconsoleProbe {
                     .append(" elapsed_ms=").append(System.currentTimeMillis() - start).append('\n');
             return new Result(false, out.toString());
         } finally {
-            if (socket != null) {
-                try { socket.close(); } catch (Exception ignored) {}
-            }
-            try {
-                //noinspection ResultOfMethodCallIgnored
-                clientSocket.delete();
-            } catch (Exception ignored) {
-            }
+            if (socket != null) { try { socket.close(); } catch (Exception ignored) {} }
+            try { clientSocket.delete(); } catch (Exception ignored) {}
         }
     }
 
-    private static int readFullyDatagram(InputStream is, byte[] buf) throws IOException {
-        // For SOCK_DGRAM, a read returns one datagram (up to buffer size).
-        return is.read(buf);
-    }
-
-    static File findMconsoleSocket(File filesDir) {
+    static List<SocketCandidate> listCandidates(File filesDir, long activeUmlPid) {
         File umlDir = new File(new File(filesDir, "uml-runtime"), ".uml");
         File[] dirs = umlDir.listFiles();
-        if (dirs == null) return null;
-        File best = null;
-        long bestMtime = Long.MIN_VALUE;
+        List<SocketCandidate> out = new ArrayList<SocketCandidate>();
+        if (dirs == null) return out;
         for (File d : dirs) {
             if (d == null || !d.isDirectory()) continue;
             File sock = new File(d, "mconsole");
             if (!sock.exists()) continue;
-            long m = sock.lastModified();
-            if (best == null || m > bestMtime) {
-                best = sock;
-                bestMtime = m;
+            String pidValue = readTrimmed(new File(d, "pid"));
+            boolean pidMatches = false;
+            if (activeUmlPid > 0 && pidValue != null) {
+                try { pidMatches = Long.parseLong(pidValue.trim()) == activeUmlPid; } catch (Exception ignored) {}
             }
+            out.add(new SocketCandidate(sock, d, sock.lastModified(), pidValue, pidMatches));
         }
-        return best;
+        Collections.sort(out, new Comparator<SocketCandidate>() {
+            @Override public int compare(SocketCandidate a, SocketCandidate b) {
+                if (a.pidMatchesActive != b.pidMatchesActive) return a.pidMatchesActive ? -1 : 1;
+                if (a.mtime != b.mtime) return a.mtime > b.mtime ? -1 : 1;
+                return a.socket.getAbsolutePath().compareTo(b.socket.getAbsolutePath());
+            }
+        });
+        return out;
+    }
+
+    static String readTrimmed(File f) {
+        try {
+            if (f == null || !f.isFile()) return null;
+            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+            return new String(b, StandardCharsets.UTF_8).trim();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static String socketInfo(String socketPath) {

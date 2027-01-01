@@ -217,7 +217,7 @@ public final class MainActivity extends Activity {
                 Intent intent = new Intent(this, UmlService.class)
                         .setAction(UmlService.ACTION_MCONSOLE_PROBE)
                         .putExtra(UmlService.EXTRA_MCONSOLE_CMD, "all");
-                startForegroundService(intent);
+                startService(intent);
                 Toast.makeText(this, "Probe mconsole lancée (voir uml.log / cache/mconsole-probe)", Toast.LENGTH_LONG).show();
                 followTail = true;
                 refresh();

@@ -586,11 +586,19 @@ public final class UmlService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_MCONSOLE_PROBE.equals(action)) {
+            final String probeCmd = intent == null ? null : intent.getStringExtra(EXTRA_MCONSOLE_CMD);
+            final String probeSocket = intent == null ? null : intent.getStringExtra(EXTRA_MCONSOLE_SOCKET);
+            appendLogLine(logFile(), "APKARCHY_MCONSOLE_PROBE_INTENT_RECEIVED ts_ms=" + System.currentTimeMillis()
+                    + " action=" + action
+                    + " cmd=" + (probeCmd == null ? "<null>" : probeCmd)
+                    + " socket_extra=" + (probeSocket == null ? "<null>" : probeSocket)
+                    + " caller=" + (intent == null ? "<null-intent>" : "intent"));
             if (!BuildConfig.DEBUG) {
-                appendLogLine(logFile(), "APKARCHY_MCONSOLE_PROBE_REFUSED=debug-only");
+                appendLogLine(logFile(), "APKARCHY_MCONSOLE_PROBE_REJECTED reason=debug-only");
                 return START_NOT_STICKY;
             }
             final Intent probeIntent = intent;
+            appendLogLine(logFile(), "APKARCHY_MCONSOLE_PROBE_ENQUEUED ts_ms=" + System.currentTimeMillis());
             worker.execute(() -> runMconsoleProbe(probeIntent));
             return START_NOT_STICKY;
         }
@@ -1638,54 +1646,129 @@ public final class UmlService extends Service {
     }
 
     private void runMconsoleProbe(Intent intent) {
-        String cmd = intent == null ? null : intent.getStringExtra(EXTRA_MCONSOLE_CMD);
-        String socketExtra = intent == null ? null : intent.getStringExtra(EXTRA_MCONSOLE_SOCKET);
         long ts = System.currentTimeMillis();
         File log = logFile();
+        String cmd = intent == null ? null : intent.getStringExtra(EXTRA_MCONSOLE_CMD);
+        String socketExtra = intent == null ? null : intent.getStringExtra(EXTRA_MCONSOLE_SOCKET);
         String safeCmd = cmd == null ? "<null>" : cmd;
+        Process live = process;
+        long activePid = safePid(live);
+        boolean processAlive = live != null && live.isAlive();
         appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_BEGIN ts_ms=" + ts
                 + " cmd=" + safeCmd
                 + " socket_extra=" + (socketExtra == null ? "<null>" : socketExtra)
-                + " pid=" + android.os.Process.myPid()
-                + " uid=" + android.os.Process.myUid());
+                + " app_pid=" + android.os.Process.myPid()
+                + " app_uid=" + android.os.Process.myUid()
+                + " uml_pid=" + activePid
+                + " uml_alive=" + processAlive);
+
         String[] commands;
         if ("all".equals(cmd)) {
             commands = new String[] {"version", "proc sys/kernel/printk", "proc cmdline"};
         } else if (UmlMconsoleProbe.isAllowedCommand(cmd)) {
             commands = new String[] {cmd};
         } else {
-            String msg = "APKARCHY_MCONSOLE_PROBE_REFUSED=forbidden-command cmd=" + safeCmd
+            String msg = "APKARCHY_MCONSOLE_PROBE_REJECTED reason=forbidden-command cmd=" + safeCmd
                     + " allowed=" + UmlMconsoleProbe.allowedCommands() + " or all";
             appendLogLine(log, msg);
             writeMconsoleProbeResult(ts, safeCmd, socketExtra, false, msg + "\n");
+            appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_END ts_ms=" + ts + " ok=false reason=forbidden-command");
             return;
         }
-        File socket = null;
-        if (socketExtra != null && !socketExtra.trim().isEmpty()) {
-            socket = new File(socketExtra.trim());
-        } else {
-            socket = UmlMconsoleProbe.findMconsoleSocket(getFilesDir());
-        }
-        String socketPath = socket == null ? null : socket.getAbsolutePath();
-        appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_SOCKET " + UmlMconsoleProbe.socketInfo(socketPath));
-        if (socket == null || !socket.exists()) {
-            String msg = "APKARCHY_MCONSOLE_PROBE_FAILED=no-socket cmd=" + safeCmd
-                    + " socket=" + socketPath;
-            appendLogLine(log, msg);
-            writeMconsoleProbeResult(ts, safeCmd, socketPath, false, msg + "\n");
-            return;
-        }
+
         File clientDir = getCacheDir();
         if (clientDir == null) clientDir = getFilesDir();
         StringBuilder all = new StringBuilder();
         all.append("META probe_ts_ms=").append(ts).append('\n');
-        all.append("META socket=").append(socketPath).append('\n');
+        all.append("META app_pid=").append(android.os.Process.myPid()).append('\n');
+        all.append("META app_uid=").append(android.os.Process.myUid()).append('\n');
+        all.append("META uml_pid=").append(activePid).append('\n');
+        all.append("META uml_alive=").append(processAlive).append('\n');
+        all.append("META requested_cmd=").append(safeCmd).append('\n');
+
+        String selectedSocket = null;
+        UmlMconsoleProbe.Result versionProbeResult = null;
+
+        if (socketExtra != null && !socketExtra.trim().isEmpty()) {
+            selectedSocket = socketExtra.trim();
+            appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_SOCKET_SELECTED source=explicit socket=" + selectedSocket);
+            all.append("META socket_selection=explicit\n");
+        } else {
+            java.util.List<UmlMconsoleProbe.SocketCandidate> candidates =
+                    UmlMconsoleProbe.listCandidates(getFilesDir(), activePid);
+            appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_CANDIDATES count=" + candidates.size() + " uml_pid=" + activePid);
+            all.append("META candidate_count=").append(candidates.size()).append('\n');
+            for (int i = 0; i < candidates.size(); i++) {
+                UmlMconsoleProbe.SocketCandidate c = candidates.get(i);
+                String line = "APKARCHY_MCONSOLE_PROBE_CANDIDATE index=" + i
+                        + " socket=" + c.socket.getAbsolutePath()
+                        + " dir=" + c.dir.getName()
+                        + " mtime_ms=" + c.mtime
+                        + " pid_file=" + (c.pidFileValue == null ? "<null>" : c.pidFileValue)
+                        + " pid_matches_active=" + c.pidMatchesActive;
+                appendLogLine(log, line);
+                all.append(line).append('\n');
+            }
+            for (int i = 0; i < candidates.size(); i++) {
+                UmlMconsoleProbe.SocketCandidate c = candidates.get(i);
+                String path = c.socket.getAbsolutePath();
+                UmlMconsoleProbe.Result r = UmlMconsoleProbe.query(path, "version", clientDir,
+                        UmlMconsoleProbe.DISCOVERY_TIMEOUT_MS, UmlMconsoleProbe.DISCOVERY_TIMEOUT_MS);
+                boolean usable = r.ok;
+                String reason = usable ? "version-ok" : "version-probe-failed";
+                appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_CANDIDATE_TRY index=" + i
+                        + " socket=" + path
+                        + " pid_matches_active=" + c.pidMatchesActive
+                        + " usable=" + usable
+                        + " reason=" + reason);
+                appendLogBlock(log, "APKARCHY_MCONSOLE_PROBE_CANDIDATE_RAW_BEGIN socket=" + path + "\n"
+                        + r.text + (r.text.endsWith("\n") ? "" : "\n")
+                        + "APKARCHY_MCONSOLE_PROBE_CANDIDATE_RAW_END\n");
+                all.append("META candidate_try index=").append(i)
+                        .append(" socket=").append(path)
+                        .append(" usable=").append(usable)
+                        .append(" reason=").append(reason).append('\n');
+                all.append(r.text);
+                if (!r.text.endsWith("\n")) all.append('\n');
+                if (usable) {
+                    selectedSocket = path;
+                    versionProbeResult = r;
+                    appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_SOCKET_SELECTED source=probe index=" + i
+                            + " socket=" + path
+                            + " pid_matches_active=" + c.pidMatchesActive);
+                    all.append("META socket_selection=probe index=").append(i).append('\n');
+                    break;
+                } else {
+                    appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_CANDIDATE_REJECTED index=" + i
+                            + " socket=" + path + " reason=" + reason);
+                }
+            }
+            if (selectedSocket == null) {
+                String msg = "APKARCHY_MCONSOLE_PROBE_FAILED=no-active-mconsole-socket candidates=" + candidates.size();
+                appendLogLine(log, msg);
+                all.append(msg).append('\n');
+                writeMconsoleProbeResult(ts, safeCmd, null, false, all.toString());
+                appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_END ts_ms=" + ts + " ok=false reason=no-active-mconsole-socket elapsed_ms=" + (System.currentTimeMillis() - ts));
+                return;
+            }
+        }
+
+        appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_SOCKET " + UmlMconsoleProbe.socketInfo(selectedSocket));
+        all.append("META selected_socket=").append(selectedSocket).append('\n');
+
         boolean allOk = true;
         for (String c : commands) {
-            UmlMconsoleProbe.Result r = UmlMconsoleProbe.query(socketPath, c, clientDir);
+            UmlMconsoleProbe.Result r;
+            if ("version".equals(c) && versionProbeResult != null) {
+                r = versionProbeResult;
+                appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_REUSE_VERSION_RESULT socket=" + selectedSocket);
+                all.append("META reused_version_probe=true\n");
+            } else {
+                r = UmlMconsoleProbe.query(selectedSocket, c, clientDir);
+            }
             String header = "APKARCHY_MCONSOLE_PROBE_RESULT ts_ms=" + System.currentTimeMillis()
                     + " cmd=" + c
-                    + " socket=" + socketPath
+                    + " socket=" + selectedSocket
                     + " ok=" + r.ok;
             appendLogLine(log, header);
             appendLogBlock(log, "APKARCHY_MCONSOLE_PROBE_RAW_BEGIN\n" + r.text
@@ -1694,7 +1777,7 @@ public final class UmlService extends Service {
             if (!r.text.endsWith("\n")) all.append('\n');
             if (!r.ok) allOk = false;
         }
-        writeMconsoleProbeResult(ts, "all".equals(cmd) ? "all" : cmd, socketPath, allOk, all.toString());
+        writeMconsoleProbeResult(ts, "all".equals(cmd) ? "all" : cmd, selectedSocket, allOk, all.toString());
         appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_END ts_ms=" + ts
                 + " cmd=" + safeCmd + " ok=" + allOk
                 + " elapsed_ms=" + (System.currentTimeMillis() - ts));
