@@ -444,7 +444,7 @@ index 53b7b2a..439a651 100644
      fn b3_saturation_backpressures_without_loss() {
          use std::os::unix::net::UnixStream;
 diff --git a/patches/uml/debai-wl-g1.patch b/patches/uml/debai-wl-g1.patch
-index c4b1b99..6c841d9 100644
+index c4b1b99..e7e4a98 100644
 --- a/patches/uml/debai-wl-g1.patch
 +++ b/patches/uml/debai-wl-g1.patch
 @@ -28,7 +28,7 @@ new file mode 100644
@@ -452,7 +452,7 @@ index c4b1b99..6c841d9 100644
  --- /dev/null
  +++ b/drivers/virtio/virtio_debai_wl.c
 -@@ -0,0 +1,775 @@
-+@@ -0,0 +1,797 @@
++@@ -0,0 +1,786 @@
  +// SPDX-License-Identifier: GPL-2.0-only
  +#include <linux/device.h>
  +#include <linux/fs.h>
@@ -500,23 +500,3 @@ index c4b1b99..6c841d9 100644
  +	kfree(d);
  +	vdev->priv = NULL;
  +	return ret;
-@@ -800,7 +811,18 @@ index 000000000..000000000
- +	.remove = debwl_remove,
- +};
- +
--+module_virtio_driver(debwl_driver);
-++static int __init debwl_init(void)
-++{
-++	pr_info("DEBAI_WL_DRIVER_REGISTER\n");
-++	return register_virtio_driver(&debwl_driver);
-++}
-++module_init(debwl_init);
-++
-++static void __exit debwl_exit(void)
-++{
-++	unregister_virtio_driver(&debwl_driver);
-++}
-++module_exit(debwl_exit);
- +MODULE_DEVICE_TABLE(virtio, debwl_id_table);
- +MODULE_DESCRIPTION("DebAI shared-memory Wayland transport for UML");
- +MODULE_LICENSE("GPL");
