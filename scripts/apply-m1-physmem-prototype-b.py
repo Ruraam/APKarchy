@@ -983,6 +983,24 @@ edit("arch/um/drivers/virtio_uml.c",
 		vu_err(vu_dev, "M1 DMA-BUF handoff not ready: %d\\n", rc);
 		return rc;
 	}
+	pr_info("UML_SET_MEM_TABLE_READY rc=%d\\n", rc);
+""")
+
+edit("arch/um/drivers/virtio_uml.c",
+"""	m1_gpa = uml_m1_physmem_gpa();
+	m1_size = uml_m1_physmem_size();
+	if (m1_gpa <= reserved || m1_gpa + m1_size > physmem_size)
+		return -EINVAL;
+""",
+"""	m1_gpa = uml_m1_physmem_gpa();
+	m1_size = uml_m1_physmem_size();
+	pr_info("UML_SET_MEM_TABLE_RANGE gpa=0x%lx size=%lu reserved=0x%lx physmem_size=0x%lx\\n",
+		m1_gpa, m1_size, reserved, (unsigned long)physmem_size);
+	if (m1_gpa <= reserved || m1_gpa + m1_size > physmem_size) {
+		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL range_invalid gpa=0x%lx size=%lu reserved=0x%lx physmem_size=0x%lx\\n",
+			m1_gpa, m1_size, reserved, (unsigned long)physmem_size);
+		return -EINVAL;
+	}
 """)
 
 edit("arch/um/drivers/virtio_uml.c",
