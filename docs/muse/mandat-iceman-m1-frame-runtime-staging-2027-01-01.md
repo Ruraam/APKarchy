@@ -1,0 +1,2 @@
+# Mandat frame guest staging M1
+Audit source: UmlService staging Wayland/Hyprland/P4 seulement KERNEL_K5, chemin M1 ne stage pas streamer/fps generator/script/runtime SHM; workflow M1 ne les construit/récupère pas. Corriger staging M1 + workflow, marqueurs frontières, elapsedRealtime unique, frame guest seq/generation PRESENT_POSTED/SUBMITTED_ONLY, présentation corrélée ou submitted_only. Présentateur staging/copy séparé, zéro-copy M1 transport seulement. CI verte avant install, signature permanente, par-dessus, rootfs/K5 intacts, aucun merge.
