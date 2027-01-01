@@ -655,10 +655,6 @@ edit("arch/um/drivers/virtio_uml.c",
 \t\tm1_gpa, m1_size, fds[0], fds[1]);
 os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 \t\tm1_gpa, m1_size, fds[0], fds[1]);
-os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
-\t\tm1_gpa, m1_size, fds[0], fds[1]);
-os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
-\t\tm1_gpa, m1_size, fds[0], fds[1]);
 \treturn vhost_user_send(vu_dev, false, &msg, fds,
 \t\t\t       msg.payload.mem_regions.num);
 """)
@@ -1058,18 +1054,10 @@ edit("arch/um/drivers/virtio_uml.c",
 		m1_gpa, m1_size, fds[0], fds[1]);
 os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 		m1_gpa, m1_size, fds[0], fds[1]);
-os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
-		m1_gpa, m1_size, fds[0], fds[1]);
-os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
-		m1_gpa, m1_size, fds[0], fds[1]);
 	return vhost_user_send(vu_dev, false, &msg, fds,
 			       msg.payload.mem_regions.num);
 }""",
 """	pr_info("M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
-		reserved, m1_gpa - reserved);
-os_info("OSCTRL_M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
-		reserved, m1_gpa - reserved);
-os_info("OSCTRL_M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
 		reserved, m1_gpa - reserved);
 os_info("OSCTRL_M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
 		reserved, m1_gpa - reserved);
@@ -1083,8 +1071,6 @@ os_info("OSCTRL_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d region=0\\n", rc
 	}
 	pr_info("M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
 os_info("OSCTRL_M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
-os_info("OSCTRL_M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
-os_info("OSCTRL_M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
 	rc = vhost_user_init_mem_region(m1_gpa, m1_size, &fds[1],
 					&msg.payload.mem_regions.regions[1]);
 	if (rc < 0) {
@@ -1094,10 +1080,6 @@ os_info("OSCTRL_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d region=1\\n", rc
 	}
 
 	pr_info("M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
-		m1_gpa, m1_size, fds[0], fds[1]);
-os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
-		m1_gpa, m1_size, fds[0], fds[1]);
-os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 		m1_gpa, m1_size, fds[0], fds[1]);
 os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 		m1_gpa, m1_size, fds[0], fds[1]);
@@ -1190,7 +1172,6 @@ r"""static int virtio_init(void)
 
 	rc = bus_register(&virtio_bus);
 	pr_info("VIRTIO_BUS_REGISTER_RESULT rc=%d\n", rc);
-os_info("OSCTRL_VIRTIO_BUS_REGISTER_RESULT rc=%d\n", rc);
 	if (rc != 0)
 		panic("virtio bus registration failed");
 	virtio_debug_init();
@@ -1219,8 +1200,6 @@ r"""int __register_virtio_driver(struct virtio_driver *driver, struct module *ow
 	rc = driver_register(&driver->driver);
 	pr_info("VIRTIO_DRIVER_REGISTER_RESULT driver=%s rc=%d\n",
 		driver->driver.name ?: "(unnamed)", rc);
-os_info("OSCTRL_VIRTIO_DRIVER_REGISTER_RESULT driver=%s rc=%d\n",
-		driver->driver.name ?: "(unnamed)", rc);
 	return rc;
 }""")
 
@@ -1242,14 +1221,10 @@ r"""	/*
 	if (err) {
 		pr_info("VIRTIO_DEVICE_REGISTER_RESULT name=%s vendor=0x%04x device_id=0x%04x rc=%d\n",
 			dev_name(&dev->dev), dev->id.vendor, dev->id.device, err);
-os_info("OSCTRL_VIRTIO_DEVICE_REGISTER_RESULT name=%s vendor=0x%04x device_id=0x%04x rc=%d\n",
-			dev_name(&dev->dev), dev->id.vendor, dev->id.device, err);
 		goto out_of_node_put;
 	}
 
 	pr_info("VIRTIO_DEVICE_REGISTER_RESULT name=%s vendor=0x%04x device_id=0x%04x rc=0\n",
-		dev_name(&dev->dev), dev->id.vendor, dev->id.device);
-os_info("OSCTRL_VIRTIO_DEVICE_REGISTER_RESULT name=%s vendor=0x%04x device_id=0x%04x rc=0\n",
 		dev_name(&dev->dev), dev->id.vendor, dev->id.device);
 	return 0;""")
 
@@ -1287,9 +1262,6 @@ r"""static int virtio_dev_match(struct device *_dv, const struct device_driver *
 	pr_info("VIRTIO_MATCH_RESULT called=1 device=%s vendor=0x%04x device_id=0x%04x driver=%s match=%d matched_vendor=0x%04x matched_device=0x%04x\n",
 		dev_name(_dv), dev->id.vendor, dev->id.device,
 		_dr->name ?: "(unnamed)", match, matched_vendor, matched_device);
-os_info("OSCTRL_VIRTIO_MATCH_RESULT called=1 device=%s vendor=0x%04x device_id=0x%04x driver=%s match=%d matched_vendor=0x%04x matched_device=0x%04x\n",
-		dev_name(_dv), dev->id.vendor, dev->id.device,
-		_dr->name ?: "(unnamed)", match, matched_vendor, matched_device);
 	return match;
 }""")
 
@@ -1304,9 +1276,6 @@ r"""	u64 driver_features_legacy;
 		dev_name(_d), dev->id.vendor, dev->id.device,
 		drv->driver.name ?: "(unnamed)", dev->config->get_status(dev));
 	pr_info("VIRTIO_PROBE_DISPATCH device=%s vendor=0x%04x device_id=0x%04x driver=%s (driver-core association already in progress)\n",
-		dev_name(_d), dev->id.vendor, dev->id.device,
-		drv->driver.name ?: "(unnamed)");
-os_info("OSCTRL_VIRTIO_PROBE_DISPATCH device=%s vendor=0x%04x device_id=0x%04x driver=%s (driver-core association already in progress)\n",
 		dev_name(_d), dev->id.vendor, dev->id.device,
 		drv->driver.name ?: "(unnamed)");
 	/* We have a driver! */
@@ -1368,13 +1337,8 @@ r"""	m1_probe_stage = "virtio_features_ok";
 	pr_info("VIRTIO_DRIVER_PROBE_CALL device=%s vendor=0x%04x device_id=0x%04x driver=%s status=0x%02x\n",
 		dev_name(_d), dev->id.vendor, dev->id.device,
 		drv->driver.name ?: "(unnamed)", dev->config->get_status(dev));
-os_info("OSCTRL_VIRTIO_DRIVER_PROBE_CALL device=%s vendor=0x%04x device_id=0x%04x driver=%s status=0x%02x\n",
-		dev_name(_d), dev->id.vendor, dev->id.device,
-		drv->driver.name ?: "(unnamed)", dev->config->get_status(dev));
 	err = drv->probe(dev);
 	pr_info("VIRTIO_DRIVER_PROBE_RESULT driver=%s rc=%d status=0x%02x\n",
-		drv->driver.name ?: "(unnamed)", err, dev->config->get_status(dev));
-os_info("OSCTRL_VIRTIO_DRIVER_PROBE_RESULT driver=%s rc=%d status=0x%02x\n",
 		drv->driver.name ?: "(unnamed)", err, dev->config->get_status(dev));
 	if (err)
 		goto err;""")
