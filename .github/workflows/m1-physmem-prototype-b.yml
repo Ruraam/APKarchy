@@ -214,6 +214,18 @@ jobs:
           echo "APKARCHY_SIGNING_CERT_SHA256=$ACTUAL" >> "$GITHUB_ENV"
           echo "Permanent signing certificate verified: $ACTUAL"
 
+      - name: Build mconsole diagnostic client (ARM64)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          NDK_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="$NDK_BIN/aarch64-linux-android30-clang"
+          test -x "$CC"
+          "$CC" -O2 -Wall -Wextra -Werror -pie -fPIE -o mconsole-client-arm64 tools/mconsole-client.c
+          file mconsole-client-arm64
+          readelf -h mconsole-client-arm64 | grep -q 'Machine:.*AArch64'
+          sha256sum mconsole-client-arm64 | tee mconsole-client-arm64.sha256
+
       - name: Run APK unit tests
         env:
           ORG_GRADLE_PROJECT_GUEST_RELEASE_TAG: arch-rootfs-51869548063
@@ -318,5 +330,8 @@ jobs:
             k5-m1-config-diff.txt
             package-badging.txt
             apksigner-certificate.txt
+            mconsole-client-arm64
+            mconsole-client-arm64.sha256
+            tools/mconsole-client.c
           if-no-files-found: error
           retention-days: 30
