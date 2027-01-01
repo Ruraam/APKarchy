@@ -210,6 +210,19 @@ public final class MainActivity extends Activity {
                         refresh();
                     }).show());
             root.addView(m1Test);
+
+            Button mconsoleProbe = new Button(this);
+            mconsoleProbe.setText("Probe mconsole (version+printk+cmdline)");
+            mconsoleProbe.setOnClickListener(v -> {
+                Intent intent = new Intent(this, UmlService.class)
+                        .setAction(UmlService.ACTION_MCONSOLE_PROBE)
+                        .putExtra(UmlService.EXTRA_MCONSOLE_CMD, "all");
+                startForegroundService(intent);
+                Toast.makeText(this, "Probe mconsole lancée (voir uml.log / cache/mconsole-probe)", Toast.LENGTH_LONG).show();
+                followTail = true;
+                refresh();
+            });
+            root.addView(mconsoleProbe);
         }
 
 

@@ -1648,9 +1648,14 @@ public final class UmlService extends Service {
                 + " socket_extra=" + (socketExtra == null ? "<null>" : socketExtra)
                 + " pid=" + android.os.Process.myPid()
                 + " uid=" + android.os.Process.myUid());
-        if (!UmlMconsoleProbe.isAllowedCommand(cmd)) {
+        String[] commands;
+        if ("all".equals(cmd)) {
+            commands = new String[] {"version", "proc sys/kernel/printk", "proc cmdline"};
+        } else if (UmlMconsoleProbe.isAllowedCommand(cmd)) {
+            commands = new String[] {cmd};
+        } else {
             String msg = "APKARCHY_MCONSOLE_PROBE_REFUSED=forbidden-command cmd=" + safeCmd
-                    + " allowed=" + UmlMconsoleProbe.allowedCommands();
+                    + " allowed=" + UmlMconsoleProbe.allowedCommands() + " or all";
             appendLogLine(log, msg);
             writeMconsoleProbeResult(ts, safeCmd, socketExtra, false, msg + "\n");
             return;
@@ -1672,17 +1677,26 @@ public final class UmlService extends Service {
         }
         File clientDir = getCacheDir();
         if (clientDir == null) clientDir = getFilesDir();
-        UmlMconsoleProbe.Result r = UmlMconsoleProbe.query(socketPath, cmd, clientDir);
-        String header = "APKARCHY_MCONSOLE_PROBE_RESULT ts_ms=" + ts
-                + " cmd=" + cmd
-                + " socket=" + socketPath
-                + " ok=" + r.ok;
-        appendLogLine(log, header);
-        appendLogBlock(log, "APKARCHY_MCONSOLE_PROBE_RAW_BEGIN\n" + r.text
-                + (r.text.endsWith("\n") ? "" : "\n") + "APKARCHY_MCONSOLE_PROBE_RAW_END\n");
-        writeMconsoleProbeResult(ts, cmd, socketPath, r.ok, header + "\n" + r.text);
+        StringBuilder all = new StringBuilder();
+        all.append("META probe_ts_ms=").append(ts).append('\n');
+        all.append("META socket=").append(socketPath).append('\n');
+        boolean allOk = true;
+        for (String c : commands) {
+            UmlMconsoleProbe.Result r = UmlMconsoleProbe.query(socketPath, c, clientDir);
+            String header = "APKARCHY_MCONSOLE_PROBE_RESULT ts_ms=" + System.currentTimeMillis()
+                    + " cmd=" + c
+                    + " socket=" + socketPath
+                    + " ok=" + r.ok;
+            appendLogLine(log, header);
+            appendLogBlock(log, "APKARCHY_MCONSOLE_PROBE_RAW_BEGIN\n" + r.text
+                    + (r.text.endsWith("\n") ? "" : "\n") + "APKARCHY_MCONSOLE_PROBE_RAW_END\n");
+            all.append(header).append('\n').append(r.text);
+            if (!r.text.endsWith("\n")) all.append('\n');
+            if (!r.ok) allOk = false;
+        }
+        writeMconsoleProbeResult(ts, "all".equals(cmd) ? "all" : cmd, socketPath, allOk, all.toString());
         appendLogLine(log, "APKARCHY_MCONSOLE_PROBE_END ts_ms=" + ts
-                + " cmd=" + cmd + " ok=" + r.ok
+                + " cmd=" + safeCmd + " ok=" + allOk
                 + " elapsed_ms=" + (System.currentTimeMillis() - ts));
     }
 
