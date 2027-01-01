@@ -266,6 +266,7 @@ static void m1_install_workfn(struct work_struct *work)
 	smp_store_release(&m1_dmabuf_ready, true);
 	pr_info("M1_FD_RECEIVED=PASS fd=%d dev=%llu ino=%llu size=%llu uuid_match=1 gpa=0x%lx m1_probe_copy_bytes=0 shadow_bytes=0 staging_bytes=0 kernel_cpu_dma_buf_sync_pairs=1\\n",
 		fd, dev, ino, size, m1_gpa_base);
+	pr_info("M1_WAIT_READY_WAKE source=worker fd=%d ready=1 err=0\\n", fd);
 	wake_up_all(&m1_dmabuf_wait);
 	return;
 
@@ -280,6 +281,7 @@ fail:
 	spin_lock_irqsave(&m1_pending_lock, flags);
 	m1_pending_fd = -1;
 	spin_unlock_irqrestore(&m1_pending_lock, flags);
+	pr_info("M1_WAIT_READY_WAKE source=worker_fail fd=%d ready=0 err=%d\\n", fd, err);
 	wake_up_all(&m1_dmabuf_wait);
 	os_close_file(fd);
 }
@@ -316,19 +318,33 @@ int uml_m1_physmem_install_fd(int fd, const u8 uuid[16])
 	return 0;
 }
 
+static unsigned int m1_wait_ready_seq;
+
 int uml_m1_physmem_wait_ready(void)
 {
 	long rc;
+	int err;
+	unsigned int call_id = ++m1_wait_ready_seq;
+
 	pr_info("M1_GUEST_WAIT_READY_BEGIN\\n");
+	pr_info("M1_WAIT_READY_ENTER call_id=%u ready=%d err=%d timeout_ms=%u\\n",
+		call_id, smp_load_acquire(&m1_dmabuf_ready) ? 1 : 0,
+		READ_ONCE(m1_install_error), 120000);
 	rc = wait_event_interruptible_timeout(m1_dmabuf_wait,
 						   smp_load_acquire(&m1_dmabuf_ready) ||
 						   READ_ONCE(m1_install_error),
 						   msecs_to_jiffies(120000));
-	int err;
-
-	if (rc <= 0)
-		return rc == 0 ? -ETIMEDOUT : (int)rc;
+	if (rc <= 0) {
+		int ret = rc == 0 ? -ETIMEDOUT : (int)rc;
+		pr_info("M1_WAIT_READY_EXIT call_id=%u rc=%ld ret=%d ready=%d err=%d\\n",
+			call_id, rc, ret, smp_load_acquire(&m1_dmabuf_ready) ? 1 : 0,
+			READ_ONCE(m1_install_error));
+		pr_info("M1_GUEST_WAIT_READY_END rc=%ld err=%d\\n", rc, ret);
+		return ret;
+	}
 	err = READ_ONCE(m1_install_error);
+	pr_info("M1_WAIT_READY_EXIT call_id=%u rc=%ld ret=%d ready=%d err=%d\\n",
+		call_id, rc, err ? err : 0, smp_load_acquire(&m1_dmabuf_ready) ? 1 : 0, err);
 	pr_info("M1_GUEST_WAIT_READY_END rc=%ld err=%d\\n", rc, err);
 	return err ? err : 0;
 }
@@ -1019,13 +1035,16 @@ edit("arch/um/drivers/virtio_uml.c",
 	return vhost_user_send(vu_dev, false, &msg, fds,
 			       msg.payload.mem_regions.num);
 }""",
-"""	rc = vhost_user_init_mem_region(reserved, m1_gpa - reserved,
+"""	pr_info("M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
+		reserved, m1_gpa - reserved);
+	rc = vhost_user_init_mem_region(reserved, m1_gpa - reserved,
 					&fds[0],
 					&msg.payload.mem_regions.regions[0]);
 	if (rc < 0) {
 		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d region=0\\n", rc);
 		return rc;
 	}
+	pr_info("M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
 	rc = vhost_user_init_mem_region(m1_gpa, m1_size, &fds[1],
 					&msg.payload.mem_regions.regions[1]);
 	if (rc < 0) {
@@ -1035,12 +1054,16 @@ edit("arch/um/drivers/virtio_uml.c",
 
 	pr_info("M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 		m1_gpa, m1_size, fds[0], fds[1]);
+	pr_info("UML_SET_MEM_TABLE_SEND regions=2 ack_wait=false\\n");
 	rc = vhost_user_send(vu_dev, false, &msg, fds,
 			       msg.payload.mem_regions.num);
-	if (rc)
+	if (rc) {
 		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL send_rc=%d ack_wait=false\\n", rc);
-	else
+	} else {
+		pr_info("UML_SET_MEM_TABLE_SEND_RESULT rc=0\\n");
+		pr_info("UML_SET_MEM_TABLE_ACK ack_wait=false acked=not_requested\\n");
 		pr_info("UML_SET_MEM_TABLE_RESULT=OK send_rc=0 ack_wait=false\\n");
+	}
 	return rc;
 }""")
 
