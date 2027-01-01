@@ -970,25 +970,11 @@ _process.write_text(_source)
 
 # M1 observability-only: SET_MEM_TABLE / find_vqs markers (no behavior change)
 edit("arch/um/drivers/virtio_uml.c",
-"""static int vhost_user_set_mem_table(struct virtio_uml_device *vu_dev)
-{
-	struct vhost_user_msg msg = {
-		.header.request = VHOST_USER_SET_MEM_TABLE,
-		.header.size = offsetof(typeof(msg.payload.mem_regions), regions[1]),
-		.payload.mem_regions.num = 1,
-	};
-	unsigned long reserved = uml_reserved - uml_physmem;
+"""	unsigned long reserved = uml_reserved - uml_physmem;
 	int fds[2];
 	int rc;
 """,
-"""static int vhost_user_set_mem_table(struct virtio_uml_device *vu_dev)
-{
-	struct vhost_user_msg msg = {
-		.header.request = VHOST_USER_SET_MEM_TABLE,
-		.header.size = offsetof(typeof(msg.payload.mem_regions), regions[1]),
-		.payload.mem_regions.num = 1,
-	};
-	unsigned long reserved = uml_reserved - uml_physmem;
+"""	unsigned long reserved = uml_reserved - uml_physmem;
 	int fds[2];
 	int rc;
 
