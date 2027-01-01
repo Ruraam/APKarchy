@@ -1,0 +1,2 @@
+# Message Iceman complet frame guest
+Base 8bdbd28 CI 53194390931 APK ad337125 M1 automatisé PASS zéro copie transport. Aucune frame guest. Cause audit: staging Hyprland seulement K5, workflow M1 sans runtime/streamer. Corriger staging M1+workflow, marqueurs runtime/watcher/agent/Hyprland/capture/slot2/validated/posted/submitted seq/generation, elapsedRealtime unique, présentation corrélée ou submitted_only, présentateur copy séparé honnête. Un commit, CI verte avant install -r, signature permanente, rootfs/K5 intacts, aucun merge.
