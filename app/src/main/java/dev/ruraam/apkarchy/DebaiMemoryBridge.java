@@ -118,9 +118,9 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
         }
         try {
             boolean expectedIdentity = expectedDev >= 0 && expectedIno >= 0 && expectedSize > 0;
+            boolean m1Region = expectedIdentity && expectedSize == 8_294_400L;
             if (expectedIdentity) {
                 StructStat stat = Os.fstat(descriptor.getFileDescriptor());
-                boolean m1Region = expectedSize == 8_294_400L;
                 String identityTag = m1Region
                         ? "APKARCHY_M1_MEMORY_REGION_IDENTITY"
                         : "APKARCHY_MEMORY_REGION_IDENTITY";
@@ -150,6 +150,14 @@ final class DebaiMemoryBridge implements DebaiVhostBackend.Listener, AutoCloseab
                         + " expected_size=" + expectedSize);
             }
             memory.register(descriptor, gpa, length, fileOffset);
+            if (m1Region) {
+                Log.i("APKarchy-M1", "APKARCHY_M1_SCM_RIGHTS_RECEIVED=PASS context=app-uid"
+                        + " gpa=0x" + Long.toHexString(gpa)
+                        + " length=" + length + " fileOffset=" + fileOffset
+                        + " expected_dev=" + expectedDev + " expected_ino=" + expectedIno
+                        + " expected_size=" + expectedSize
+                        + " note=automated_in_app_no_manual_probe");
+            }
         } catch (IOException e) {
             onFailure("Cannot register DebAI guest RAM: " + e.getMessage());
         } catch (ErrnoException e) {

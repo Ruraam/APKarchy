@@ -83,6 +83,51 @@ jobs:
           echo "K5_ARTIFACT_RUN=52230936999" >> "$GITHUB_ENV"
           echo "K5_ARTIFACT_SHA256=04b1512a4649390eb597534b57d223349d3722046564ea818a927d65006fde97" >> "$GITHUB_ENV"
 
+      - name: Download qualified SHM runtime/frame assets (immutable run 52586455891)
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-shm-runtime
+          run-id: 52586455891
+          github-token: ${{ github.token }}
+          path: pre-m1-shm-runtime
+
+      - name: Stage K5 DebAI-WL assets for M1 frame runtime
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK293=pre-memfd-k5/app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p app/src/main/assets/debai-wl
+          # keep repo-tracked hyprland-first-frame.sh if present
+          if [ -f app/src/main/assets/debai-wl/hyprland-first-frame.sh ]; then
+            cp app/src/main/assets/debai-wl/hyprland-first-frame.sh /tmp/hyprland-first-frame.sh.keep
+          fi
+          unzip -o -j "$APK293" 'assets/debai-wl/*' -d app/src/main/assets/debai-wl/
+          if [ -f /tmp/hyprland-first-frame.sh.keep ]; then
+            cp /tmp/hyprland-first-frame.sh.keep app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          fi
+
+          # Qualified frame/runtime assets from immutable CI run 52586455891
+          # (android-uml-bootstrap, work/shm-first-frame-integration-2026-12-28).
+          SHM=pre-m1-shm-runtime
+          test -s "$SHM/SHA256SUMS"
+          (cd "$SHM" && sha256sum -c SHA256SUMS)
+          (cd "$SHM" && sha256sum -c apkarchy-wayland-frame-streamer.sha256)
+          (cd "$SHM" && sha256sum -c apkarchy-fps-damage-generator.sha256)
+          grep -Fxq "runtime_release_tag=shm-runtime-aq-886f6322-hy-df8952b-r5" "$SHM/shm-runtime.manifest"
+          grep -Fxq "aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc" "$SHM/shm-runtime.manifest"
+          grep -Fxq "hyprland_commit=df8952b1a3b0cc96ec5ce35aff8530b7e823eea2" "$SHM/shm-runtime.manifest"
+          install -m 0755 "$SHM/apkarchy-wayland-frame-streamer" app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
+          install -m 0755 "$SHM/apkarchy-fps-damage-generator" app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          install -m 0644 "$SHM/apkarchy-shm-runtime.tar.gz" app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz
+          install -m 0644 "$SHM/shm-runtime.manifest" app/src/main/assets/debai-wl/shm-runtime.manifest
+          for req in apkarchy-wayland-frame-streamer apkarchy-fps-damage-generator apkarchy-shm-runtime.tgz shm-runtime.manifest hyprland-first-frame.sh; do
+            test -s "app/src/main/assets/debai-wl/$req" || { echo "MISSING required asset: $req" >&2; exit 1; }
+          done
+          chmod 0755 app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer app/src/main/assets/debai-wl/apkarchy-fps-damage-generator app/src/main/assets/debai-wl/hyprland-first-frame.sh || true
+          echo "APKARCHY_M1_WL_ASSETS_STAGED=1"
+          echo "APKARCHY_M1_FRAME_ASSETS_PROVENANCE=run:52586455891 artifact:apkarchy-shm-runtime tag:shm-runtime-aq-886f6322-hy-df8952b-r5"
+          ls -la app/src/main/assets/debai-wl/
+
       - name: Checkout pinned DebAI M1 source
         uses: actions/checkout@v4
         with:

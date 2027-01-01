@@ -623,8 +623,7 @@ public final class UmlService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_INSTALL_P4_PROBE_SUPPORT.equals(action)
-                || ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)
-                || ACTION_INSTALL_HYPRLAND_WATCHER.equals(action)) {
+                || ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)) {
             Process current = process;
             if (agentMaintenancePending || guestStartPending
                     || (current != null && current.isAlive())) {
@@ -635,6 +634,18 @@ public final class UmlService extends Service {
             startForegroundCompat();
             worker.execute(() -> maintainP4ProbeSupport(startId,
                     ACTION_ROLLBACK_P4_PROBE_SUPPORT.equals(action)));
+            return START_NOT_STICKY;
+        }
+        if (ACTION_INSTALL_HYPRLAND_WATCHER.equals(action)) {
+            Process current = process;
+            if (agentMaintenancePending || guestStartPending
+                    || (current != null && current.isAlive())) {
+                appendLogLine(logFile(), "APKARCHY_HYPRLAND_WATCHER_MAINTENANCE_REFUSED=guest-or-maintenance-active");
+                return START_NOT_STICKY;
+            }
+            agentMaintenancePending = true;
+            startForegroundCompat();
+            worker.execute(() -> maintainHyprlandWatcher(startId, false));
             return START_NOT_STICKY;
         }
         if (ACTION_PATCH_ROOTFS.equals(action)) {
@@ -810,6 +821,11 @@ public final class UmlService extends Service {
                 backend.start(UmlKernelCommand.KERNEL_M1.equals(kernelVariant));
                 vhostSocket = DebaiVhostBackend.socketPaths(runtime)[0].getAbsolutePath();
                 appendLogLine(log, "APKARCHY_DEBAI_BACKEND_READY=1 socket=" + vhostSocket);
+                if (UmlKernelCommand.KERNEL_M1.equals(kernelVariant)) {
+                    appendLogLine(log, "APKARCHY_M1_PRODUCER_SCHEDULED session_epoch=" + activeGuestSessionEpoch
+                            + " session_start_uptime_ms=" + startedAt);
+                    M1PhysmemProducer.startAsync(startedAt, activeGuestSessionEpoch);
+                }
             }
 
             int memoryMib = UmlKernelCommand.DEFAULT_MEMORY_MIB; // 2 GiB for compositor first-frame headroom.
@@ -820,11 +836,15 @@ public final class UmlService extends Service {
                     kernelVariant, vhostSocket));
 
             // UmlKernelCommand.create() deliberately requires an empty hostfs. Stage
-            // optional K5 tools only after that contract has been checked, but before UML starts.
-            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant)) {
+            // optional tools only after that contract has been checked, but before UML starts.
+            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant) || UmlKernelCommand.KERNEL_M1.equals(kernelVariant)) {
                 stageWaylandProbe(command.hostfsDir, log);
                 stageHyprlandFirstFrame(command.hostfsDir, log);
                 stageP4ProbeSupport(command.hostfsDir, log);
+                if (UmlKernelCommand.KERNEL_M1.equals(kernelVariant)) {
+                    appendLogLine(log, "APKARCHY_M1_FRAME_RUNTIME_STAGED=1 hostfs=" + command.hostfsDir.getAbsolutePath()
+                            + " note=see_APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED_for_missing_assets");
+                }
             }
 
             StringBuilder prelude = new StringBuilder();
@@ -1173,6 +1193,110 @@ public final class UmlService extends Service {
 
 
     /** Installs or rolls back the shared Hyprland/P4 HostFS watcher through explicit K5 maintenance. */
+    private void maintainHyprlandWatcher(int startId, boolean rollback) {
+        File log = logFile();
+        Process maintenance = null;
+        Thread reader = null;
+        boolean completed = false;
+        try {
+            appendSessionHeader(log);
+            appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_MAINTENANCE_BEGIN mode=" + (rollback ? "rollback" : "install"));
+            File guest = new File(new File(getFilesDir(), "guest"), "rootfs.btrfs");
+            File digestFile = new File(guest.getParentFile(), "rootfs.release.sha256");
+            String expected = BuildConfig.GUEST_IMAGE_SHA256.toLowerCase(Locale.US);
+            if (!guest.isFile() || guest.length() <= 0 || !digestFile.isFile()) {
+                throw new IllegalStateException("Existing rootfs or release marker missing; no download/rebuild allowed");
+            }
+            long rootfsBytesBefore = guest.length();
+            if (rootfsBytesBefore != REQUIRED_ROOTFS_BYTES) throw new IllegalStateException("Rootfs size guard mismatch: expected " + REQUIRED_ROOTFS_BYTES + " got " + rootfsBytesBefore);
+            String installed = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8)
+                    .trim().toLowerCase(Locale.US);
+            if (!expected.equals(installed)) throw new IllegalStateException("Rootfs release marker mismatch");
+            requireBtrfs(guest);
+            Process active = process;
+            if (active != null && active.isAlive()) throw new IllegalStateException("UML guest is active");
+            appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_ROOTFS_GUARD=passed bytes=" + rootfsBytesBefore
+                    + " release_sha256=" + installed);
+            File runtime = new File(getFilesDir(), "uml-runtime");
+            resetHostfs(runtime);
+            File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
+            UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
+                    nativeDir, runtime, guest, 512, UmlKernelCommand.DEFAULT_CPUS, true, "/init", log,
+                    UmlKernelCommand.KERNEL_K5, null, java.util.Collections.emptyList(),
+                    java.util.Arrays.asList(
+                            "systemd.mask=apkarchy-debai-agent.service",
+                            "systemd.unit=kernel-command-line.target",
+                            "systemd.run=\"/bin/sh -c 'mkdir -p /mnt/apkarchy-hostfs && /usr/bin/mount -t hostfs hostfs /mnt/apkarchy-hostfs && exec /bin/sh /mnt/apkarchy-hostfs/apkarchy-hyprland-watcher-maintenance.sh'\"",
+                            "systemd.run_success_action=poweroff",
+                            "systemd.run_failure_action=poweroff"
+                    )));
+            stageWaylandProbe(command.hostfsDir, log);
+            stageHyprlandWatcherSupport(command.hostfsDir, log);
+            File script = new File(command.hostfsDir, "apkarchy-hyprland-watcher-maintenance.sh");
+            try (FileOutputStream out = new FileOutputStream(script, false)) {
+                out.write(HyprlandWatcherDeployment.script(rollback ? "rollback" : "install")
+                        .getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_MAINTENANCE_CMD=" + join(command.command));
+            maintenance = command.builder.start();
+            process = maintenance;
+            setState("hyprland-watcher-maintenance");
+            final Process activeMaintenance = maintenance;
+            reader = new Thread(() -> {
+                try (InputStream input = activeMaintenance.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) appendLogBytes(log, buffer, count);
+                } catch (IOException e) {
+                    if (activeMaintenance.isAlive()) appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_MAINTENANCE_LOG_FAILED=" + e);
+                }
+            }, "apkarchy-hyprland-watcher-maintenance-log");
+            reader.setDaemon(true);
+            reader.start();
+            boolean exited = maintenance.waitFor(240, java.util.concurrent.TimeUnit.SECONDS);
+            if (!exited) {
+                appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_MAINTENANCE_TIMEOUT=240s");
+                maintenance.destroyForcibly();
+                throw new IllegalStateException("Hyprland watcher maintenance timeout");
+            }
+            int exitCode = maintenance.exitValue();
+            if (reader != null) { reader.join(2000); }
+            maintenance = null;
+            process = null;
+            String result = "not-found";
+            File resultFile = new File(command.hostfsDir, "apkarchy-hyprland-watcher-maintenance.result");
+            if (resultFile.isFile()) result = new String(Files.readAllBytes(resultFile.toPath()), StandardCharsets.UTF_8).trim();
+            if (exitCode != 0) throw new IllegalStateException("Hyprland watcher maintenance failed exit=" + exitCode + " result=" + result);
+            appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_MAINTENANCE_RESULT=" + result);
+            String digestAfter = new String(Files.readAllBytes(digestFile.toPath()), StandardCharsets.UTF_8).trim().toLowerCase(Locale.US);
+            long rootfsBytesAfter = guest.length();
+            appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_ROOTFS_SIZE_UNCHANGED=" + rootfsBytesAfter);
+            appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_ROOTFS_RELEASE_MARKER_UNCHANGED=" + digestAfter);
+            if (rootfsBytesAfter != rootfsBytesBefore || !expected.equals(digestAfter)) {
+                throw new IllegalStateException("Hyprland watcher maintenance unexpectedly changed rootfs image");
+            }
+            completed = true;
+            appendLogLine(log, "APKARCHY_STATE=hyprland-watcher-" + (rollback ? "rolled-back" : "installed"));
+            setState(rollback ? "hyprland-watcher-rolled-back" : "hyprland-watcher-installed");
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_MAINTENANCE_FAILED=" + e);
+            setState("hyprland-watcher-maintenance-failed");
+        } finally {
+            if (maintenance != null && maintenance.isAlive()) {
+                maintenance.destroyForcibly();
+            }
+            if (reader != null) {
+                try { reader.join(3000L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            }
+            process = null;
+            maintenanceProcessProtected = false;
+            agentMaintenancePending = false;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelfResult(startId);
+        }
+    }
+
     private void maintainP4ProbeSupport(int startId, boolean rollback) {
         File log = logFile();
         Process maintenance = null;
@@ -2012,24 +2136,52 @@ public final class UmlService extends Service {
     }
 
     private void stageHyprlandFirstFrame(File hostfsDir, File log) throws IOException {
-        stageAsset("debai-wl/apkarchy-wayland-frame-streamer",
-                new File(hostfsDir, "apkarchy-wayland-frame-streamer"), true);
-        stageAsset("debai-wl/apkarchy-fps-damage-generator",
-                new File(hostfsDir, "apkarchy-fps-damage-generator"), true);
-        stageAsset("debai-wl/hyprland-first-frame.sh",
-                new File(hostfsDir, "apkarchy-hyprland-first-frame.sh"), true);
-        stageAsset("debai-wl/apkarchy-shm-runtime.tgz",
-                new File(hostfsDir, "apkarchy-shm-runtime.tar.gz"), false);
-        stageAsset("debai-wl/shm-runtime.manifest",
-                new File(hostfsDir, "apkarchy-shm-runtime.manifest"), false);
+        int staged = 0;
+        int missing = 0;
+        String[] assets = {
+                "debai-wl/apkarchy-wayland-frame-streamer|apkarchy-wayland-frame-streamer|1",
+                "debai-wl/apkarchy-fps-damage-generator|apkarchy-fps-damage-generator|1",
+                "debai-wl/hyprland-first-frame.sh|apkarchy-hyprland-first-frame.sh|1",
+                "debai-wl/apkarchy-shm-runtime.tgz|apkarchy-shm-runtime.tar.gz|0",
+                "debai-wl/shm-runtime.manifest|apkarchy-shm-runtime.manifest|0"
+        };
+        for (String spec : assets) {
+            String[] p = spec.split("\\|");
+            try {
+                stageAsset(p[0], new File(hostfsDir, p[1]), "1".equals(p[2]));
+                staged++;
+                appendLogLine(log, "APKARCHY_FRAME_RUNTIME_ASSET_STAGED=1 asset=" + p[0] + " dest=" + p[1]);
+            } catch (Exception e) {
+                missing++;
+                appendLogLine(log, "APKARCHY_FRAME_RUNTIME_ASSET_MISSING=1 asset=" + p[0] + " error=" + e.getMessage());
+            }
+        }
         setHostfsDirectoryMode(hostfsDir);
-        appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=1"
+        appendLogLine(log, "APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED=" + (missing == 0 ? "1" : "partial")
+                + " staged=" + staged + " missing=" + missing
                 + " launcher=/mnt/apkarchy-hostfs/apkarchy-hyprland-first-frame.sh"
                 + " streamer=/mnt/apkarchy-hostfs/apkarchy-wayland-frame-streamer"
                 + " fps_damage_generator=/mnt/apkarchy-hostfs/apkarchy-fps-damage-generator"
                 + " capture=zwlr_screencopy_manager_v1 copy_with_damage=true cap_fps=30 measurement_cap=60 duration_s=60"
                 + " runtime=/var/tmp/apkarchy-hyprland"
                 + " manual=true rootfs_mutation=false device_test_pending=true");
+    }
+
+    private void stageHyprlandWatcherSupport(File hostfsDir, File log) throws IOException {
+        File watch = new File(hostfsDir, "apkarchy-hyprland-watch.sh");
+        try (FileOutputStream out = new FileOutputStream(watch, false)) {
+            out.write(HyprlandWatcherDeployment.watchScript().getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        setHostfsMode(watch, true);
+        File svc = new File(hostfsDir, "apkarchy-hyprland-watch.service");
+        try (FileOutputStream out = new FileOutputStream(svc, false)) {
+            out.write(HyprlandWatcherDeployment.service().getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        setHostfsMode(svc, false);
+        setHostfsDirectoryMode(hostfsDir);
+        appendLogLine(log, "APKARCHY_HYPRLAND_WATCHER_SUPPORT_STAGED=1 watcher=apkarchy-hyprland-watch.service script=apkarchy-hyprland-watch.sh");
     }
 
     private void stageP4ProbeSupport(File hostfsDir, File log) throws IOException {

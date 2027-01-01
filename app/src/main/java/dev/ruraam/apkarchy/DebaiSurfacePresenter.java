@@ -18,6 +18,11 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
 
     private static final int STAGING_BUFFERS = 3;
     private static final int PENDING_FRAMES = 2;
+    static volatile long lastSubmittedSeq = -1L;
+    static volatile long lastSubmittedGeneration = -1L;
+    static volatile long lastSubmittedUptimeMs = -1L;
+    static volatile long submittedCount = 0L;
+    static volatile long firstSubmittedUptimeMs = -1L;
 
     static { System.loadLibrary("debaipresenter"); }
 
@@ -288,9 +293,23 @@ final class DebaiSurfacePresenter implements AutoCloseable, PresenterLifecycleCo
                     }
                     if (status == 0) {
                         metrics.presentedClean(frame.sequence, frame.generation, presentDurationNanos);
+                        long nowMs = android.os.SystemClock.uptimeMillis();
+                        lastSubmittedSeq = frame.sequence;
+                        lastSubmittedGeneration = frame.generation;
+                        lastSubmittedUptimeMs = nowMs;
+                        submittedCount++;
+                        if (firstSubmittedUptimeMs < 0) firstSubmittedUptimeMs = nowMs;
+                        long elapsed = nowMs - firstSubmittedUptimeMs;
                         log("APKARCHY_PRESENT_POSTED seq=" + frame.sequence
                                 + " generation=" + frame.generation
                                 + " evidence=ANativeWindow_unlockAndPost");
+                        log("APKARCHY_GUEST_FRAME_SUBMITTED_ONLY seq=" + frame.sequence
+                                + " generation=" + frame.generation
+                                + " evidence=ANativeWindow_unlockAndPost"
+                                + " display_confirmation=unavailable_no_display_fence_callback"
+                                + " not_claimed=frame_displayed_on_screen"
+                                + " submitted_count=" + submittedCount
+                                + " elapsed_since_first_ms=" + elapsed);
                     } else if (status == -10001) {
                         metrics.presentedFallback(frame.sequence, frame.generation, presentDurationNanos);
                         log("APKARCHY_PRESENT_FALLBACK_POSTED seq=" + frame.sequence

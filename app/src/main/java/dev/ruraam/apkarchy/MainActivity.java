@@ -19,6 +19,8 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.graphics.PixelFormat;
 import android.os.IBinder;
+import android.view.FrameMetrics;
+import android.view.Window;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -48,6 +50,9 @@ public final class MainActivity extends Activity {
     private boolean presentationRequestPending;
     private int surfaceWidth;
     private int surfaceHeight;
+    private Window.OnFrameMetricsAvailableListener frameMetricsListener;
+    private final java.util.concurrent.atomic.AtomicLong displayedFrameCount = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong lastLoggedGuestSubmittedSeq = new java.util.concurrent.atomic.AtomicLong(-1L);
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
             umlService = ((UmlService.LocalBinder) service).getService();
@@ -172,6 +177,35 @@ public final class MainActivity extends Activity {
         graphicsSurface.getHolder().addCallback(surfaceCallback);
         root.addView(graphicsSurface, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(220)));
+        if (Build.VERSION.SDK_INT >= 24) {
+            frameMetricsListener = (window, frameMetrics, dropCountSinceLastInvocation) -> {
+                FrameMetrics m = new FrameMetrics(frameMetrics);
+                long totalNs = m.getMetric(FrameMetrics.TOTAL_DURATION);
+                long intendedNs = m.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP);
+                long vsyncNs = m.getMetric(FrameMetrics.VSYNC_TIMESTAMP);
+                long gpuNs = m.getMetric(FrameMetrics.GPU_DURATION);
+                long n = displayedFrameCount.incrementAndGet();
+                long lastSeq = DebaiSurfacePresenter.lastSubmittedSeq;
+                long lastGen = DebaiSurfacePresenter.lastSubmittedGeneration;
+                long lastPostMs = DebaiSurfacePresenter.lastSubmittedUptimeMs;
+                boolean guestChanged = lastSeq != lastLoggedGuestSubmittedSeq.get();
+                if (n <= 10 || n % 60 == 0 || guestChanged) {
+                    if (guestChanged) lastLoggedGuestSubmittedSeq.set(lastSeq);
+                    android.util.Log.i("APKarchy-M1", "APKARCHY_UI_FRAME_METRICS count=" + n
+                            + " total_ns=" + totalNs
+                            + " intended_vsync_ns=" + intendedNs
+                            + " vsync_ns=" + vsyncNs
+                            + " gpu_ns=" + gpuNs
+                            + " drop_count=" + dropCountSinceLastInvocation
+                            + " scope=window_ui_not_guest_proof"
+                            + " last_guest_submitted_seq=" + lastSeq
+                            + " last_guest_submitted_generation=" + lastGen
+                            + " last_guest_submitted_uptime_ms=" + lastPostMs
+                            + " guest_seq_changed=" + guestChanged);
+                }
+            };
+            getWindow().addOnFrameMetricsAvailableListener(frameMetricsListener, new Handler(Looper.getMainLooper()));
+        }
 
         status = new TextView(this);
         status.setTextSize(13);

@@ -267,10 +267,20 @@ if [[ -n "$signature" ]]; then
   ( tail -n +1 -F "$runtime/hypr/$signature/hyprland.log" 2>/dev/null | grep --line-buffered 'APKARCHY_HYPR_PERF' ) &
 fi
 echo "APKARCHY_FRAME_STREAM_OUTPUT_SELECTION=explicit output=$output"
+set +e
 "$STREAMER" --hyprland-socket "$socket" --agent-socket "$agent_socket" \
   --output "$output" --stop-file "$hostfs/apkarchy-hyprland.stop" \
-  --hyprland-pid "$hypr_pid" --fps-cap 30 --damage-generator "$FPS_DAMAGE_GENERATOR" --measurement-cap-max 60
-echo "APKARCHY_HYPRLAND_SESSION_STOPPED source=ui guest_kept_running=true"
+  --hyprland-pid "$hypr_pid" --fps-cap 30 --damage-generator "$FPS_DAMAGE_GENERATOR" --measurement-cap-max 60 \
+  >"$log_dir/frame-streamer.stdout.log" 2>"$log_dir/frame-streamer.stderr.log"
+streamer_rc=$?
+set -e
+echo "APKARCHY_FRAME_STREAM_EXIT rc=$streamer_rc output=$output"
+tail -n 40 "$log_dir/frame-streamer.stderr.log" 2>/dev/null | sed 's/^/APKARCHY_FRAME_STREAM_STDERR: /' || true
+tail -n 20 "$log_dir/frame-streamer.stdout.log" 2>/dev/null | sed 's/^/APKARCHY_FRAME_STREAM_STDOUT: /' || true
+cp "$log_dir/frame-streamer.stderr.log" "$hostfs/apkarchy-frame-streamer.stderr.log" 2>/dev/null || true
+cp "$log_dir/frame-streamer.stdout.log" "$hostfs/apkarchy-frame-streamer.stdout.log" 2>/dev/null || true
+cp "$log_dir/hyprland.log" "$hostfs/apkarchy-hyprland.log" 2>/dev/null || true
+echo "APKARCHY_HYPRLAND_SESSION_STOPPED source=streamer_exit rc=$streamer_rc guest_kept_running=true"
 APKARCHY_SESSION
 chmod 0700 "$LOG_DIR/hyprland-session.sh"
 dbus-run-session -- bash "$LOG_DIR/hyprland-session.sh" "$HOSTFS" "$AGENT_SOCKET" "$LOG_DIR" "$XDG_RUNTIME_DIR" "$SOCKET_BASELINE"
