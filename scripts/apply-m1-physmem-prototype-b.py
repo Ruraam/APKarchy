@@ -655,6 +655,10 @@ edit("arch/um/drivers/virtio_uml.c",
 \t\tm1_gpa, m1_size, fds[0], fds[1]);
 os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 \t\tm1_gpa, m1_size, fds[0], fds[1]);
+os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+\t\tm1_gpa, m1_size, fds[0], fds[1]);
+os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+\t\tm1_gpa, m1_size, fds[0], fds[1]);
 \treturn vhost_user_send(vu_dev, false, &msg, fds,
 \t\t\t       msg.payload.mem_regions.num);
 """)
@@ -1054,10 +1058,18 @@ edit("arch/um/drivers/virtio_uml.c",
 		m1_gpa, m1_size, fds[0], fds[1]);
 os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 		m1_gpa, m1_size, fds[0], fds[1]);
+os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+		m1_gpa, m1_size, fds[0], fds[1]);
+os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+		m1_gpa, m1_size, fds[0], fds[1]);
 	return vhost_user_send(vu_dev, false, &msg, fds,
 			       msg.payload.mem_regions.num);
 }""",
 """	pr_info("M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
+		reserved, m1_gpa - reserved);
+os_info("OSCTRL_M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
+		reserved, m1_gpa - reserved);
+os_info("OSCTRL_M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
 		reserved, m1_gpa - reserved);
 os_info("OSCTRL_M1_REGION_INIT region=0 gpa=0x%lx size=%lu\\n",
 		reserved, m1_gpa - reserved);
@@ -1071,6 +1083,8 @@ os_info("OSCTRL_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d region=0\\n", rc
 	}
 	pr_info("M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
 os_info("OSCTRL_M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
+os_info("OSCTRL_M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
+os_info("OSCTRL_M1_REGION_INIT region=1 gpa=0x%lx size=%lu\\n", m1_gpa, m1_size);
 	rc = vhost_user_init_mem_region(m1_gpa, m1_size, &fds[1],
 					&msg.payload.mem_regions.regions[1]);
 	if (rc < 0) {
@@ -1080,6 +1094,10 @@ os_info("OSCTRL_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d region=1\\n", rc
 	}
 
 	pr_info("M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+		m1_gpa, m1_size, fds[0], fds[1]);
+os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+		m1_gpa, m1_size, fds[0], fds[1]);
+os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 		m1_gpa, m1_size, fds[0], fds[1]);
 os_info("OSCTRL_M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
 		m1_gpa, m1_size, fds[0], fds[1]);
