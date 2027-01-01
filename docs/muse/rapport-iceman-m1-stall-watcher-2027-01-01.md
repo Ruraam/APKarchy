@@ -1,0 +1,2 @@
+# Stall watcher
+17c1142 CI 53206669003 verte APK 9acfe98e M1 PASS ino912592 frames seq2..39 20 frames 1,53fps puis stall guest, slots libérés, pas backpressure/M1. Script instrumenté non exécuté, watcher Hyprland rootfs non confirmé installé/actif, logs hostfs absents, cause streamer/Hyprland non capturée. Suite chemin supporté watcher/script, exit/stderr/hyprland.log, corriger cause, flux 5min pause/reprise contenu.
