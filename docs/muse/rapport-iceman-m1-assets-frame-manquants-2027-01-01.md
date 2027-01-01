@@ -1,0 +1,2 @@
+# Assets frame manquants
+0b1df66 CI 53197937386 verte APK fc5bf2b7, M1 automatisé PASS répété ino900262, elapsed corrigé. Staging M1 exécuté mais 4 assets absents: streamer, fps generator, shm-runtime.tgz, manifest. Aucune frame guest. Correction provisionner/build assets qualifiés workflow M1, puis slot2/validated/posted/submitted seq/generation, présentation corrélée ou submitted_only. CI verte avant install, signature permanente, par-dessus, rootfs/K5 intacts, aucun merge.
