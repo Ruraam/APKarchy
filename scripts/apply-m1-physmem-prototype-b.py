@@ -970,37 +970,53 @@ _process.write_text(_source)
 
 # M1 observability-only: SET_MEM_TABLE / find_vqs markers (no behavior change)
 edit("arch/um/drivers/virtio_uml.c",
-"""	unsigned long reserved = uml_reserved - uml_physmem;
-	int fds[2];
-	int rc;
+"""	rc = uml_m1_physmem_wait_ready();
+	if (rc < 0) {
+		vu_err(vu_dev, "M1 DMA-BUF handoff not ready: %d\\n", rc);
+		return rc;
+	}
 """,
-"""	unsigned long reserved = uml_reserved - uml_physmem;
-	int fds[2];
-	int rc;
-
-	pr_info("UML_SET_MEM_TABLE_BEGIN\\n");
+"""	pr_info("UML_SET_MEM_TABLE_BEGIN\\n");
+	rc = uml_m1_physmem_wait_ready();
+	if (rc < 0) {
+		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL wait_ready_rc=%d\\n", rc);
+		vu_err(vu_dev, "M1 DMA-BUF handoff not ready: %d\\n", rc);
+		return rc;
+	}
 """)
 
 edit("arch/um/drivers/virtio_uml.c",
-"""	rc = vhost_user_init_mem_region(reserved, physmem_size - reserved,
+"""	rc = vhost_user_init_mem_region(reserved, m1_gpa - reserved,
 					&fds[0],
 					&msg.payload.mem_regions.regions[0]);
-
+	if (rc < 0)
+		return rc;
+	rc = vhost_user_init_mem_region(m1_gpa, m1_size, &fds[1],
+					&msg.payload.mem_regions.regions[1]);
 	if (rc < 0)
 		return rc;
 
+	pr_info("M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+		m1_gpa, m1_size, fds[0], fds[1]);
 	return vhost_user_send(vu_dev, false, &msg, fds,
 			       msg.payload.mem_regions.num);
 }""",
-"""	rc = vhost_user_init_mem_region(reserved, physmem_size - reserved,
+"""	rc = vhost_user_init_mem_region(reserved, m1_gpa - reserved,
 					&fds[0],
 					&msg.payload.mem_regions.regions[0]);
-
 	if (rc < 0) {
-		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d\\n", rc);
+		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d region=0\\n", rc);
+		return rc;
+	}
+	rc = vhost_user_init_mem_region(m1_gpa, m1_size, &fds[1],
+					&msg.payload.mem_regions.regions[1]);
+	if (rc < 0) {
+		pr_info("UML_SET_MEM_TABLE_RESULT=FAIL init_mem_region_rc=%d region=1\\n", rc);
 		return rc;
 	}
 
+	pr_info("M1_SET_MEM_TABLE regions=2 gpa=0x%lx size=%lu fd0=%d fd1=%d\\n",
+		m1_gpa, m1_size, fds[0], fds[1]);
 	rc = vhost_user_send(vu_dev, false, &msg, fds,
 			       msg.payload.mem_regions.num);
 	if (rc)
