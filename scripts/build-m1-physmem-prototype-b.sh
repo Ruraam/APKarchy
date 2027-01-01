@@ -18,6 +18,14 @@ esac
 
 build_kernel() {
   local ndk tool wrapper sdkmanager
+  mkdir -p "$WORK" "$JNI"
+  rm -rf "$KERNEL"
+  git clone --filter=blob:none https://github.com/zalexdev/linux-um-arm64.git "$KERNEL"
+  git -C "$KERNEL" checkout "$KERNEL_SHA"
+  if [[ ! -d "$DEBAI/.git" ]]; then
+    git clone --filter=blob:none https://github.com/Ruraam/DebAI-Launcher.git "$DEBAI"
+    git -C "$DEBAI" checkout "$DEBAI_SHA"
+  fi
   ndk="$ANDROID_HOME_DIR/ndk/27.0.12077973"
   if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]; then
     sdkmanager="$ANDROID_HOME_DIR/cmdline-tools/latest/bin/sdkmanager"
