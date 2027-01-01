@@ -710,9 +710,14 @@ index 000000000..000000000
 +	struct debwl_done *buf;
 +	int i, ret;
 +
++	pr_info("DEBAI_WL_PROBE_ENTER vendor=0x%04x device=0x%04x\n", vdev->id.vendor, vdev->id.device);
++	os_info("OSCTRL_DEBAI_WL_PROBE_ENTER vendor=0x%04x device=0x%04x\n", vdev->id.vendor, vdev->id.device);
 +	d = kzalloc(sizeof(*d), GFP_KERNEL);
-+	if (!d)
++	if (!d) {
++		pr_info("DEBAI_WL_PROBE_RESULT=FAIL reason=kzalloc\n");
++		os_info("OSCTRL_DEBAI_WL_PROBE_RESULT=FAIL reason=kzalloc\n");
 +		return -ENOMEM;
++	}
 +	d->vdev = vdev;
 +	mutex_init(&d->ioctl_lock);
 +	spin_lock_init(&d->lock);
@@ -754,9 +759,13 @@ index 000000000..000000000
 +
 +	virtio_device_ready(vdev);
 +	dev_info(&vdev->dev, "debai-wl ready\n");
++	pr_info("DEBAI_WL_PROBE_RESULT=OK\n");
++	os_info("OSCTRL_DEBAI_WL_PROBE_RESULT=OK\n");
 +	return 0;
 +
 +err_vqs:
++	pr_info("DEBAI_WL_PROBE_RESULT=FAIL rc=%d\n", ret);
++	os_info("OSCTRL_DEBAI_WL_PROBE_RESULT=FAIL rc=%d\n", ret);
 +	vdev->config->del_vqs(vdev);
 +err_free:
 +	kfree(d);
