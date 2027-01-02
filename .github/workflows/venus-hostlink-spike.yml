@@ -212,6 +212,12 @@ jobs:
           ! grep -Fq '0666' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
           grep -Eq '\.mode[[:space:]]*=[[:space:]]*0600,' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
 
+      - name: Guard V0 hostlink UAPI constants match driver patch
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/check-v0-hostlink-uapi.py
+
       - name: Build V0 hostlink test binaries (guest+host) - no X11
         shell: bash
         run: |
