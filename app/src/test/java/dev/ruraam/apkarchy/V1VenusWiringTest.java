@@ -2,6 +2,7 @@ package dev.ruraam.apkarchy;
 
 import org.junit.Test;
 import java.io.File;
+import java.nio.file.Files;
 import java.util.Collections;
 import static org.junit.Assert.*;
 
@@ -26,21 +27,28 @@ public class V1VenusWiringTest {
 
     @Test
     public void v1KernelCommandUsesHostlinkKernelAndArg() throws Exception {
-        File nativeDir = new File("/tmp/native");
-        File runtime = new File("/tmp/runtime");
-        File rootfs = new File("/tmp/rootfs.img");
-        File log = new File("/tmp/uml.log");
+        File tmp = Files.createTempDirectory("v1wiring").toFile();
+        File nativeDir = new File(tmp, "native"); nativeDir.mkdirs();
+        File runtime = new File(tmp, "runtime"); runtime.mkdirs();
+        File rootfs = new File(tmp, "rootfs.img"); Files.write(rootfs.toPath(), new byte[]{1});
+        File log = new File(tmp, "uml.log");
+        File kernel = new File(nativeDir, "libuml-v0-hostlink.so");
+        File stub = new File(nativeDir, "libumlstub-v0-hostlink.so");
+        Files.write(kernel.toPath(), new byte[]{1}); kernel.setExecutable(true);
+        Files.write(stub.toPath(), new byte[]{1}); stub.setExecutable(true);
+
         UmlKernelCommand.Result r = UmlKernelCommand.create(new UmlKernelCommand.Config(
                 nativeDir, runtime, rootfs, 512, 4, true, "/init", log,
                 UmlKernelCommand.KERNEL_V1_VENUS,
-                "/tmp/runtime/vhost.sock",
+                new File(runtime, "vhost.sock").getAbsolutePath(),
                 Collections.emptyList(),
                 Collections.emptyList(),
-                "/data/data/dev.ruraam.apkarchy/files/uml-runtime/v0-hostlink"));
+                new File(runtime, "v0-hostlink").getAbsolutePath()));
         // Must use hostlink kernel (same as V0), not K5.
-        assertTrue(r.command.toString().contains("libuml-v0-hostlink.so"));
-        assertFalse(r.command.toString().contains("libuml-k5.so"));
-        // Must include hostlink= arg.
+        String cmd = r.command.toString();
+        assertTrue(cmd.contains("libuml-v0-hostlink.so"));
+        assertFalse(cmd.contains("libuml-k5.so"));
+        // Must include hostlink= and virtio_uml.device args.
         boolean hasHostlink = false;
         boolean hasVhost = false;
         for (String a : r.command) {
