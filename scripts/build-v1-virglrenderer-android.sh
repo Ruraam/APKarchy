@@ -52,9 +52,16 @@ export PKG_CONFIG_LIBDIR="$WORK/prefix/lib/pkgconfig"
 export PKG_CONFIG_PATH="$WORK/prefix/lib/pkgconfig:$WORK/prefix/lib/aarch64-linux-gnu/pkgconfig"
 
 # Minimal epoxy stub (venus render server does not need GL/EGL; meson requires epoxy dep)
-mkdir -p "$WORK/prefix/lib/pkgconfig"
+mkdir -p "$WORK/prefix/lib/pkgconfig" "$WORK/prefix/include"
+# Use system epoxy headers (installed in CI) for GL constants/types; no libs.
+cp -a /usr/include/epoxy "$WORK/prefix/include/" 2>/dev/null || true
+cp -a /usr/include/EGL "$WORK/prefix/include/" 2>/dev/null || true
+cp -a /usr/include/GLES "$WORK/prefix/include/" 2>/dev/null || true
+cp -a /usr/include/GLES2 "$WORK/prefix/include/" 2>/dev/null || true
+cp -a /usr/include/GLES3 "$WORK/prefix/include/" 2>/dev/null || true
+cp -a /usr/include/KHR "$WORK/prefix/include/" 2>/dev/null || true
 cat > "$WORK/prefix/lib/pkgconfig/epoxy.pc" <<'PC'
-prefix=/usr
+prefix=/tmp/epoxy-stub
 libdir=${prefix}/lib
 includedir=${prefix}/include
 epoxy_has_egl=0
