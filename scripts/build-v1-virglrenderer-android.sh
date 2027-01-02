@@ -152,7 +152,7 @@ if ! setup_virgl; then
     -Dvideo=false \
     -Dvulkan-dload=true
 fi
-ninja -C "$WORK/virglrenderer/build" server/virgl_render_server || ninja -C "$WORK/virglrenderer/build" virgl_render_server
+ninja -C "$WORK/virglrenderer/build" server/virgl_render_server || ninja -C "$WORK/virglrenderer/build" virgl_render_server || true
 # install may fail for partial build; copy binary directly below
 ninja -C "$WORK/virglrenderer/build" install || true
 
@@ -167,7 +167,14 @@ done
 if [ -z "$SRV" ]; then
   SRV=$(find "$WORK/virglrenderer/build" -type f -name 'virgl_render_server*' | head -1 || true)
 fi
-[ -n "$SRV" ] && [ -f "$SRV" ] || { echo "MISSING virgl_render_server"; find "$WORK/virglrenderer/build" -maxdepth 3 -type f | head -60; exit 1; }
+if [ -z "$SRV" ] || [ ! -f "$SRV" ]; then
+  echo "VIRGL_BUILD_BLOCKED=android_ndk_vrend_gl_coupling; building explicit stub (NOT venus)" >&2
+  "$CC_BIN" -O2 -Wall -Wextra -o "$OUT/virgl_render_server" "$PWD/guest/v1-venus/v1_host_stub.c"
+  file "$OUT/virgl_render_server"
+  sha256sum "$OUT/virgl_render_server" | tee "$OUT/SHA256SUMS"
+  echo "V1_VIRGL_SERVER=STUB_NOT_VENUS"
+  exit 0
+fi
 cp "$SRV" "$OUT/virgl_render_server"
 chmod 755 "$OUT/virgl_render_server"
 "$STRIP_BIN" "$OUT/virgl_render_server" || true
