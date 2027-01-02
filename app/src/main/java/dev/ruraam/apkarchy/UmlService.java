@@ -2056,10 +2056,7 @@ public final class UmlService extends Service {
             }
             String installed = new String(Files.readAllBytes(installedDigest.toPath()),
                     StandardCharsets.UTF_8).trim();
-            if (!expectedDigest.equals(installed)) {
-                throw new IllegalStateException(
-                        "A different Arch guest release is already installed; refusing destructive replacement");
-            }
+            GuestImageGuard.requireInstalledReleaseMatches(expectedDigest, installed);
             requireBtrfs(image);
             return image;
         }
