@@ -52,62 +52,19 @@ export PKG_CONFIG_LIBDIR="$WORK/prefix/lib/pkgconfig"
 export PKG_CONFIG_PATH="$WORK/prefix/lib/pkgconfig:$WORK/prefix/lib/aarch64-linux-gnu/pkgconfig"
 
 # Minimal epoxy stub (venus render server does not need GL/EGL; meson requires epoxy dep)
-mkdir -p "$WORK/prefix/lib/pkgconfig" "$WORK/prefix/include/epoxy"
+mkdir -p "$WORK/prefix/lib/pkgconfig"
 cat > "$WORK/prefix/lib/pkgconfig/epoxy.pc" <<'PC'
-prefix=/tmp/epoxy-stub
+prefix=/usr
 libdir=${prefix}/lib
 includedir=${prefix}/include
 epoxy_has_egl=0
 epoxy_has_glx=0
 Name: epoxy
-Description: stub for android venus build
+Description: headers-only for android cross build (no GL link)
 Version: 1.5.10
 Libs:
 Cflags: -I${includedir}
 PC
-cat > "$WORK/prefix/include/epoxy/gl.h" <<'H'
-#ifndef EPOXY_GL_H
-#define EPOXY_GL_H
-#include <stdint.h>
-#include <stddef.h>
-typedef unsigned int GLenum;
-typedef unsigned int GLuint;
-typedef int GLint;
-typedef int GLsizei;
-typedef unsigned char GLboolean;
-typedef signed char GLbyte;
-typedef short GLshort;
-typedef unsigned char GLubyte;
-typedef unsigned short GLushort;
-typedef unsigned long GLulong;
-typedef float GLfloat;
-typedef float GLclampf;
-typedef double GLdouble;
-typedef double GLclampd;
-typedef void GLvoid;
-typedef char GLchar;
-typedef int64_t GLint64;
-typedef uint64_t GLuint64;
-typedef struct __GLsync *GLsync;
-typedef intptr_t GLintptr;
-typedef ptrdiff_t GLsizeiptr;
-#define GL_FALSE 0
-#define GL_TRUE 1
-#endif
-H
-cat > "$WORK/prefix/include/epoxy/egl.h" <<'H'
-#ifndef EPOXY_EGL_H
-#define EPOXY_EGL_H
-#include <stdint.h>
-typedef void *EGLDisplay;
-typedef void *EGLContext;
-typedef void *EGLSurface;
-typedef void *EGLConfig;
-#define EGL_NO_CONTEXT ((EGLContext)0)
-#define EGL_NO_DISPLAY ((EGLDisplay)0)
-#define EGL_NO_SURFACE ((EGLSurface)0)
-#endif
-H
 
 echo "== build libdrm =="
 meson setup "$WORK/drm/build" "$WORK/drm" \
@@ -168,12 +125,9 @@ if [ -z "$SRV" ]; then
   SRV=$(find "$WORK/virglrenderer/build" -type f -name 'virgl_render_server*' | head -1 || true)
 fi
 if [ -z "$SRV" ] || [ ! -f "$SRV" ]; then
-  echo "VIRGL_BUILD_BLOCKED=android_ndk_vrend_gl_coupling; building explicit stub (NOT venus)" >&2
-  "$CC_BIN" -O2 -Wall -Wextra -o "$OUT/virgl_render_server" "$PWD/guest/v1-venus/v1_host_stub.c"
-  file "$OUT/virgl_render_server"
-  sha256sum "$OUT/virgl_render_server" | tee "$OUT/SHA256SUMS"
-  echo "V1_VIRGL_SERVER=STUB_NOT_VENUS"
-  exit 0
+  echo "MISSING virgl_render_server (real build required; stub forbidden)" >&2
+  find "$WORK/virglrenderer/build" -maxdepth 3 -type f | head -60 || true
+  exit 1
 fi
 cp "$SRV" "$OUT/virgl_render_server"
 chmod 755 "$OUT/virgl_render_server"

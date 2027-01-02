@@ -270,7 +270,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pkg-config python3-pip python3-mako python3-yaml
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config python3-pip python3-mako python3-yaml libepoxy-dev
           python3 -m pip install --user --upgrade 'meson>=1.4.0'
           export PATH="$HOME/.local/bin:$PATH"
           meson --version
@@ -401,6 +401,11 @@ jobs:
           ! grep -Fq 'new File(dir, "virgl_render_server")' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "FORBIDDEN_FILESDIR_V1_SERVER"; exit 1; }
           # No X11 in V1 wiring/assets (provenance text may mention "No X11" as constraint)
           ! grep -RInE 'X11|xorg|libX11|Aurora' app/src/main/assets/v1-venus patches/venus/hostlink_client.h scripts/build-v1-virglrenderer-android.sh scripts/build-v1-mesa-venus-guest.sh app/src/main/java/dev/ruraam/apkarchy/UmlService.java | grep -vi 'no x11\|aucun x11' || { echo "X11_REFERENCE_FOUND"; exit 1; }
+          # Reject stub server: must be real virglrenderer Venus.
+          unzip -p "$APK" lib/arm64-v8a/libvirgl_render_server.so > /tmp/v1srv.so
+          ! strings /tmp/v1srv.so | grep -Fq 'V1_HOST_STUB' || { echo "FORBIDDEN_STUB_SERVER"; exit 1; }
+          ! strings /tmp/v1srv.so | grep -Fq 'STUB_NOT_VENUS' || { echo "FORBIDDEN_STUB_SERVER"; exit 1; }
+          strings /tmp/v1srv.so | grep -Eq 'virgl|venus|vkr|render_server' || { echo "MISSING_VENUS_SERVER_MARKERS"; exit 1; }
           echo "V1_VENUS_GUARD=PASS"
 
       - name: Verify APK contains required startup/maintenance debai-wl assets
