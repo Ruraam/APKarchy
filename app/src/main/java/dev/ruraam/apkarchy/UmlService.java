@@ -696,6 +696,88 @@ public final class UmlService extends Service {
                 || UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant);
     }
 
+    private File v0HostlinkDir() {
+        return new File(new File(getFilesDir(), "uml-runtime"), "v0-hostlink");
+    }
+
+    private void stageV0HostlinkAssets(File hostfsDir, File log) {
+        File dir = v0HostlinkDir();
+        if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Cannot create V0 hostlink dir: " + dir);
+        // Clean stale sockets/files but keep dir.
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                if (!c.delete()) appendLogLine(log, "APKARCHY_V0_CLEANUP_WARN=" + c.getName());
+            }
+        }
+        // Stage host+guest test binaries outside rootfs (app runtime dir) and guest binary into hostfs.
+        copyAssetToFile("v0-hostlink/hostlink_v0_host_test", new File(dir, "hostlink_v0_host_test"), log);
+        copyAssetToFile("v0-hostlink/hostlink_v0_guest_test", new File(dir, "hostlink_v0_guest_test"), log);
+        copyAssetToFile("v0-hostlink/hostlink_v0_test.c", new File(dir, "hostlink_v0_test.c"), log);
+        copyAssetToFile("v0-hostlink/hostlink_v0_host.c", new File(dir, "hostlink_v0_host.c"), log);
+        // Guest binary staged into hostfs (mounted in guest) - outside rootfs image.
+        File guestBin = new File(hostfsDir, "hostlink_v0_guest_test");
+        copyAssetToFile("v0-hostlink/hostlink_v0_guest_test", guestBin, log);
+        makeExecutable(guestBin);
+        makeExecutable(new File(dir, "hostlink_v0_host_test"));
+        appendLogLine(log, "APKARCHY_V0_HOSTLINK_STAGED=1 dir=" + dir.getAbsolutePath()
+                + " guest_bin=" + guestBin.getAbsolutePath());
+    }
+
+    private void copyAssetToFile(String assetName, File out, File log) {
+        try (java.io.InputStream in = getAssets().open(assetName);
+             java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) >= 0) os.write(buf, 0, n);
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_V0_ASSET_STAGE_FAILED asset=" + assetName + " err=" + e);
+            throw new IllegalStateException("Missing V0 asset: " + assetName, e);
+        }
+    }
+
+    private void makeExecutable(File f) {
+        if (!f.setExecutable(true, false)) {
+            // best effort; will fail clearly when exec'd
+        }
+    }
+
+    private Process v0HostTestProcess;
+    private void startV0HostTestServer(File log) {
+        stopV0HostTestServer(log);
+        File dir = v0HostlinkDir();
+        File bin = new File(dir, "hostlink_v0_host_test");
+        if (!bin.canExecute()) makeExecutable(bin);
+        try {
+            ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath(), dir.getAbsolutePath(), "v0-hostlink-test");
+            pb.redirectErrorStream(true);
+            pb.directory(dir);
+            v0HostTestProcess = pb.start();
+            appendLogLine(log, "APKARCHY_V0_HOST_TEST_STARTED pid=" + v0HostTestProcess.hashCode()
+                    + " socket=" + new File(dir, "v0-hostlink-test").getAbsolutePath());
+            final Process p = v0HostTestProcess;
+            worker.execute(() -> {
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) appendLogLine(log, "APKARCHY_V0_HOST_TEST " + line);
+                } catch (Exception ignored) {}
+                try { int rc = p.waitFor(); appendLogLine(log, "APKARCHY_V0_HOST_TEST_EXIT rc=" + rc); }
+                catch (Exception ignored) {}
+            });
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_V0_HOST_TEST_START_FAILED err=" + e);
+        }
+    }
+
+    private void stopV0HostTestServer(File log) {
+        Process p = v0HostTestProcess;
+        v0HostTestProcess = null;
+        if (p != null) {
+            p.destroy();
+            appendLogLine(log, "APKARCHY_V0_HOST_TEST_STOPPED");
+        }
+    }
+
     private void requestStop(int startId) {
         stopRequested = true;
         stopRequestedAtMs = SystemClock.elapsedRealtime();
@@ -834,19 +916,30 @@ public final class UmlService extends Service {
             int memoryMib = UmlKernelCommand.DEFAULT_MEMORY_MIB; // 2 GiB for compositor first-frame headroom.
             int cpus = UmlKernelCommand.DEFAULT_CPUS;
             boolean seccompRequested = true;
+            String v0HostlinkDir = UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant)
+                    ? v0HostlinkDir().getAbsolutePath() : null;
+            if (v0HostlinkDir != null) {
+                File d = new File(v0HostlinkDir);
+                if (!d.exists() && !d.mkdirs()) throw new IllegalStateException("Cannot create V0 hostlink dir");
+            }
             UmlKernelCommand.Result command = UmlKernelCommand.create(new UmlKernelCommand.Config(
                     nativeDir, runtime, guest, memoryMib, cpus, seccompRequested, "/init", log,
-                    kernelVariant, vhostSocket));
+                    kernelVariant, vhostSocket, java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                    v0HostlinkDir));
 
             // UmlKernelCommand.create() deliberately requires an empty hostfs. Stage
             // optional tools only after that contract has been checked, but before UML starts.
-            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant) || UmlKernelCommand.KERNEL_M1.equals(kernelVariant)) {
+            if (UmlKernelCommand.KERNEL_K5.equals(kernelVariant) || UmlKernelCommand.KERNEL_M1.equals(kernelVariant) || UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant)) {
                 stageWaylandProbe(command.hostfsDir, log);
                 stageHyprlandFirstFrame(command.hostfsDir, log);
                 stageP4ProbeSupport(command.hostfsDir, log);
                 if (UmlKernelCommand.KERNEL_M1.equals(kernelVariant)) {
                     appendLogLine(log, "APKARCHY_M1_FRAME_RUNTIME_STAGED=1 hostfs=" + command.hostfsDir.getAbsolutePath()
                             + " note=see_APKARCHY_HYPRLAND_SOFTWARE_SUPPORT_STAGED_for_missing_assets");
+                }
+                if (UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant)) {
+                    stageV0HostlinkAssets(command.hostfsDir, log);
+                    startV0HostTestServer(log);
                 }
             }
 
@@ -864,6 +957,11 @@ public final class UmlService extends Service {
             prelude.append("APKARCHY_MODE_REQUESTED=").append(command.requestedMode).append('\n');
             prelude.append("APKARCHY_KERNEL_VARIANT=").append(kernelVariant).append('\n');
             prelude.append("APKARCHY_DEBAI_BACKEND=").append(isDebaiVariant(kernelVariant)).append('\n');
+            if (UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant)) {
+                prelude.append("APKARCHY_V0_HOSTLINK_DIR=").append(v0HostlinkDir().getAbsolutePath()).append('\n');
+                prelude.append("APKARCHY_V0_HOSTLINK_SOCKET=").append(new File(v0HostlinkDir(),"v0-hostlink-test").getAbsolutePath()).append('\n');
+                prelude.append("APKARCHY_V0_MODE=experimental_disabled_by_default_explicit_only\n");
+            }
             boolean tmpIsTmpfs = isTmpfs(command.tmpDir);
             prelude.append("APKARCHY_TMPDIR=").append(command.tmpDir.getAbsolutePath()).append('\n');
             prelude.append("APKARCHY_TMPDIR_IS_TMPFS=").append(tmpIsTmpfs).append('\n');
@@ -1696,6 +1794,7 @@ public final class UmlService extends Service {
         DebaiVhostBackend backend = debaiBackend;
         debaiBackend = null;
         if (backend != null) backend.stop();
+        stopV0HostTestServer(logFile());
     }
 
     private static long mirrorDebaiAgentLog(File source, File destination, long offset) {

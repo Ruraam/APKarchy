@@ -20,6 +20,7 @@ final class UmlKernelCommand {
     static final int DEFAULT_CPUS = 4;
     static final String KERNEL_K5 = "K5";
     static final String KERNEL_M1 = "M1-PHYSMEM";
+    static final String KERNEL_V0_HOSTLINK = "V0-HOSTLINK";
     static final String DEBAI_WL_VIRTIO_ID = "3736735745";
 
     static final class Config {
@@ -35,25 +36,34 @@ final class UmlKernelCommand {
         final String vhostUserSocket;
         final List<String> initArgs;
         final List<String> extraKernelArgs;
+        final String hostlinkDir; // V0 spike only; null for K5/M1
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket) {
             this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
                     logFile, kernelVariant, vhostUserSocket, Collections.emptyList(),
-                    Collections.emptyList());
+                    Collections.emptyList(), null);
         }
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket, List<String> initArgs) {
             this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
-                    logFile, kernelVariant, vhostUserSocket, initArgs, Collections.emptyList());
+                    logFile, kernelVariant, vhostUserSocket, initArgs, Collections.emptyList(), null);
         }
 
         Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
                boolean seccomp, String init, File logFile, String kernelVariant,
                String vhostUserSocket, List<String> initArgs, List<String> extraKernelArgs) {
+            this(nativeDir, runtimeDir, rootfs, memoryMib, cpus, seccomp, init,
+                    logFile, kernelVariant, vhostUserSocket, initArgs, extraKernelArgs, null);
+        }
+
+        Config(File nativeDir, File runtimeDir, File rootfs, int memoryMib, int cpus,
+               boolean seccomp, String init, File logFile, String kernelVariant,
+               String vhostUserSocket, List<String> initArgs, List<String> extraKernelArgs,
+               String hostlinkDir) {
             this.nativeDir = nativeDir;
             this.runtimeDir = runtimeDir;
             this.rootfs = rootfs;
@@ -66,6 +76,7 @@ final class UmlKernelCommand {
             this.vhostUserSocket = vhostUserSocket;
             this.initArgs = immutableArgs(initArgs, "guest init");
             this.extraKernelArgs = immutableArgs(extraKernelArgs, "kernel");
+            this.hostlinkDir = hostlinkDir;
         }
 
         private static List<String> immutableArgs(List<String> args, String kind) {
@@ -160,10 +171,17 @@ final class UmlKernelCommand {
         command.add("con1=fd:0,fd:1");
         // Console 1 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
-        if ((KERNEL_K5.equals(config.kernelVariant) || KERNEL_M1.equals(config.kernelVariant)) && config.vhostUserSocket != null) {
+        if ((KERNEL_K5.equals(config.kernelVariant) || KERNEL_M1.equals(config.kernelVariant) || KERNEL_V0_HOSTLINK.equals(config.kernelVariant)) && config.vhostUserSocket != null) {
             // The DebAI agent control path is a dedicated VirtIO protocol, not a UML console.
             // A null socket intentionally boots K5 without the optional device (offline maintenance).
             command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);
+        }
+        if (KERNEL_V0_HOSTLINK.equals(config.kernelVariant) && config.hostlinkDir != null) {
+            if (!new File(config.hostlinkDir).isAbsolute() || config.hostlinkDir.indexOf('\n') >= 0
+                    || config.hostlinkDir.indexOf(' ') >= 0) {
+                throw new IllegalArgumentException("V0 hostlink dir must be absolute and contain no whitespace");
+            }
+            command.add("hostlink=" + config.hostlinkDir);
         }
         if (config.cpus > 1) {
             command.add("ncpus=" + config.cpus);

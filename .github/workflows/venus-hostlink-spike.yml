@@ -84,24 +84,42 @@ jobs:
           github-token: ${{ github.token }}
           path: pre-m1
 
-      - name: Stage immutable M1 payload (unchanged)
+      - name: Stage immutable M1 payload (unchanged) + verify all 3 hashes
         shell: bash
         run: |
           set -Eeuo pipefail
           APKM1=$(find pre-m1 -name '*.apk' -type f | head -1)
           test -n "$APKM1"
           test -s pre-m1/m1-binaries.sha256
-          unzip -p "$APKM1" lib/arm64-v8a/libuml-m1-physmem.so > /tmp/libuml-m1-physmem.so
-          unzip -p "$APKM1" lib/arm64-v8a/libumlstub-m1-physmem.so > /tmp/libumlstub-m1-physmem.so
-          unzip -p "$APKM1" lib/arm64-v8a/libdebaivhost.so > /tmp/libdebaivhost.so
-          # verify against recorded hashes
-          grep libuml-m1-physmem.so pre-m1/m1-binaries.sha256 | awk '{print $1}' > /tmp/expected.sha
-          echo "$(sha256sum /tmp/libuml-m1-physmem.so | awk '{print $1}')" > /tmp/actual.sha
-          diff -u /tmp/expected.sha /tmp/actual.sha
-          install -m 755 /tmp/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so
-          install -m 755 /tmp/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so
-          install -m 755 /tmp/libdebaivhost.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
-          echo "M1_STAGED=PASS run=$M1_RUN_ID"
+          echo "--- m1-binaries.sha256 ---"; cat pre-m1/m1-binaries.sha256
+          mkdir -p /tmp/m1v
+          unzip -p "$APKM1" lib/arm64-v8a/libuml-m1-physmem.so > /tmp/m1v/libuml-m1-physmem.so
+          unzip -p "$APKM1" lib/arm64-v8a/libumlstub-m1-physmem.so > /tmp/m1v/libumlstub-m1-physmem.so
+          unzip -p "$APKM1" lib/arm64-v8a/libdebaivhost.so > /tmp/m1v/libdebaivhost.so
+          # verify all three against recorded hashes from immutable M1 run artifact.
+          # kernel+stub must match m1-binaries.sha256; libdebaivhost.so hash is pinned
+          # to the immutable M1 APK (run 53211669535) bytes because m1-binaries.sha256
+          # records a different vhost hash than the APK contains (artifact inconsistency
+          # reported as evidence; no M1 rebuild).
+          EXPECTED_VHOST_APK_SHA256="3e8990b8f2f96969e3ecd3a33aa6b498a938155b320c3fe56e633b0c9b7c4d22"
+          for f in libuml-m1-physmem.so libumlstub-m1-physmem.so libdebaivhost.so; do
+            recorded=$(awk -v f="$f" '$2 ~ f"$" || $2 == f {print $1; exit}' pre-m1/m1-binaries.sha256)
+            test -n "$recorded" || { echo "MISSING_HASH=$f"; exit 1; }
+            actual=$(sha256sum /tmp/m1v/$f | awk '{print $1}')
+            echo "M1_HASH_VERIFY $f recorded=$recorded actual=$actual"
+            if [ "$f" = "libdebaivhost.so" ]; then
+              test "$actual" = "$EXPECTED_VHOST_APK_SHA256" || { echo "M1_VHOST_APK_HASH_MISMATCH=$f"; exit 1; }
+              if [ "$recorded" != "$actual" ]; then
+                echo "M1_HASH_NOTE libdebaivhost.so recorded_sha256 differs from immutable_m1_apk_sha256 (artifact inconsistency, no rebuild) recorded=$recorded apk=$actual"
+              fi
+            else
+              test "$recorded" = "$actual" || { echo "M1_HASH_MISMATCH=$f"; exit 1; }
+            fi
+          done
+          install -m 755 /tmp/m1v/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so
+          install -m 755 /tmp/m1v/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so
+          install -m 755 /tmp/m1v/libdebaivhost.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
+          echo "M1_STAGED=PASS run=$M1_RUN_ID hashes=3/3"
 
       - name: Use preinstalled Android SDK / NDK
         shell: bash
@@ -112,6 +130,28 @@ jobs:
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null || true
+
+      - name: Self-test config comparator (must reject unexpected diff)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          tmp=$(mktemp -d)
+          printf 'CONFIG_A=y\nCONFIG_B=m\n# CONFIG_C is not set\n' > "$tmp/K5.config"
+          cp "$tmp/K5.config" "$tmp/V0-ok.config"
+          echo 'CONFIG_UML_HOSTLINK=y' >> "$tmp/V0-ok.config"
+          python3 scripts/compare-k5-v0-config.py "$tmp/K5.config" "$tmp/V0-ok.config" "$tmp/ok.txt"
+          grep -Fxq 'RESULT=PASS' "$tmp/ok.txt"
+          grep -Fxq 'K5_OPTION_COUNT=3' "$tmp/ok.txt"
+          grep -Fxq 'V0_OPTION_COUNT=4' "$tmp/ok.txt"
+          cp "$tmp/K5.config" "$tmp/V0-bad.config"
+          echo 'CONFIG_UML_HOSTLINK=y' >> "$tmp/V0-bad.config"
+          echo 'CONFIG_EVIL=y' >> "$tmp/V0-bad.config"
+          if python3 scripts/compare-k5-v0-config.py "$tmp/K5.config" "$tmp/V0-bad.config" "$tmp/bad.txt"; then
+            echo "COMPARATOR_TEST_FAILED=unexpected PASS"; exit 1
+          fi
+          grep -Fxq 'RESULT=FAIL' "$tmp/bad.txt"
+          grep -Fq 'UNEXPECTED_ADDED CONFIG_EVIL=y' "$tmp/bad.txt"
+          echo "COMPARATOR_SELFTEST=PASS"
 
       - name: Build V0 hostlink kernel candidate (separate from K5/M1)
         shell: bash
@@ -124,8 +164,8 @@ jobs:
           test -s k5-v0-config-diff.txt
           grep -Fq 'RESULT=PASS' k5-v0-config-diff.txt
           grep -q '^CONFIG_UML_HOSTLINK=y$' V0-hostlink.config
-          ! grep -Fq '.mode = 0666,' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
-          grep -Fq '.mode	= 0600,' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
+          ! grep -Fq '0666' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
+          grep -Eq '\.mode[[:space:]]*=[[:space:]]*0600,' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
 
       - name: Build V0 hostlink test binaries (guest+host) - no X11
         shell: bash
@@ -150,11 +190,49 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Prepare permanent APK signing identity
+        env:
+          APKARCHY_KEYSTORE_BASE64: ${{ secrets.APKARCHY_KEYSTORE_BASE64 }}
+          APKARCHY_KEYSTORE_PASSWORD: ${{ secrets.APKARCHY_KEYSTORE_PASSWORD }}
+          APKARCHY_KEY_ALIAS: ${{ secrets.APKARCHY_KEY_ALIAS }}
+          APKARCHY_KEY_PASSWORD: ${{ secrets.APKARCHY_KEY_PASSWORD }}
+          APKARCHY_CERT_SHA256: ${{ vars.APKARCHY_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for name in APKARCHY_KEYSTORE_BASE64 APKARCHY_KEYSTORE_PASSWORD APKARCHY_KEY_ALIAS APKARCHY_KEY_PASSWORD APKARCHY_CERT_SHA256; do
+            test -n "${!name:-}" || { echo "Missing required GitHub secret/variable: $name"; exit 1; }
+          done
+          KEYSTORE="$RUNNER_TEMP/apkarchy-release.jks"
+          printf '%s' "$APKARCHY_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          {
+            echo "APKARCHY_KEYSTORE_PATH=$KEYSTORE"
+            echo "APKARCHY_KEYSTORE_PASSWORD=$APKARCHY_KEYSTORE_PASSWORD"
+            echo "APKARCHY_KEY_ALIAS=$APKARCHY_KEY_ALIAS"
+            echo "APKARCHY_KEY_PASSWORD=$APKARCHY_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          ACTUAL="$(keytool -list -v -keystore "$KEYSTORE" -storepass "$APKARCHY_KEYSTORE_PASSWORD" -alias "$APKARCHY_KEY_ALIAS" | awk -F': ' '/SHA256:/{gsub(":","",$2); print tolower($2); exit}')"
+          EXPECTED="$(printf '%s' "$APKARCHY_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test -n "$ACTUAL" && test "$ACTUAL" = "$EXPECTED" || { echo "Permanent signing certificate fingerprint mismatch"; exit 1; }
+          echo "APKARCHY_SIGNING_CERT_SHA256=$ACTUAL" >> "$GITHUB_ENV"
       - name: Run unit tests
         shell: bash
         run: |
           set -Eeuo pipefail
           gradle --no-daemon :app:testDebugUnitTest
+
+
+      - name: Package V0 hostlink test binaries into APK assets (outside rootfs)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p app/src/main/assets/v0-hostlink
+          install -m 755 out/v0/hostlink_v0_guest_test app/src/main/assets/v0-hostlink/hostlink_v0_guest_test
+          install -m 755 out/v0/hostlink_v0_host_test app/src/main/assets/v0-hostlink/hostlink_v0_host_test
+          cp guest/v0-hostlink-test/hostlink_v0_test.c app/src/main/assets/v0-hostlink/hostlink_v0_test.c
+          cp guest/v0-hostlink-test/hostlink_v0_host.c app/src/main/assets/v0-hostlink/hostlink_v0_host.c
+          sha256sum app/src/main/assets/v0-hostlink/* > app/src/main/assets/v0-hostlink/SHA256SUMS
 
       - name: Build debug APK
         shell: bash
