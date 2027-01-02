@@ -710,8 +710,8 @@ public final class UmlService extends Service {
                 if (!c.delete()) appendLogLine(log, "APKARCHY_V0_CLEANUP_WARN=" + c.getName());
             }
         }
-        // Stage host+guest test binaries outside rootfs (app runtime dir) and guest binary into hostfs.
-        copyAssetToFile("v0-hostlink/hostlink_v0_host_test", new File(dir, "hostlink_v0_host_test"), log);
+        // Stage guest test binary + sources outside rootfs (hostfs/app runtime dir).
+        // Host server is executed from nativeLibraryDir (jniLib), never from filesDir (W^X).
         copyAssetToFile("v0-hostlink/hostlink_v0_guest_test", new File(dir, "hostlink_v0_guest_test"), log);
         copyAssetToFile("v0-hostlink/hostlink_v0_test.c", new File(dir, "hostlink_v0_test.c"), log);
         copyAssetToFile("v0-hostlink/hostlink_v0_host.c", new File(dir, "hostlink_v0_host.c"), log);
@@ -719,9 +719,8 @@ public final class UmlService extends Service {
         File guestBin = new File(hostfsDir, "hostlink_v0_guest_test");
         copyAssetToFile("v0-hostlink/hostlink_v0_guest_test", guestBin, log);
         makeExecutable(guestBin);
-        makeExecutable(new File(dir, "hostlink_v0_host_test"));
         appendLogLine(log, "APKARCHY_V0_HOSTLINK_STAGED=1 dir=" + dir.getAbsolutePath()
-                + " guest_bin=" + guestBin.getAbsolutePath());
+                + " guest_bin=" + guestBin.getAbsolutePath() + " host_server=nativeLibraryDir/libv0hostlink_server.so");
     }
 
     private void copyAssetToFile(String assetName, File out, File log) {
@@ -746,14 +745,19 @@ public final class UmlService extends Service {
     private void startV0HostTestServer(File log) {
         stopV0HostTestServer(log);
         File dir = v0HostlinkDir();
-        File bin = new File(dir, "hostlink_v0_host_test");
-        if (!bin.canExecute()) makeExecutable(bin);
+        // Execute from nativeLibraryDir (APK jniLib) - never from filesDir (Android W^X blocks exec).
+        File bin = new File(getApplicationInfo().nativeLibraryDir, "libv0hostlink_server.so");
+        if (!bin.canExecute()) {
+            appendLogLine(log, "APKARCHY_V0_HOST_TEST_START_FAILED err=missing_or_not_executable path=" + bin.getAbsolutePath());
+            return;
+        }
         try {
             ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath(), dir.getAbsolutePath(), "v0-hostlink-test");
             pb.redirectErrorStream(true);
             pb.directory(dir);
             v0HostTestProcess = pb.start();
             appendLogLine(log, "APKARCHY_V0_HOST_TEST_STARTED pid=" + v0HostTestProcess.hashCode()
+                    + " bin=" + bin.getAbsolutePath()
                     + " socket=" + new File(dir, "v0-hostlink-test").getAbsolutePath());
             final Process p = v0HostTestProcess;
             worker.execute(() -> {

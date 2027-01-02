@@ -268,22 +268,38 @@ jobs:
           gradle --no-daemon :app:testDebugUnitTest
 
 
-      - name: Package V0 hostlink test binaries into APK assets (outside rootfs)
+      - name: Package V0 hostlink test binaries (guest=asset, host=jniLib exec-safe)
         shell: bash
         run: |
           set -Eeuo pipefail
-          mkdir -p app/src/main/assets/v0-hostlink
+          mkdir -p app/src/main/assets/v0-hostlink app/src/main/jniLibs/arm64-v8a
+          # Guest test binary: staged into hostfs (executed inside guest Linux), NOT by Android.
           install -m 755 out/v0/hostlink_v0_guest_test app/src/main/assets/v0-hostlink/hostlink_v0_guest_test
-          install -m 755 out/v0/hostlink_v0_host_test app/src/main/assets/v0-hostlink/hostlink_v0_host_test
+          # Host test server: packaged as jniLib so it executes from nativeLibraryDir (not filesDir/W^X).
+          install -m 755 out/v0/hostlink_v0_host_test app/src/main/jniLibs/arm64-v8a/libv0hostlink_server.so
           cp guest/v0-hostlink-test/hostlink_v0_test.c app/src/main/assets/v0-hostlink/hostlink_v0_test.c
           cp guest/v0-hostlink-test/hostlink_v0_host.c app/src/main/assets/v0-hostlink/hostlink_v0_host.c
-          sha256sum app/src/main/assets/v0-hostlink/* > app/src/main/assets/v0-hostlink/SHA256SUMS
+          sha256sum app/src/main/assets/v0-hostlink/* out/v0/hostlink_v0_host_test > app/src/main/assets/v0-hostlink/SHA256SUMS
 
       - name: Build debug APK
         shell: bash
         run: |
           set -Eeuo pipefail
           gradle --no-daemon :app:assembleDebug
+
+      - name: Verify V0 host server is packaged as executable jniLib (no filesDir exec)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -Z1 "$APK" | grep -Fxq "lib/arm64-v8a/libv0hostlink_server.so" || { echo "MISSING_APK_JNILIB=libv0hostlink_server.so"; exit 1; }
+          echo "APK_JNILIB_PRESENT=lib/arm64-v8a/libv0hostlink_server.so"
+          # Guard: V0 host server must execute from nativeLibraryDir, never from filesDir.
+          grep -Fq 'new File(getApplicationInfo().nativeLibraryDir, "libv0hostlink_server.so")' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "MISSING_NATIVE_LIB_SERVER_REF"; exit 1; }
+          ! grep -Fq 'v0-hostlink/hostlink_v0_host_test' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "FORBIDDEN_FILESDIR_HOST_TEST_REFERENCE"; exit 1; }
+          ! grep -Fq 'new File(dir, "hostlink_v0_host_test")' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "FORBIDDEN_FILESDIR_HOST_TEST_PATH"; exit 1; }
+          echo "V0_HOST_SERVER_EXEC_GUARD=PASS"
 
       - name: Verify APK contains required startup/maintenance debai-wl assets
         shell: bash

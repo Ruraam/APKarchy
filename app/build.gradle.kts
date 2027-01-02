@@ -18,7 +18,7 @@ android {
         applicationId = "dev.ruraam.apkarchy"
         minSdk = 29
         targetSdk = 35
-        versionCode = 28
+        versionCode = 29
         versionName = "0.1.11"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "GUEST_RELEASE_TAG", "\"$guestReleaseTag\"")
