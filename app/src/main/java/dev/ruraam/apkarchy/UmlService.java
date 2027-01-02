@@ -679,15 +679,19 @@ public final class UmlService extends Service {
         }
         stopRequested = false;
         String requestedKernelVariant = intent == null ? null : intent.getStringExtra(EXTRA_KERNEL_VARIANT);
-        final String kernelVariant = UmlKernelCommand.KERNEL_M1.equals(requestedKernelVariant)
-                ? UmlKernelCommand.KERNEL_M1
-                : (UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(requestedKernelVariant)
-                        ? UmlKernelCommand.KERNEL_V0_HOSTLINK : UmlKernelCommand.KERNEL_K5);
+        final String kernelVariant = resolveKernelVariant(requestedKernelVariant);
         startForegroundCompat();
         setState("starting");
         guestStartPending = true;
         worker.execute(() -> startGuest(startId, kernelVariant));
         return START_NOT_STICKY;
+    }
+
+    static String resolveKernelVariant(String requestedKernelVariant) {
+        if (UmlKernelCommand.KERNEL_M1.equals(requestedKernelVariant)) return UmlKernelCommand.KERNEL_M1;
+        if (UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(requestedKernelVariant)) return UmlKernelCommand.KERNEL_V0_HOSTLINK;
+        if (UmlKernelCommand.KERNEL_V1_VENUS.equals(requestedKernelVariant)) return UmlKernelCommand.KERNEL_V1_VENUS;
+        return UmlKernelCommand.KERNEL_K5;
     }
 
     private static boolean isDebaiVariant(String kernelVariant) {
