@@ -84,6 +84,51 @@ jobs:
           github-token: ${{ github.token }}
           path: pre-m1
 
+      - name: Download qualified SHM runtime/frame assets (immutable run 52586455891)
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-shm-runtime
+          run-id: 52586455891
+          github-token: ${{ github.token }}
+          path: pre-m1-shm-runtime
+
+      - name: Stage debai-wl assets from immutable K5 APK (no build-guest)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK293=pre-memfd-k5/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK293"
+          mkdir -p app/src/main/assets/debai-wl
+          # Preserve local launcher if present.
+          if [ -f app/src/main/assets/debai-wl/hyprland-first-frame.sh ]; then
+            cp app/src/main/assets/debai-wl/hyprland-first-frame.sh /tmp/hyprland-first-frame.sh.keep
+          fi
+          unzip -o -j "$APK293" 'assets/debai-wl/*' -d app/src/main/assets/debai-wl/
+          if [ -f /tmp/hyprland-first-frame.sh.keep ]; then
+            cp /tmp/hyprland-first-frame.sh.keep app/src/main/assets/debai-wl/hyprland-first-frame.sh
+          fi
+
+          # Qualified frame/runtime assets from immutable CI run 52586455891 (same provenance as M1).
+          SHM=pre-m1-shm-runtime
+          test -s "$SHM/SHA256SUMS"
+          (cd "$SHM" && sha256sum -c SHA256SUMS)
+          (cd "$SHM" && sha256sum -c apkarchy-wayland-frame-streamer.sha256)
+          (cd "$SHM" && sha256sum -c apkarchy-fps-damage-generator.sha256)
+          grep -Fxq "runtime_release_tag=shm-runtime-aq-886f6322-hy-df8952b-r5" "$SHM/shm-runtime.manifest"
+          grep -Fxq "aquamarine_commit=886f6322db9b3f02f15e4e790ddc7616221dc5cc" "$SHM/shm-runtime.manifest"
+          grep -Fxq "hyprland_commit=df8952b1a3b0cc96ec5ce35aff8530b7e823eea2" "$SHM/shm-runtime.manifest"
+          install -m 0755 "$SHM/apkarchy-wayland-frame-streamer" app/src/main/assets/debai-wl/apkarchy-wayland-frame-streamer
+          install -m 0755 "$SHM/apkarchy-fps-damage-generator" app/src/main/assets/debai-wl/apkarchy-fps-damage-generator
+          install -m 0644 "$SHM/apkarchy-shm-runtime.tar.gz" app/src/main/assets/debai-wl/apkarchy-shm-runtime.tgz
+          install -m 0644 "$SHM/shm-runtime.manifest" app/src/main/assets/debai-wl/shm-runtime.manifest
+
+          # Hard startup-required assets (UmlService.startGuest / debai variants).
+          for req in wayland-probe p4-probe-watch.sh apkarchy-p4-probe-watch.service hyprland-first-frame.sh apkarchy-wayland-frame-streamer apkarchy-fps-damage-generator apkarchy-shm-runtime.tgz shm-runtime.manifest; do
+            test -s "app/src/main/assets/debai-wl/$req" || { echo "MISSING required debai-wl asset: $req" >&2; exit 1; }
+          done
+          echo "DEBAI_WL_ASSETS_STAGED=1"
+          ls -la app/src/main/assets/debai-wl/
+
       - name: Stage immutable M1 payload (unchanged) + verify all 3 hashes
         shell: bash
         run: |
@@ -239,6 +284,37 @@ jobs:
         run: |
           set -Eeuo pipefail
           gradle --no-daemon :app:assembleDebug
+
+      - name: Verify APK contains required startup/maintenance debai-wl assets
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          # Hard startup (UmlService.startGuest / debai variants): wayland-probe, p4-probe-watch.sh, apkarchy-p4-probe-watch.service
+          # Hyprland frame staging (stageHyprlandFirstFrame): hyprland-first-frame.sh, apkarchy-wayland-frame-streamer, apkarchy-fps-damage-generator, apkarchy-shm-runtime.tgz, shm-runtime.manifest
+          # Agent maintenance (AgentDeploymentManifest): agent.manifest, debai-wl-agent
+          # Present in rollback/K5 and kept for parity: g2-keymap.xkb, wayland-image-forwarder
+          REQUIRED=(
+            assets/debai-wl/wayland-probe
+            assets/debai-wl/p4-probe-watch.sh
+            assets/debai-wl/apkarchy-p4-probe-watch.service
+            assets/debai-wl/hyprland-first-frame.sh
+            assets/debai-wl/apkarchy-wayland-frame-streamer
+            assets/debai-wl/apkarchy-fps-damage-generator
+            assets/debai-wl/apkarchy-shm-runtime.tgz
+            assets/debai-wl/shm-runtime.manifest
+            assets/debai-wl/agent.manifest
+            assets/debai-wl/debai-wl-agent
+            assets/debai-wl/g2-keymap.xkb
+            assets/debai-wl/wayland-image-forwarder
+          )
+          entries=$(unzip -Z1 "$APK")
+          for req in "${REQUIRED[@]}"; do
+            echo "$entries" | grep -Fxq "$req" || { echo "MISSING_REQUIRED_APK_ASSET=$req"; exit 1; }
+            echo "APK_ASSET_PRESENT=$req"
+          done
+          echo "APK_REQUIRED_ASSETS=PASS count=${#REQUIRED[@]}"
 
       - name: Upload V0 artifacts
         uses: actions/upload-artifact@v4
