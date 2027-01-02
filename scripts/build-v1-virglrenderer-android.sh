@@ -51,6 +51,22 @@ EOF
 export PKG_CONFIG_LIBDIR="$WORK/prefix/lib/pkgconfig"
 export PKG_CONFIG_PATH="$WORK/prefix/lib/pkgconfig:$WORK/prefix/lib/aarch64-linux-gnu/pkgconfig"
 
+# Minimal epoxy stub (venus render server does not need GL/EGL; meson requires epoxy dep)
+mkdir -p "$WORK/prefix/lib/pkgconfig" "$WORK/prefix/include/epoxy"
+cat > "$WORK/prefix/lib/pkgconfig/epoxy.pc" <<'PC'
+prefix=/tmp/epoxy-stub
+libdir=${prefix}/lib
+includedir=${prefix}/include
+epoxy_has_egl=0
+epoxy_has_glx=0
+Name: epoxy
+Description: stub for android venus build
+Version: 1.5.10
+Libs:
+Cflags: -I${includedir}
+PC
+touch "$WORK/prefix/include/epoxy/gl.h" "$WORK/prefix/include/epoxy/egl.h"
+
 echo "== build libdrm =="
 meson setup "$WORK/drm/build" "$WORK/drm" \
   --cross-file "$WORK/android-cross.ini" \
@@ -72,12 +88,23 @@ setup_virgl() {
     -Dvenus=true \
     -Dtests=false \
     -Dcheck-gl-errors=false \
-    -Dvideo=false "$@"
+    -Dvideo=false \
+    -Dvulkan-dload=true \
+    -Dplatforms= \
+    "$@"
 }
 rm -rf "$WORK/virglrenderer/build"
 if ! setup_virgl; then
   rm -rf "$WORK/virglrenderer/build"
-  setup_virgl -Ddrm-renderers=
+  meson setup "$WORK/virglrenderer/build" "$WORK/virglrenderer" \
+    --cross-file "$WORK/android-cross.ini" \
+    --prefix "$WORK/prefix-v" \
+    -Ddefault_library=static \
+    -Dvenus=true \
+    -Dtests=false \
+    -Dcheck-gl-errors=false \
+    -Dvideo=false \
+    -Dvulkan-dload=true
 fi
 ninja -C "$WORK/virglrenderer/build"
 ninja -C "$WORK/virglrenderer/build" install || true
