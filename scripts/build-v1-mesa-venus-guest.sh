@@ -26,19 +26,17 @@ echo "== meson setup =="
 if ! meson setup "$WORK/build" "$WORK/mesa" \
   --prefix="$WORK/prefix" \
   -Dbuildtype=release \
-  -Dplatforms=wayland \
+  -Dplatforms= \
   -Dgallium-drivers= \
   -Dvulkan-drivers=virtio \
   -Degl=disabled \
   -Dgbm=disabled \
   -Dglx=disabled \
-  -Dopengl=false \
   -Dgles1=disabled \
   -Dgles2=disabled \
   -Dllvm=disabled \
-  -Dxmlconfig=disabled \
   -Dvalgrind=disabled \
-  -Dtests=false \
+  -Dbuild-tests=false \
   -Dzstd=disabled \
   -Dvideo-codecs= \
   -Dshader-cache=disabled; then
@@ -47,11 +45,12 @@ if ! meson setup "$WORK/build" "$WORK/mesa" \
   meson setup "$WORK/build" "$WORK/mesa" \
     --prefix="$WORK/prefix" \
     -Dbuildtype=release \
+    -Dplatforms= \
     -Dgallium-drivers= \
     -Dvulkan-drivers=virtio \
     -Dglx=disabled \
     -Dllvm=disabled \
-    -Dtests=false
+    -Dbuild-tests=false
 fi
 
 ninja -C "$WORK/build" -j"$(nproc)"
