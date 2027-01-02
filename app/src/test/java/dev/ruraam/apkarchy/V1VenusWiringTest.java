@@ -42,9 +42,12 @@ public class V1VenusWiringTest {
         assertFalse(r.command.toString().contains("libuml-k5.so"));
         // Must include hostlink= arg.
         boolean hasHostlink = false;
+        boolean hasVhost = false;
         for (String a : r.command) {
-            if (a.startsWith("hostlink=") && a.contains("v0-hostlink")) { hasHostlink = true; break; }
+            if (a.startsWith("hostlink=") && a.contains("v0-hostlink")) hasHostlink = true;
+            if (a.startsWith("virtio_uml.device=") && a.contains("vhost.sock")) hasVhost = true;
         }
         assertTrue("missing hostlink= arg: " + r.command, hasHostlink);
+        assertTrue("missing virtio_uml.device arg: " + r.command, hasVhost);
     }
 }

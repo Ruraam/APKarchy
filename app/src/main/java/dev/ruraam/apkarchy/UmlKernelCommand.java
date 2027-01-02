@@ -124,8 +124,9 @@ final class UmlKernelCommand {
 
         boolean isK5 = KERNEL_K5.equals(config.kernelVariant);
         boolean isM1 = KERNEL_M1.equals(config.kernelVariant);
-        boolean isV0 = KERNEL_V0_HOSTLINK.equals(config.kernelVariant);
-        if (!isK5 && !isM1 && !isV0) {
+        boolean isHostlink = KERNEL_V0_HOSTLINK.equals(config.kernelVariant) || KERNEL_V1_VENUS.equals(config.kernelVariant);
+        boolean isV0 = isHostlink;
+        if (!isK5 && !isM1 && !isHostlink) {
             throw new IllegalArgumentException("Unsupported UML kernel variant: " + config.kernelVariant);
         }
         if (isM1 && config.vhostUserSocket == null) {
@@ -172,7 +173,7 @@ final class UmlKernelCommand {
         command.add("con1=fd:0,fd:1");
         // Console 1 uses the Process stdin/stdout pipes. Do not allocate a host PTY.
         command.add("hostfs=" + hostfs.getAbsolutePath());
-        if ((KERNEL_K5.equals(config.kernelVariant) || KERNEL_M1.equals(config.kernelVariant) || KERNEL_V0_HOSTLINK.equals(config.kernelVariant)) && config.vhostUserSocket != null) {
+        if ((KERNEL_K5.equals(config.kernelVariant) || KERNEL_M1.equals(config.kernelVariant) || KERNEL_V0_HOSTLINK.equals(config.kernelVariant) || KERNEL_V1_VENUS.equals(config.kernelVariant)) && config.vhostUserSocket != null) {
             // The DebAI agent control path is a dedicated VirtIO protocol, not a UML console.
             // A null socket intentionally boots K5 without the optional device (offline maintenance).
             command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);
