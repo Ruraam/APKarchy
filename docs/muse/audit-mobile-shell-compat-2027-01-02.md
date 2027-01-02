@@ -56,10 +56,14 @@ Dépendances relevées au code :
 2. **Écart Omarchy 4.0.3 → 4.6.3 moins grave que craint** : le shell amont
    passe de 183 à 322 fichiers, mais `shell/Ui` et `shell/Commons` de 4.6.3
    sont un sur-ensemble de 4.0.3 (seul `Ui/ScreenMoveRemap.qml` disparaît,
-   non utilisé par le plugin), et les symboles `Color.*`, `Util.*`,
-   `Style.cornerRadius` utilisés existent toujours en 4.6.3. Reste à
-   vérifier à l'exécution `Style.bar/font/space` et la logique `bar.id` /
-   PluginRegistry, non prouvés par la seule lecture.
+   non utilisé par le plugin), et tous les symboles utilisés existent
+   toujours en 4.6.3 (`Color.*`, `Util.*`, `Style.cornerRadius`,
+   `Style.bar`, `Style.font`, `Style.space`). Le contrat plugin tiers est
+   documenté en 4.6.3 (`shell/plugins/README.md` : même `manifest.json`,
+   plugins utilisateur sous `~/.config/omarchy/plugins/`, `omarchy.bar`
+   inactif dès qu'un autre plugin `kind: "bar"` est sélectionné), et
+   `shell/services/PluginRegistry.qml` existe. Reste la preuve à
+   l'exécution, pas à la lecture.
 3. **Licence MIT** : reprise du code possible avec attribution.
 4. **DroidX/Venus change l'équation performance** : le plugin suppose blur,
    ombres et animations (c'est son argument contre Sway). Sous llvmpipe
