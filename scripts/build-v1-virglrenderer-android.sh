@@ -110,7 +110,8 @@ if ! setup_virgl; then
     -Dvideo=false \
     -Dvulkan-dload=true
 fi
-ninja -C "$WORK/virglrenderer/build"
+ninja -C "$WORK/virglrenderer/build" server/virgl_render_server || ninja -C "$WORK/virglrenderer/build"
+# install may fail for partial build; copy binary directly below
 ninja -C "$WORK/virglrenderer/build" install || true
 
 SRV=""
