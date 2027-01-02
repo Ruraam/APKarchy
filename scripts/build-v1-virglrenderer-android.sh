@@ -79,6 +79,10 @@ meson setup "$WORK/drm/build" "$WORK/drm" \
   -Damdgpu=disabled -Dvmwgfx=disabled
 ninja -C "$WORK/drm/build" install
 
+echo "== patch virglrenderer for Android NDK (POSIX path, no android log/cutils) =="
+sed -i 's/#define DETECT_OS_ANDROID 1/#define DETECT_OS_ANDROID 0/' "$WORK/virglrenderer/src/mesa/util/detect_os.h"
+echo "patched detect_os.h"
+
 echo "== build virglrenderer =="
 setup_virgl() {
   meson setup "$WORK/virglrenderer/build" "$WORK/virglrenderer" \
