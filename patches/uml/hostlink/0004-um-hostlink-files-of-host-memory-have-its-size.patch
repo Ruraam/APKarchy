@@ -1,0 +1,95 @@
+From 65d78b479893a655bde683ac2acf8a8f9d786420 Mon Sep 17 00:00:00 2001
+From: ecooxai <266546321+ecooxai@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 17:42:13 +0000
+Subject: [PATCH 04/16] um: hostlink: files of host memory have its size
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/um/drivers/hostlink.h      |  1 +
+ arch/um/drivers/hostlink_kern.c | 14 +++++++++++---
+ arch/um/drivers/hostlink_user.c | 13 +++++++++++++
+ 3 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/arch/um/drivers/hostlink.h b/arch/um/drivers/hostlink.h
+index e2fcc2886..2d1a00977 100644
+--- a/arch/um/drivers/hostlink.h
++++ b/arch/um/drivers/hostlink.h
+@@ -15,6 +15,7 @@ void hl_epoll_remove(int ep, int fd);
+ int hl_epoll_take(int ep, unsigned long long *ids, int n);
+ void *hl_map(int fd, unsigned long long offset, unsigned long size);
+ void hl_unmap(void *at, unsigned long size);
++unsigned long long hl_size(int fd);
+ int hl_dup(int fd);
+ void hl_replace(int by, int fd);
+ #endif
+diff --git a/arch/um/drivers/hostlink_kern.c b/arch/um/drivers/hostlink_kern.c
+index eddfc6fa7..0bddb872f 100644
+--- a/arch/um/drivers/hostlink_kern.c
++++ b/arch/um/drivers/hostlink_kern.c
+@@ -309,9 +309,12 @@ static struct file *hl_new(int fd)
+ 	err = xa_alloc_irq(&files, &f->id, f, xa_limit_31b, GFP_KERNEL);
+ 	if (err)
+ 		goto free;
+-	file = anon_inode_getfile("[hostlink]", &hl_fops, f, O_RDWR);
+-	if (!IS_ERR(file))
++	/* An inode of its own: programs ask fstat() for the size of memory. */
++	file = anon_inode_create_getfile("[hostlink]", &hl_fops, f, O_RDWR, NULL);
++	if (!IS_ERR(file)) {
++		i_size_write(file_inode(file), hl_size(fd));
+ 		return file;
++	}
+ 	err = PTR_ERR(file);
+ 	xa_erase_irq(&files, f->id);
+ free:
+@@ -498,6 +501,11 @@ static long hl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+ 	return n;
+ }
+ 
++static loff_t hl_llseek(struct file *file, loff_t offset, int whence)
++{
++	return fixed_size_llseek(file, offset, whence, i_size_read(file_inode(file)));
++}
++
+ static const struct file_operations hl_fops = {
+ 	.owner = THIS_MODULE,
+ 	.read = hl_read,
+@@ -506,7 +514,7 @@ static const struct file_operations hl_fops = {
+ 	.mmap = hl_mmap,
+ 	.unlocked_ioctl = hl_ioctl,
+ 	.release = hl_release,
+-	.llseek = noop_llseek,
++	.llseek = hl_llseek,
+ };
+ 
+ static long hl_dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+diff --git a/arch/um/drivers/hostlink_user.c b/arch/um/drivers/hostlink_user.c
+index c807a490f..7fee06716 100644
+--- a/arch/um/drivers/hostlink_user.c
++++ b/arch/um/drivers/hostlink_user.c
+@@ -9,6 +9,7 @@
+ #include <sys/epoll.h>
+ #include <sys/mman.h>
+ #include <sys/socket.h>
++#include <sys/stat.h>
+ #include <sys/syscall.h>
+ #include <sys/un.h>
+ #include <um_malloc.h>
+@@ -192,3 +193,15 @@ void hl_replace(int by, int fd)
+ 
+ 	RETRY(r, dup3(by, fd, O_CLOEXEC));
+ }
++
++/* Of a memfd or a dma-buf; 0 for sockets */
++unsigned long long hl_size(int fd)
++{
++	struct stat64 s;
++	long long end;
++
++	if (!fstat64(fd, &s) && (S_ISREG(s.st_mode) || S_ISSOCK(s.st_mode)))
++		return S_ISREG(s.st_mode) ? s.st_size : 0;
++	end = lseek64(fd, 0, SEEK_END);
++	return end > 0 ? end : 0;
++}
+-- 
+2.56.1
+

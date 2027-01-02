@@ -1,0 +1,80 @@
+From 4f54f25c9f192198833c480f758ad7b361f6e647 Mon Sep 17 00:00:00 2001
+From: ecooxai <266546321+ecooxai@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 17:35:10 +0000
+Subject: [PATCH 03/16] um: guest memory in a memfd; SIGIO for hostlink by the
+ helper thread
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/um/drivers/hostlink_kern.c |  3 +++
+ arch/um/os-Linux/mem.c          | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/arch/um/drivers/hostlink_kern.c b/arch/um/drivers/hostlink_kern.c
+index f6aa49ef1..eddfc6fa7 100644
+--- a/arch/um/drivers/hostlink_kern.c
++++ b/arch/um/drivers/hostlink_kern.c
+@@ -565,6 +565,9 @@ static int __init hostlink_init(void)
+ 	irq = um_request_irq(UM_IRQ_ALLOC, epoll_fd, IRQ_READ, hl_interrupt, 0, "hostlink", &hl_dev);
+ 	if (irq < 0)
+ 		return irq;
++	/* The host raises no SIGIO for an epoll fd; UML's helper thread does. */
++	sigio_broken();
++	add_sigio_fd(epoll_fd);
+ 	hostmem_mapping = region_mapping;
+ 	hostmem_address = region_address;
+ 	return misc_register(&hl_dev);
+diff --git a/arch/um/os-Linux/mem.c b/arch/um/os-Linux/mem.c
+index 72f302f4d..42520bdc0 100644
+--- a/arch/um/os-Linux/mem.c
++++ b/arch/um/os-Linux/mem.c
+@@ -12,6 +12,7 @@
+ #include <string.h>
+ #include <sys/stat.h>
+ #include <sys/mman.h>
++#include <sys/syscall.h>
+ #include <sys/vfs.h>
+ #include <linux/magic.h>
+ #include <init.h>
+@@ -180,11 +181,38 @@ static int __init make_tempfile(const char *template)
+ 
+ #define TEMPNAME_TEMPLATE "/vm_file-XXXXXX"
+ 
++/*
++ * Memory that no disk stands behind. Where no tmpfs may be written to, as in
++ * Android's apps, a file would send the guest's memory to the phone's flash.
++ */
++static int __init create_anonymous(unsigned long long len)
++{
++	int fd = syscall(__NR_memfd_create, "uml-memory", 1 /* MFD_CLOEXEC */);
++	void *p;
++
++	if (fd < 0)
++		return -1;
++	p = MAP_FAILED;
++	if (!ftruncate64(fd, len))
++		p = mmap(NULL, UM_KERN_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC,
++			 MAP_SHARED, fd, 0);
++	if (p == MAP_FAILED) {
++		close(fd);
++		return -1;
++	}
++	munmap(p, UM_KERN_PAGE_SIZE);
++	return fd;
++}
++
+ static int __init create_tmp_file(unsigned long long len)
+ {
+ 	int fd, err;
+ 	char zero;
+ 
++	fd = create_anonymous(len);
++	if (fd >= 0)
++		return fd;
++
+ 	fd = make_tempfile(TEMPNAME_TEMPLATE);
+ 	if (fd < 0)
+ 		exit(1);
+-- 
+2.56.1
+

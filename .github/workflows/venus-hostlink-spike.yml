@@ -1,0 +1,179 @@
+name: APKarchy Venus hostlink spike V0
+
+on:
+  push:
+    branches: [exp/venus-hostlink-spike]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: apkarchy-venus-hostlink-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-guest:
+    name: build-guest (exempted)
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "skipped"
+
+  build-v0-apk:
+    name: build-v0-apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GUEST_RELEASE_TAG: arch-rootfs-51654181280
+      GUEST_IMAGE_SHA256: 5d44877818af759de49d6c0b9a886abc132e623c98017da8d4a8fca9e545f0a7
+      K5_RUN_ID: 52230936999
+      K5_ARTIFACT_SHA256: 04b1512a4649390eb597534b57d223349d3722046564ea818a927d65006fde97
+      M1_RUN_ID: 53211669535
+    steps:
+      - name: Checkout spike branch
+        uses: actions/checkout@v4
+
+      - name: Assert pinned rootfs release (no guest build/download/rebuild)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          grep -Fq 'val guestReleaseTag = providers.gradleProperty("GUEST_RELEASE_TAG").getOrElse("arch-rootfs-51654181280")' app/build.gradle.kts
+          grep -Fq 'val guestImageSha256 = providers.gradleProperty("GUEST_IMAGE_SHA256").getOrElse("5d44877818af759de49d6c0b9a886abc132e623c98017da8d4a8fca9e545f0a7")' app/build.gradle.kts
+          grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
+          echo "APKARCHY_V0_ROOTFS_PIN=PASS tag=$GUEST_RELEASE_TAG sha256=$GUEST_IMAGE_SHA256"
+
+      - name: Download immutable K5 binaries (CI 293)
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-android-uml-debug
+          run-id: ${{ env.K5_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: pre-memfd-k5
+
+      - name: Verify and stage immutable K5 payload
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK293=pre-memfd-k5/app/build/outputs/apk/debug/app-debug.apk
+          K5DIR=pre-memfd-k5/extracted-k5
+          test -s "$APK293"
+          mkdir -p "$K5DIR" app/src/main/jniLibs/arm64-v8a
+          unzip -p "$APK293" lib/arm64-v8a/libuml-k5.so > "$K5DIR/libuml-k5.so"
+          unzip -p "$APK293" lib/arm64-v8a/libumlstub-k5.so > "$K5DIR/libumlstub-k5.so"
+          test -s "$K5DIR/libuml-k5.so"
+          test -s "$K5DIR/libumlstub-k5.so"
+          test -s pre-memfd-k5/K5.config
+          test -s pre-memfd-k5/apkarchy-provenance.txt
+          grep -Fxq 'kernel_k5_source=zalexdev/linux-um-arm64@32e5e10b81d8882bdaf77b71e4106a941840c750' pre-memfd-k5/apkarchy-provenance.txt
+          echo 'e52578602121e0db60789f25a378acfefd41fc620d324bc8c460af2c5877a898  '"$K5DIR/libuml-k5.so" | sha256sum -c -
+          echo '2fe92cfd72e82f6eb37c5647fcbc63472e750ec210f0fda404d0ea94c3a72d24  '"$K5DIR/libumlstub-k5.so" | sha256sum -c -
+          echo 'f3dfb9103b51f67dfda8bea80871df6a64f66b3504622461ea716df290f33ef7  pre-memfd-k5/K5.config' | sha256sum -c -
+          install -m 755 "$K5DIR/libuml-k5.so" app/src/main/jniLibs/arm64-v8a/libuml-k5.so
+          install -m 755 "$K5DIR/libumlstub-k5.so" app/src/main/jniLibs/arm64-v8a/libumlstub-k5.so
+          cp pre-memfd-k5/K5.config K5.config
+          echo "K5_STAGED=PASS"
+
+      - name: Download immutable M1 binaries (kept aside)
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-m1-physmem-prototype-b
+          run-id: ${{ env.M1_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: pre-m1
+
+      - name: Stage immutable M1 payload (unchanged)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APKM1=$(find pre-m1 -name '*.apk' -type f | head -1)
+          test -n "$APKM1"
+          test -s pre-m1/m1-binaries.sha256
+          unzip -p "$APKM1" lib/arm64-v8a/libuml-m1-physmem.so > /tmp/libuml-m1-physmem.so
+          unzip -p "$APKM1" lib/arm64-v8a/libumlstub-m1-physmem.so > /tmp/libumlstub-m1-physmem.so
+          unzip -p "$APKM1" lib/arm64-v8a/libdebaivhost.so > /tmp/libdebaivhost.so
+          # verify against recorded hashes
+          grep libuml-m1-physmem.so pre-m1/m1-binaries.sha256 | awk '{print $1}' > /tmp/expected.sha
+          echo "$(sha256sum /tmp/libuml-m1-physmem.so | awk '{print $1}')" > /tmp/actual.sha
+          diff -u /tmp/expected.sha /tmp/actual.sha
+          install -m 755 /tmp/libuml-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libuml-m1-physmem.so
+          install -m 755 /tmp/libumlstub-m1-physmem.so app/src/main/jniLibs/arm64-v8a/libumlstub-m1-physmem.so
+          install -m 755 /tmp/libdebaivhost.so app/src/main/jniLibs/arm64-v8a/libdebaivhost.so
+          echo "M1_STAGED=PASS run=$M1_RUN_ID"
+
+      - name: Use preinstalled Android SDK / NDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null || true
+
+      - name: Build V0 hostlink kernel candidate (separate from K5/M1)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export RUNNER_TEMP="${RUNNER_TEMP:-/tmp}"
+          chmod +x scripts/build-v0-hostlink-kernel.sh
+          ./scripts/build-v0-hostlink-kernel.sh
+          test -s V0-hostlink.config
+          test -s k5-v0-config-diff.txt
+          grep -Fq 'RESULT=PASS' k5-v0-config-diff.txt
+          grep -q '^CONFIG_UML_HOSTLINK=y$' V0-hostlink.config
+          ! grep -Fq '.mode = 0666,' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
+          grep -Fq '.mode	= 0600,' build/v0-hostlink/linux-um-arm64/arch/um/drivers/hostlink_kern.c
+
+      - name: Build V0 hostlink test binaries (guest+host) - no X11
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update >/dev/null
+          sudo apt-get install -y gcc-aarch64-linux-gnu >/dev/null
+          mkdir -p out/v0
+          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -o out/v0/hostlink_v0_guest_test guest/v0-hostlink-test/hostlink_v0_test.c
+          file out/v0/hostlink_v0_guest_test
+          "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang" -O2 -Wall -Wextra -o out/v0/hostlink_v0_host_test guest/v0-hostlink-test/hostlink_v0_host.c
+          file out/v0/hostlink_v0_host_test
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gradle --no-daemon :app:testDebugUnitTest
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gradle --no-daemon :app:assembleDebug
+
+      - name: Upload V0 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-venus-hostlink-v0
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            V0-hostlink.config
+            k5-v0-config-diff.txt
+            patches/uml/hostlink/PROVENANCE.md
+            out/v0/hostlink_v0_guest_test
+            out/v0/hostlink_v0_host_test
+            guest/v0-hostlink-test/hostlink_v0_test.c
+            guest/v0-hostlink-test/hostlink_v0_host.c
+          if-no-files-found: error
+          retention-days: 14

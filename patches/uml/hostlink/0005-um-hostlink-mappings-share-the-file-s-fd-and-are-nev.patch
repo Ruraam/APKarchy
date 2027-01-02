@@ -1,0 +1,207 @@
+From 38e5a8c9453fee0b2cd8f6fe382e9c55b787d0b5 Mon Sep 17 00:00:00 2001
+From: ecooxai <266546321+ecooxai@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 17:57:31 +0000
+Subject: [PATCH 05/16] um: hostlink: mappings share the file's fd and are
+ never executable; a failed mapping ends the process
+
+---
+ arch/um/drivers/hostlink.h      |  1 -
+ arch/um/drivers/hostlink_kern.c | 52 ++++++++++++++++-----------------
+ arch/um/drivers/hostlink_user.c |  7 -----
+ arch/um/kernel/tlb.c            |  6 +++-
+ arch/um/os-Linux/skas/process.c |  8 ++++-
+ 5 files changed, 38 insertions(+), 36 deletions(-)
+
+diff --git a/arch/um/drivers/hostlink.h b/arch/um/drivers/hostlink.h
+index 2d1a00977..a992348b8 100644
+--- a/arch/um/drivers/hostlink.h
++++ b/arch/um/drivers/hostlink.h
+@@ -16,6 +16,5 @@ int hl_epoll_take(int ep, unsigned long long *ids, int n);
+ void *hl_map(int fd, unsigned long long offset, unsigned long size);
+ void hl_unmap(void *at, unsigned long size);
+ unsigned long long hl_size(int fd);
+-int hl_dup(int fd);
+ void hl_replace(int by, int fd);
+ #endif
+diff --git a/arch/um/drivers/hostlink_kern.c b/arch/um/drivers/hostlink_kern.c
+index 0bddb872f..0e7d7d9b4 100644
+--- a/arch/um/drivers/hostlink_kern.c
++++ b/arch/um/drivers/hostlink_kern.c
+@@ -36,18 +36,19 @@ struct hl_file {
+ 	spinlock_t lock;	/* armed, added */
+ 	unsigned int armed;
+ 	bool added;
++	bool mapped;		/* at some time */
+ 	wait_queue_head_t wait;
++	struct delayed_work close;
+ };
+ 
+ struct hl_region {
+ 	refcount_t users;
+ 	u32 slot;
+-	int fd;
++	int fd;			/* of the file, which the mapping keeps open */
+ 	u64 offset;
+ 	unsigned long size;
+ 	void *address;		/* the kernel's own view, made when needed */
+ 	struct rcu_head rcu;
+-	struct delayed_work close;
+ };
+ 
+ static char *folder;
+@@ -115,14 +116,6 @@ static void *region_address(unsigned long phys)
+ 	return at;
+ }
+ 
+-static void region_close(struct work_struct *work)
+-{
+-	struct hl_region *r = container_of(to_delayed_work(work), struct hl_region, close);
+-
+-	os_close_file(r->fd);
+-	kfree_rcu(r, rcu);
+-}
+-
+ static void region_put(struct hl_region *r)
+ {
+ 	if (!refcount_dec_and_test(&r->users))
+@@ -130,12 +123,7 @@ static void region_put(struct hl_region *r)
+ 	xa_erase(&regions, r->slot);
+ 	if (r->address)
+ 		hl_unmap(r->address, r->size);
+-	/*
+-	 * A mapping that was queued for a process but not yet done may still
+-	 * name the fd. So the memory is let go now, the number later.
+-	 */
+-	hl_replace(nothing_fd, r->fd);
+-	schedule_delayed_work(&r->close, 60 * HZ);
++	kfree_rcu(r, rcu);
+ }
+ 
+ static void hl_vm_open(struct vm_area_struct *vma)
+@@ -169,7 +157,6 @@ static int hl_mmap(struct file *file, struct vm_area_struct *vma)
+ 	if (!r)
+ 		return -ENOMEM;
+ 	refcount_set(&r->users, 1);
+-	INIT_DELAYED_WORK(&r->close, region_close);
+ 	r->offset = (u64)vma->vm_pgoff << PAGE_SHIFT;
+ 	r->size = size;
+ 	/* An fd that cannot be mapped must fail here, not in the process. */
+@@ -179,18 +166,13 @@ static int hl_mmap(struct file *file, struct vm_area_struct *vma)
+ 		return -ENODEV;
+ 	}
+ 	hl_unmap(probe, PAGE_SIZE);
+-	r->fd = hl_dup(f->fd);
+-	if (r->fd < 0) {
+-		err = r->fd;
+-		kfree(r);
+-		return err;
+-	}
++	r->fd = f->fd;
+ 	err = xa_alloc(&regions, &r->slot, r, XA_LIMIT(1, 1 << 19), GFP_KERNEL);
+ 	if (err) {
+-		os_close_file(r->fd);
+ 		kfree(r);
+ 		return err;
+ 	}
++	f->mapped = true;
+ 	/* All pages at once: they become one mmap of the host. */
+ 	err = remap_pfn_range(vma, vma->vm_start,
+ 			      (HOSTMEM_BASE + ((unsigned long)r->slot << HOSTMEM_SLOT_SHIFT)) >> PAGE_SHIFT,
+@@ -342,6 +324,14 @@ static int hl_new_fd(int host)
+ 	return fd;
+ }
+ 
++static void hl_close(struct work_struct *work)
++{
++	struct hl_file *f = container_of(to_delayed_work(work), struct hl_file, close);
++
++	os_close_file(f->fd);
++	kfree(f);
++}
++
+ static int hl_release(struct inode *inode, struct file *file)
+ {
+ 	struct hl_file *f = file->private_data;
+@@ -349,8 +339,18 @@ static int hl_release(struct inode *inode, struct file *file)
+ 	xa_erase_irq(&files, f->id);
+ 	if (f->added)
+ 		hl_epoll_remove(epoll_fd, f->fd);
+-	os_close_file(f->fd);
+-	kfree(f);
++	if (!f->mapped) {
++		os_close_file(f->fd);
++		kfree(f);
++		return 0;
++	}
++	/*
++	 * A mapping that was queued for a process but not yet done may still
++	 * name the fd. So the memory is let go now, the number later.
++	 */
++	hl_replace(nothing_fd, f->fd);
++	INIT_DELAYED_WORK(&f->close, hl_close);
++	schedule_delayed_work(&f->close, 10 * HZ);
+ 	return 0;
+ }
+ 
+diff --git a/arch/um/drivers/hostlink_user.c b/arch/um/drivers/hostlink_user.c
+index 7fee06716..5b9f249f6 100644
+--- a/arch/um/drivers/hostlink_user.c
++++ b/arch/um/drivers/hostlink_user.c
+@@ -180,13 +180,6 @@ void hl_unmap(void *at, unsigned long size)
+ 	munmap(at, size);
+ }
+ 
+-int hl_dup(int fd)
+-{
+-	int r = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+-
+-	return r < 0 ? -errno : r;
+-}
+-
+ void hl_replace(int by, int fd)
+ {
+ 	int r;
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 1f175716b..4e3dca60b 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -67,7 +67,11 @@ static inline int update_pte_range(pmd_t *pmd, unsigned long addr,
+ 
+ 			r = pte_read(*pte);
+ 			w = pte_write(*pte);
+-			x = pte_exec(*pte);
++			/*
++			 * Memory of the host never holds code, and Android
++			 * refuses to map a GPU's device as executable.
++			 */
++			x = phys < HOSTMEM_BASE && pte_exec(*pte);
+ 			if (!pte_young(*pte)) {
+ 				r = 0;
+ 				w = 0;
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 5a80cdc27..f1cfcbe57 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -861,12 +861,18 @@ void userspace(struct uml_pt_regs *regs)
+ 
+ 			/* Mark pending syscalls for flushing */
+ 			proc_data->syscall_data_len = mm_id->syscall_data_len;
++			proc_data->err = 0;
+ 
+ 			wait_stub_done_seccomp(mm_id, 0, 0);
+ 
+ 			sig = proc_data->signal;
+ 
+-			if (sig == SIGTRAP && proc_data->err != 0) {
++			/*
++			 * The stub reports a failed mapping as SIGSYS, with the
++			 * registers of the last stop still in place. Taken for
++			 * a call, that would run the last call again, forever.
++			 */
++			if ((sig == SIGTRAP || sig == SIGSYS) && proc_data->err != 0) {
+ 				printk(UM_KERN_ERR "%s - Error flushing stub syscalls",
+ 				       __func__);
+ 				syscall_stub_dump_error(mm_id);
+-- 
+2.56.1
+

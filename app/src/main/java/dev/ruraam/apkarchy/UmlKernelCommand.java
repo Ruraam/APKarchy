@@ -112,20 +112,21 @@ final class UmlKernelCommand {
 
         boolean isK5 = KERNEL_K5.equals(config.kernelVariant);
         boolean isM1 = KERNEL_M1.equals(config.kernelVariant);
-        if (!isK5 && !isM1) {
+        boolean isV0 = KERNEL_V0_HOSTLINK.equals(config.kernelVariant);
+        if (!isK5 && !isM1 && !isV0) {
             throw new IllegalArgumentException("Unsupported UML kernel variant: " + config.kernelVariant);
         }
         if (isM1 && config.vhostUserSocket == null) {
             throw new IllegalArgumentException("M1 requires the DebAI vhost-user backend");
         }
-        if ((isK5 || isM1) && config.vhostUserSocket != null
+        if ((isK5 || isM1 || isV0) && config.vhostUserSocket != null
                 && (!new File(config.vhostUserSocket).isAbsolute()
                 || config.vhostUserSocket.indexOf('\n') >= 0
                 || config.vhostUserSocket.indexOf(' ') >= 0)) {
             throw new IllegalArgumentException("vhost-user socket path must be absolute and contain no whitespace");
         }
-        String kernelName = isM1 ? "libuml-m1-physmem.so" : "libuml-k5.so";
-        String stubName = isM1 ? "libumlstub-m1-physmem.so" : "libumlstub-k5.so";
+        String kernelName = isM1 ? "libuml-m1-physmem.so" : (isV0 ? "libuml-v0-hostlink.so" : "libuml-k5.so");
+        String stubName = isM1 ? "libumlstub-m1-physmem.so" : (isV0 ? "libumlstub-v0-hostlink.so" : "libumlstub-k5.so");
         File kernel = new File(config.nativeDir, kernelName);
         File stub = new File(config.nativeDir, stubName);
         requireExecutable(kernel, "UML kernel missing or not executable");

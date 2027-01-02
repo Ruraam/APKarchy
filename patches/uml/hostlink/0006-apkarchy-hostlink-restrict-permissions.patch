@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: APKarchy <apkarchy@localhost>
+Date: Sat, 2 Jan 2027 00:00:00 +0000
+Subject: [PATCH] apkarchy: restrict hostlink device permissions for V0 spike
+
+Local APKarchy security hardening on top of DroidX hostlink (0001).
+DroidX exposed /dev/hostlink as mode 0666; APKarchy restricts it to 0600
+(root-only) for the V0 spike. The spike socket directory is also dedicated
+and passed explicitly via hostlink= boot arg; only that directory is
+reachable. This is not an upstream DroidX patch.
+
+---
+ arch/um/drivers/hostlink_kern.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/um/drivers/hostlink_kern.c b/arch/um/drivers/hostlink_kern.c
+index f6aa49ef1..000000000 100644
+--- a/arch/um/drivers/hostlink_kern.c
++++ b/arch/um/drivers/hostlink_kern.c
+@@ -558,7 +558,7 @@ static const struct file_operations hl_fops = {
+ static struct miscdevice hl_dev = {
+ 	.minor	= MISC_DYNAMIC_MINOR,
+ 	.name	= "hostlink",
+-	.mode = 0666,
++	.mode	= 0600,
+ 	.fops	= &hl_fops,
+ };

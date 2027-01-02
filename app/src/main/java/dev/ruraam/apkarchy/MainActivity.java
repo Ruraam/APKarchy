@@ -245,6 +245,22 @@ public final class MainActivity extends Activity {
                     }).show());
             root.addView(m1Test);
 
+            Button v0Hostlink = new Button(this);
+            v0Hostlink.setText("V0 — test hostlink (expérimental)");
+            v0Hostlink.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Prototype V0 — hostlink/Venus spike")
+                    .setMessage("Expérimental, désactivé par défaut. Arrêter toute session en cours. V0 démarre un noyau candidat distinct de K5/M1 (hostlink, base 32e5e10b) sur le même rootfs sans le modifier. Aucun X11. K5 et M1 restent inchangés.")
+                    .setNegativeButton("Annuler", null)
+                    .setPositiveButton("Démarrer V0", (dialog, which) -> {
+                        Intent intent = new Intent(this, UmlService.class)
+                                .setAction(UmlService.ACTION_START)
+                                .putExtra(UmlService.EXTRA_KERNEL_VARIANT, UmlKernelCommand.KERNEL_V0_HOSTLINK);
+                        startForegroundService(intent);
+                        followTail = true;
+                        refresh();
+                    }).show());
+            root.addView(v0Hostlink);
+
             Button mconsoleProbe = new Button(this);
             mconsoleProbe.setText("Probe mconsole (version+printk+cmdline)");
             mconsoleProbe.setOnClickListener(v -> {

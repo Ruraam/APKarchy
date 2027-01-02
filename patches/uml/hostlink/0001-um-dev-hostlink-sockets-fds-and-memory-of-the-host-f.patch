@@ -1,0 +1,998 @@
+From 6ed38055c07c0d660cc19c0da5802fcc289a1009 Mon Sep 17 00:00:00 2001
+From: ecooxai <266546321+ecooxai@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 17:19:16 +0000
+Subject: [PATCH 01/16] um: /dev/hostlink, sockets, fds and memory of the host
+ for guest programs; bionic links on x86
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/um/drivers/Kconfig            |   8 +
+ arch/um/drivers/Makefile           |   2 +
+ arch/um/drivers/hostlink.h         |  20 +
+ arch/um/drivers/hostlink_kern.c    | 572 +++++++++++++++++++++++++++++
+ arch/um/drivers/hostlink_user.c    | 194 ++++++++++
+ arch/um/include/shared/as-layout.h |   6 +
+ arch/um/kernel/physmem.c           |   7 +
+ arch/um/kernel/skas/uaccess.c      |  17 +-
+ arch/x86/Makefile.um               |   6 +
+ include/uapi/linux/hostlink.h      |  31 ++
+ 10 files changed, 860 insertions(+), 3 deletions(-)
+ create mode 100644 arch/um/drivers/hostlink.h
+ create mode 100644 arch/um/drivers/hostlink_kern.c
+ create mode 100644 arch/um/drivers/hostlink_user.c
+ create mode 100644 include/uapi/linux/hostlink.h
+
+diff --git a/arch/um/drivers/Kconfig b/arch/um/drivers/Kconfig
+index 79a6dfd43..3e308ffae 100644
+--- a/arch/um/drivers/Kconfig
++++ b/arch/um/drivers/Kconfig
+@@ -207,3 +207,11 @@ config UML_PCI_OVER_VFIO
+ 	  This driver provides support for VFIO-based PCI passthrough.
+ 	  Currently, only MSI-X capable devices are supported, and it
+ 	  is assumed that drivers will use MSI-X.
++
++config UML_HOSTLINK
++	bool "Sockets, file descriptors and shared memory of the host (/dev/hostlink)"
++	depends on 64BIT && MMU
++	help
++	  Lets guest programs connect to unix sockets in one folder of the
++	  host, exchange file descriptors over them and map the memory behind
++	  those without copies. The folder is given by hostlink=<folder>.
+diff --git a/arch/um/drivers/Makefile b/arch/um/drivers/Makefile
+index 36dc57840..2e830e3a5 100644
+--- a/arch/um/drivers/Makefile
++++ b/arch/um/drivers/Makefile
+@@ -14,6 +14,7 @@ port-objs := port_kern.o port_user.o
+ harddog-objs := harddog_kern.o
+ harddog-builtin-$(CONFIG_UML_WATCHDOG) := harddog_user.o harddog_user_exp.o
+ rtc-objs := rtc_kern.o rtc_user.o
++hostlink-objs := hostlink_kern.o hostlink_user.o
+ vfio_uml-objs := vfio_kern.o vfio_user.o
+ 
+ #XXX: The call below does not work because the flags are added before the
+@@ -42,6 +43,7 @@ obj-$(CONFIG_BLK_DEV_COW_COMMON) += cow_user.o
+ obj-$(CONFIG_UML_RANDOM) += random.o
+ obj-$(CONFIG_VIRTIO_UML) += virtio_uml.o
+ obj-$(CONFIG_UML_RTC) += rtc.o
++obj-$(CONFIG_UML_HOSTLINK) += hostlink.o
+ obj-$(CONFIG_UML_PCI) += virt-pci.o
+ obj-$(CONFIG_UML_PCI_OVER_VIRTIO) += virtio_pcidev.o
+ obj-$(CONFIG_UML_PCI_OVER_VFIO) += vfio_uml.o
+diff --git a/arch/um/drivers/hostlink.h b/arch/um/drivers/hostlink.h
+new file mode 100644
+index 000000000..e2fcc2886
+--- /dev/null
++++ b/arch/um/drivers/hostlink.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __UM_HOSTLINK_H
++#define __UM_HOSTLINK_H
++#define HL_IN	1
++#define HL_OUT	4
++#define HL_HUP	16
++int hl_connect(const char *path, int type);
++int hl_memory(unsigned long long size);
++int hl_send(int fd, const void *data, unsigned int size, const int *fds, int n);
++int hl_receive(int fd, void *data, unsigned int size, int *fds, int *n);
++int hl_poll(int fd);
++int hl_epoll(void);
++int hl_epoll_arm(int ep, int fd, unsigned int events, unsigned long long id, int added);
++void hl_epoll_remove(int ep, int fd);
++int hl_epoll_take(int ep, unsigned long long *ids, int n);
++void *hl_map(int fd, unsigned long long offset, unsigned long size);
++void hl_unmap(void *at, unsigned long size);
++int hl_dup(int fd);
++void hl_replace(int by, int fd);
++#endif
+diff --git a/arch/um/drivers/hostlink_kern.c b/arch/um/drivers/hostlink_kern.c
+new file mode 100644
+index 000000000..f6aa49ef1
+--- /dev/null
++++ b/arch/um/drivers/hostlink_kern.c
+@@ -0,0 +1,572 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * /dev/hostlink: guest programs use unix sockets of the host, the file
++ * descriptors that arrive over them, and the memory behind those.
++ *
++ * A mapped piece of host memory gets page frame numbers of its own above the
++ * guest's RAM. phys_mapping() turns those into the host's fd and offset, so the
++ * process maps the very same pages as the host's programs and the GPU do.
++ */
++#include <linux/anon_inodes.h>
++#include <linux/file.h>
++#include <linux/fs.h>
++#include <linux/hostlink.h>
++#include <linux/init.h>
++#include <linux/interrupt.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/net.h>
++#include <linux/poll.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/workqueue.h>
++#include <linux/xarray.h>
++#include <as-layout.h>
++#include <init.h>
++#include <irq_kern.h>
++#include <irq_user.h>
++#include <os.h>
++#include "hostlink.h"
++
++#define CHUNK 65536U
++
++struct hl_file {
++	int fd;
++	u32 id;
++	spinlock_t lock;	/* armed, added */
++	unsigned int armed;
++	bool added;
++	wait_queue_head_t wait;
++};
++
++struct hl_region {
++	refcount_t users;
++	u32 slot;
++	int fd;
++	u64 offset;
++	unsigned long size;
++	void *address;		/* the kernel's own view, made when needed */
++	struct rcu_head rcu;
++	struct delayed_work close;
++};
++
++static char *folder;
++static int epoll_fd = -1, nothing_fd = -1;
++static DEFINE_XARRAY_FLAGS(files, XA_FLAGS_ALLOC1 | XA_FLAGS_LOCK_IRQ);
++static DEFINE_XARRAY_FLAGS(regions, XA_FLAGS_ALLOC1);
++static const struct file_operations hl_fops;
++
++static int __init hostlink_setup(char *line, int *add)
++{
++	*add = 0;
++	folder = line;
++	return 0;
++}
++__uml_setup("hostlink=", hostlink_setup,
++"hostlink=<folder>\n"
++"    The host's folder with the sockets that /dev/hostlink may connect to.\n\n"
++);
++
++/* Memory */
++
++static struct hl_region *region_at(unsigned long phys)
++{
++	return xa_load(&regions, (phys - HOSTMEM_BASE) >> HOSTMEM_SLOT_SHIFT);
++}
++
++static int region_mapping(unsigned long phys, unsigned long long *offset)
++{
++	struct hl_region *r;
++	int fd = -1;
++
++	rcu_read_lock();
++	r = region_at(phys);
++	if (r) {
++		*offset = r->offset + (phys & ((1UL << HOSTMEM_SLOT_SHIFT) - 1));
++		fd = r->fd;
++	}
++	rcu_read_unlock();
++	return fd;
++}
++
++/* The caller's mapping keeps the region alive. */
++static void *region_address(unsigned long phys)
++{
++	struct hl_region *r;
++	void *at = NULL;
++
++	rcu_read_lock();
++	r = region_at(phys);
++	if (r) {
++		at = READ_ONCE(r->address);
++		if (!at) {
++			void *mine = hl_map(r->fd, r->offset, r->size);
++
++			at = mine ? cmpxchg(&r->address, NULL, mine) : NULL;
++			if (mine && at)
++				hl_unmap(mine, r->size);
++			else
++				at = mine;
++		}
++		if (at)
++			at += phys & ((1UL << HOSTMEM_SLOT_SHIFT) - 1);
++	}
++	rcu_read_unlock();
++	return at;
++}
++
++static void region_close(struct work_struct *work)
++{
++	struct hl_region *r = container_of(to_delayed_work(work), struct hl_region, close);
++
++	os_close_file(r->fd);
++	kfree_rcu(r, rcu);
++}
++
++static void region_put(struct hl_region *r)
++{
++	if (!refcount_dec_and_test(&r->users))
++		return;
++	xa_erase(&regions, r->slot);
++	if (r->address)
++		hl_unmap(r->address, r->size);
++	/*
++	 * A mapping that was queued for a process but not yet done may still
++	 * name the fd. So the memory is let go now, the number later.
++	 */
++	hl_replace(nothing_fd, r->fd);
++	schedule_delayed_work(&r->close, 60 * HZ);
++}
++
++static void hl_vm_open(struct vm_area_struct *vma)
++{
++	refcount_inc(&((struct hl_region *)vma->vm_private_data)->users);
++}
++
++static void hl_vm_close(struct vm_area_struct *vma)
++{
++	region_put(vma->vm_private_data);
++}
++
++static const struct vm_operations_struct hl_vm_ops = {
++	.open = hl_vm_open,
++	.close = hl_vm_close,
++};
++
++static int hl_mmap(struct file *file, struct vm_area_struct *vma)
++{
++	struct hl_file *f = file->private_data;
++	unsigned long size = vma->vm_end - vma->vm_start;
++	struct hl_region *r;
++	void *probe;
++	int err;
++
++	if (!(vma->vm_flags & VM_SHARED))
++		return -EINVAL;
++	if (size > 1UL << HOSTMEM_SLOT_SHIFT)
++		return -ENOMEM;
++	r = kzalloc(sizeof(*r), GFP_KERNEL);
++	if (!r)
++		return -ENOMEM;
++	refcount_set(&r->users, 1);
++	INIT_DELAYED_WORK(&r->close, region_close);
++	r->offset = (u64)vma->vm_pgoff << PAGE_SHIFT;
++	r->size = size;
++	/* An fd that cannot be mapped must fail here, not in the process. */
++	probe = hl_map(f->fd, r->offset, PAGE_SIZE);
++	if (!probe) {
++		kfree(r);
++		return -ENODEV;
++	}
++	hl_unmap(probe, PAGE_SIZE);
++	r->fd = hl_dup(f->fd);
++	if (r->fd < 0) {
++		err = r->fd;
++		kfree(r);
++		return err;
++	}
++	err = xa_alloc(&regions, &r->slot, r, XA_LIMIT(1, 1 << 19), GFP_KERNEL);
++	if (err) {
++		os_close_file(r->fd);
++		kfree(r);
++		return err;
++	}
++	/* All pages at once: they become one mmap of the host. */
++	err = remap_pfn_range(vma, vma->vm_start,
++			      (HOSTMEM_BASE + ((unsigned long)r->slot << HOSTMEM_SLOT_SHIFT)) >> PAGE_SHIFT,
++			      size, __pgprot(pgprot_val(vma->vm_page_prot) | _PAGE_ACCESSED | _PAGE_DIRTY));
++	if (err) {
++		region_put(r);
++		return err;
++	}
++	vma->vm_private_data = r;
++	vma->vm_ops = &hl_vm_ops;
++	return 0;
++}
++
++/* Waiting */
++
++static irqreturn_t hl_interrupt(int irq, void *data)
++{
++	unsigned long long ids[16];
++	unsigned long flags;
++	int i, n;
++
++	while ((n = hl_epoll_take(epoll_fd, ids, ARRAY_SIZE(ids))) > 0) {
++		for (i = 0; i < n; i++) {
++			struct hl_file *f;
++
++			xa_lock_irqsave(&files, flags);
++			f = xa_load(&files, ids[i]);
++			if (f) {
++				spin_lock(&f->lock);
++				f->armed = 0;
++				spin_unlock(&f->lock);
++				wake_up_all(&f->wait);
++			}
++			xa_unlock_irqrestore(&files, flags);
++		}
++	}
++	return IRQ_HANDLED;
++}
++
++/* Asks for an interrupt; the host looks at the present state too. */
++static int hl_arm(struct hl_file *f, unsigned int events)
++{
++	unsigned long flags;
++	int err = 0;
++
++	spin_lock_irqsave(&f->lock, flags);
++	if ((f->armed & events) != events) {
++		err = hl_epoll_arm(epoll_fd, f->fd, f->armed | events, f->id, f->added);
++		if (!err) {
++			f->armed |= events;
++			f->added = true;
++		}
++	}
++	spin_unlock_irqrestore(&f->lock, flags);
++	return err;
++}
++
++static __poll_t hl_fpoll(struct file *file, poll_table *table)
++{
++	struct hl_file *f = file->private_data;
++	__poll_t want = poll_requested_events(table), mask = 0;
++	unsigned int events = 0;
++	int now;
++
++	poll_wait(file, &f->wait, table);
++	now = hl_poll(f->fd);
++	if (now & HL_IN)
++		mask |= EPOLLIN | EPOLLRDNORM;
++	if (now & HL_OUT)
++		mask |= EPOLLOUT | EPOLLWRNORM;
++	if (now & HL_HUP)
++		mask |= EPOLLHUP;
++	if (want & (EPOLLIN | EPOLLRDNORM))
++		events |= HL_IN;
++	if (want & (EPOLLOUT | EPOLLWRNORM))
++		events |= HL_OUT;
++	/* What is ready now would only interrupt for nothing. */
++	events &= ~now;
++	if (events && !(now & HL_HUP))
++		hl_arm(f, events);
++	return mask;
++}
++
++static int hl_wait(struct hl_file *f, unsigned int events)
++{
++	DEFINE_WAIT(wait);
++	int err = 0;
++
++	prepare_to_wait(&f->wait, &wait, TASK_INTERRUPTIBLE);
++	if (!(hl_poll(f->fd) & (events | HL_HUP))) {
++		err = hl_arm(f, events);
++		if (!err) {
++			if (signal_pending(current))
++				err = -ERESTARTSYS;
++			else
++				schedule();
++		}
++	}
++	finish_wait(&f->wait, &wait);
++	return err;
++}
++
++/* Data */
++
++static struct file *hl_new(int fd)
++{
++	struct hl_file *f = kzalloc(sizeof(*f), GFP_KERNEL);
++	struct file *file;
++	int err = -ENOMEM;
++
++	if (!f)
++		goto close;
++	f->fd = fd;
++	spin_lock_init(&f->lock);
++	init_waitqueue_head(&f->wait);
++	err = xa_alloc_irq(&files, &f->id, f, xa_limit_31b, GFP_KERNEL);
++	if (err)
++		goto free;
++	file = anon_inode_getfile("[hostlink]", &hl_fops, f, O_RDWR);
++	if (!IS_ERR(file))
++		return file;
++	err = PTR_ERR(file);
++	xa_erase_irq(&files, f->id);
++free:
++	kfree(f);
++close:
++	os_close_file(fd);
++	return ERR_PTR(err);
++}
++
++static int hl_new_fd(int host)
++{
++	struct file *file;
++	int fd;
++
++	if (host < 0)
++		return host;
++	file = hl_new(host);
++	if (IS_ERR(file))
++		return PTR_ERR(file);
++	fd = get_unused_fd_flags(O_CLOEXEC);
++	if (fd < 0)
++		fput(file);
++	else
++		fd_install(fd, file);
++	return fd;
++}
++
++static int hl_release(struct inode *inode, struct file *file)
++{
++	struct hl_file *f = file->private_data;
++
++	xa_erase_irq(&files, f->id);
++	if (f->added)
++		hl_epoll_remove(epoll_fd, f->fd);
++	os_close_file(f->fd);
++	kfree(f);
++	return 0;
++}
++
++static ssize_t hl_read(struct file *file, char __user *to, size_t size, loff_t *pos)
++{
++	struct hl_file *f = file->private_data;
++	char small[256], *buffer = small;
++	int n;
++
++	size = min_t(size_t, size, CHUNK);
++	if (size > sizeof(small)) {
++		buffer = kvmalloc(size, GFP_KERNEL);
++		if (!buffer)
++			return -ENOMEM;
++	}
++	while ((n = hl_receive(f->fd, buffer, size, NULL, NULL)) == -EAGAIN) {
++		if (file->f_flags & O_NONBLOCK)
++			break;
++		n = hl_wait(f, HL_IN);
++		if (n)
++			break;
++	}
++	if (n > 0 && copy_to_user(to, buffer, n))
++		n = -EFAULT;
++	if (buffer != small)
++		kvfree(buffer);
++	return n;
++}
++
++static ssize_t hl_write(struct file *file, const char __user *from, size_t size, loff_t *pos)
++{
++	struct hl_file *f = file->private_data;
++	char small[256], *buffer = small;
++	ssize_t done = 0;
++	int n = 0;
++
++	if (size > sizeof(small)) {
++		buffer = kvmalloc(min_t(size_t, size, CHUNK), GFP_KERNEL);
++		if (!buffer)
++			return -ENOMEM;
++	}
++	while (done < size) {
++		unsigned int part = min_t(size_t, size - done, buffer == small ? sizeof(small) : CHUNK);
++
++		if (copy_from_user(buffer, from + done, part)) {
++			n = -EFAULT;
++			break;
++		}
++		while ((n = hl_send(f->fd, buffer, part, NULL, 0)) == -EAGAIN) {
++			if (file->f_flags & O_NONBLOCK)
++				break;
++			n = hl_wait(f, HL_OUT);
++			if (n)
++				break;
++		}
++		if (n <= 0)
++			break;
++		done += n;
++	}
++	if (buffer != small)
++		kvfree(buffer);
++	return done ? done : n;
++}
++
++static long hl_send_msg(struct file *file, struct hostlink_msg *m)
++{
++	struct hl_file *f = file->private_data;
++	struct file *held[HOSTLINK_MAX_FDS];
++	int fds[HOSTLINK_MAX_FDS], count = 0, n;
++	void *buffer;
++
++	if (!m->size || m->size > CHUNK || m->fd_count > HOSTLINK_MAX_FDS)
++		return -EINVAL;
++	buffer = memdup_user(u64_to_user_ptr(m->data), m->size);
++	if (IS_ERR(buffer))
++		return PTR_ERR(buffer);
++	for (; count < m->fd_count; count++) {
++		struct file *one = fget(m->fds[count]);
++
++		if (!one || one->f_op != &hl_fops) {
++			if (one)
++				fput(one);
++			n = -EBADF;
++			goto out;
++		}
++		held[count] = one;
++		fds[count] = ((struct hl_file *)one->private_data)->fd;
++	}
++	while ((n = hl_send(f->fd, buffer, m->size, fds, count)) == -EAGAIN) {
++		if ((m->flags & 1) || (file->f_flags & O_NONBLOCK))
++			break;
++		n = hl_wait(f, HL_OUT);
++		if (n)
++			break;
++	}
++out:
++	while (count)
++		fput(held[--count]);
++	kfree(buffer);
++	return n;
++}
++
++static long hl_receive_msg(struct file *file, struct hostlink_msg *m)
++{
++	struct hl_file *f = file->private_data;
++	int fds[HOSTLINK_MAX_FDS], count, i, n;
++	void *buffer;
++
++	if (!m->size || m->size > CHUNK || m->fd_count > HOSTLINK_MAX_FDS)
++		return -EINVAL;
++	buffer = kvmalloc(m->size, GFP_KERNEL);
++	if (!buffer)
++		return -ENOMEM;
++	for (;;) {
++		count = m->fd_count;
++		n = hl_receive(f->fd, buffer, m->size, fds, &count);
++		if (n != -EAGAIN || (m->flags & 1) || (file->f_flags & O_NONBLOCK))
++			break;
++		n = hl_wait(f, HL_IN);
++		if (n)
++			break;
++	}
++	if (n >= 0) {
++		if (copy_to_user(u64_to_user_ptr(m->data), buffer, n))
++			n = -EFAULT;
++		for (i = 0; i < count; i++)
++			m->fds[i] = hl_new_fd(fds[i]);
++		m->fd_count = count;
++	}
++	kvfree(buffer);
++	return n;
++}
++
++static long hl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct hostlink_msg m;
++	long n;
++
++	if (cmd != HOSTLINK_SEND && cmd != HOSTLINK_RECEIVE)
++		return -ENOTTY;
++	if (copy_from_user(&m, (void __user *)arg, sizeof(m)))
++		return -EFAULT;
++	if (cmd == HOSTLINK_SEND)
++		return hl_send_msg(file, &m);
++	n = hl_receive_msg(file, &m);
++	if (n >= 0 && copy_to_user((void __user *)arg, &m, sizeof(m)))
++		n = -EFAULT;
++	return n;
++}
++
++static const struct file_operations hl_fops = {
++	.owner = THIS_MODULE,
++	.read = hl_read,
++	.write = hl_write,
++	.poll = hl_fpoll,
++	.mmap = hl_mmap,
++	.unlocked_ioctl = hl_ioctl,
++	.release = hl_release,
++	.llseek = noop_llseek,
++};
++
++static long hl_dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct hostlink_connect c;
++	char *path;
++	u64 size;
++	int fd;
++
++	switch (cmd) {
++	case HOSTLINK_CONNECT:
++		if (copy_from_user(&c, (void __user *)arg, sizeof(c)))
++			return -EFAULT;
++		c.name[sizeof(c.name) - 1] = 0;
++		if (!folder || !c.name[0] || strchr(c.name, '/'))
++			return -ENOENT;
++		if (c.type != SOCK_STREAM && c.type != SOCK_SEQPACKET)
++			return -EINVAL;
++		path = kasprintf(GFP_KERNEL, "%s/%s", folder, c.name);
++		if (!path)
++			return -ENOMEM;
++		fd = hl_connect(path, c.type);
++		kfree(path);
++		return hl_new_fd(fd);
++	case HOSTLINK_MEMORY:
++		if (copy_from_user(&size, (void __user *)arg, sizeof(size)))
++			return -EFAULT;
++		if (!size || size > 1UL << HOSTMEM_SLOT_SHIFT)
++			return -EINVAL;
++		return hl_new_fd(hl_memory(size));
++	}
++	return -ENOTTY;
++}
++
++static const struct file_operations hl_dev_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = hl_dev_ioctl,
++	.llseek = noop_llseek,
++};
++
++static struct miscdevice hl_dev = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "hostlink",
++	.fops = &hl_dev_fops,
++	.mode = 0666,
++};
++
++static int __init hostlink_init(void)
++{
++	int irq;
++
++	epoll_fd = hl_epoll();
++	nothing_fd = hl_memory(0);
++	if (epoll_fd < 0 || nothing_fd < 0)
++		return -EIO;
++	irq = um_request_irq(UM_IRQ_ALLOC, epoll_fd, IRQ_READ, hl_interrupt, 0, "hostlink", &hl_dev);
++	if (irq < 0)
++		return irq;
++	hostmem_mapping = region_mapping;
++	hostmem_address = region_address;
++	return misc_register(&hl_dev);
++}
++device_initcall(hostlink_init);
+diff --git a/arch/um/drivers/hostlink_user.c b/arch/um/drivers/hostlink_user.c
+new file mode 100644
+index 000000000..c807a490f
+--- /dev/null
++++ b/arch/um/drivers/hostlink_user.c
+@@ -0,0 +1,194 @@
++// SPDX-License-Identifier: GPL-2.0
++/* The host's side of hostlink_kern.c. All return -errno. */
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <string.h>
++#include <stdio.h>
++#include <unistd.h>
++#include <sys/epoll.h>
++#include <sys/mman.h>
++#include <sys/socket.h>
++#include <sys/syscall.h>
++#include <sys/un.h>
++#include <um_malloc.h>
++#include "hostlink.h"
++
++#define RETRY(r, call) do { (r) = (call); } while ((r) < 0 && errno == EINTR)
++
++int hl_connect(const char *path, int type)
++{
++	struct sockaddr_un a = { .sun_family = AF_UNIX };
++	int r, fd;
++
++	if (strlen(path) >= sizeof(a.sun_path))
++		return -ENAMETOOLONG;
++	strcpy(a.sun_path, path);
++	fd = socket(AF_UNIX, type | SOCK_CLOEXEC, 0);
++	if (fd < 0)
++		return -errno;
++	RETRY(r, connect(fd, (struct sockaddr *)&a, sizeof(a)));
++	if (r < 0) {
++		r = -errno;
++		close(fd);
++		return r;
++	}
++	return fd;
++}
++
++int hl_memory(unsigned long long size)
++{
++	int r, fd = syscall(__NR_memfd_create, "hostlink", 1 /* MFD_CLOEXEC */);
++
++	if (fd < 0)
++		return -errno;
++	RETRY(r, ftruncate(fd, size));
++	if (r < 0) {
++		r = -errno;
++		close(fd);
++		return r;
++	}
++	return fd;
++}
++
++int hl_send(int fd, const void *data, unsigned int size, const int *fds, int n)
++{
++	union {
++		char space[CMSG_SPACE(sizeof(int) * 4)];
++		struct cmsghdr align;
++	} u;
++	struct iovec v = { (void *)data, size };
++	struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1 };
++	int r;
++
++	if (n) {
++		struct cmsghdr *c;
++
++		memset(&u, 0, sizeof(u));
++		m.msg_control = &u;
++		m.msg_controllen = CMSG_SPACE(sizeof(int) * n);
++		c = CMSG_FIRSTHDR(&m);
++		c->cmsg_level = SOL_SOCKET;
++		c->cmsg_type = SCM_RIGHTS;
++		c->cmsg_len = CMSG_LEN(sizeof(int) * n);
++		memcpy(CMSG_DATA(c), fds, sizeof(int) * n);
++	}
++	RETRY(r, sendmsg(fd, &m, MSG_NOSIGNAL | MSG_DONTWAIT));
++	if (r < 0 && errno == ENOTSOCK && !n) {
++		if (!(hl_poll(fd) & HL_OUT))
++			return -EAGAIN;
++		RETRY(r, write(fd, data, size));
++	}
++	return r < 0 ? -errno : r;
++}
++
++int hl_receive(int fd, void *data, unsigned int size, int *fds, int *n)
++{
++	union {
++		char space[CMSG_SPACE(sizeof(int) * 4)];
++		struct cmsghdr align;
++	} u;
++	struct iovec v = { data, size };
++	struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1 };
++	struct cmsghdr *c;
++	int r, room = n ? *n : 0;
++
++	if (room) {
++		m.msg_control = &u;
++		m.msg_controllen = CMSG_SPACE(sizeof(int) * room);
++		*n = 0;
++	}
++	RETRY(r, recvmsg(fd, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC));
++	if (r < 0 && errno == ENOTSOCK) {
++		if (!hl_poll(fd))
++			return -EAGAIN;
++		RETRY(r, read(fd, data, size));
++	}
++	if (r < 0)
++		return -errno;
++	for (c = room ? CMSG_FIRSTHDR(&m) : NULL; c; c = CMSG_NXTHDR(&m, c)) {
++		int i, got = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++
++		if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
++			continue;
++		for (i = 0; i < got; i++) {
++			int one;
++
++			memcpy(&one, CMSG_DATA(c) + i * sizeof(int), sizeof(int));
++			if (*n < room)
++				fds[(*n)++] = one;
++			else
++				close(one);
++		}
++	}
++	return r;
++}
++
++int hl_poll(int fd)
++{
++	struct pollfd p = { fd, POLLIN | POLLOUT, 0 };
++	int r;
++
++	RETRY(r, poll(&p, 1, 0));
++	if (r <= 0)
++		return 0;
++	return (p.revents & POLLIN ? HL_IN : 0) | (p.revents & POLLOUT ? HL_OUT : 0) |
++	       (p.revents & (POLLHUP | POLLERR | POLLNVAL) ? HL_HUP : 0);
++}
++
++int hl_epoll(void)
++{
++	int fd = epoll_create1(EPOLL_CLOEXEC);
++
++	return fd < 0 ? -errno : fd;
++}
++
++int hl_epoll_arm(int ep, int fd, unsigned int events, unsigned long long id, int added)
++{
++	struct epoll_event e = { .data.u64 = id };
++
++	e.events = EPOLLONESHOT | (events & HL_IN ? EPOLLIN : 0) | (events & HL_OUT ? EPOLLOUT : 0);
++	return epoll_ctl(ep, added ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &e) ? -errno : 0;
++}
++
++void hl_epoll_remove(int ep, int fd)
++{
++	epoll_ctl(ep, EPOLL_CTL_DEL, fd, NULL);
++}
++
++int hl_epoll_take(int ep, unsigned long long *ids, int n)
++{
++	struct epoll_event e[16];
++	int i, r;
++
++	RETRY(r, epoll_wait(ep, e, n < 16 ? n : 16, 0));
++	for (i = 0; i < r; i++)
++		ids[i] = e[i].data.u64;
++	return r;
++}
++
++void *hl_map(int fd, unsigned long long offset, unsigned long size)
++{
++	void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset);
++
++	return p == MAP_FAILED ? NULL : p;
++}
++
++void hl_unmap(void *at, unsigned long size)
++{
++	munmap(at, size);
++}
++
++int hl_dup(int fd)
++{
++	int r = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++
++	return r < 0 ? -errno : r;
++}
++
++void hl_replace(int by, int fd)
++{
++	int r;
++
++	RETRY(r, dup3(by, fd, O_CLOEXEC));
++}
+diff --git a/arch/um/include/shared/as-layout.h b/arch/um/include/shared/as-layout.h
+index fcc3c3391..2e1c82ab5 100644
+--- a/arch/um/include/shared/as-layout.h
++++ b/arch/um/include/shared/as-layout.h
+@@ -65,6 +65,12 @@ extern struct task_struct *cpu_tasks[];
+ 
+ extern unsigned long long physmem_size;
+ 
++/* Host memory outside the guest's RAM, 64-bit only: see drivers/hostlink_kern.c */
++#define HOSTMEM_BASE		(1UL << 44)
++#define HOSTMEM_SLOT_SHIFT	36
++extern int (*hostmem_mapping)(unsigned long phys, unsigned long long *offset);
++extern void *(*hostmem_address)(unsigned long phys);
++
+ extern unsigned long high_physmem;
+ extern unsigned long uml_physmem;
+ extern unsigned long uml_reserved;
+diff --git a/arch/um/kernel/physmem.c b/arch/um/kernel/physmem.c
+index d703a6ec3..fbbf517cb 100644
+--- a/arch/um/kernel/physmem.c
++++ b/arch/um/kernel/physmem.c
+@@ -97,6 +97,9 @@ void __init setup_physmem(unsigned long start, unsigned long reserve_end,
+ 	max_low_pfn = min_low_pfn + (map_size >> PAGE_SHIFT);
+ }
+ 
++int (*hostmem_mapping)(unsigned long phys, unsigned long long *offset);
++void *(*hostmem_address)(unsigned long phys);
++
+ int phys_mapping(unsigned long phys, unsigned long long *offset_out)
+ {
+ 	int fd = -1;
+@@ -105,6 +108,10 @@ int phys_mapping(unsigned long phys, unsigned long long *offset_out)
+ 		fd = physmem_fd;
+ 		*offset_out = phys;
+ 	}
++#ifdef CONFIG_64BIT
++	else if (phys >= HOSTMEM_BASE && hostmem_mapping)
++		fd = hostmem_mapping(phys, offset_out);
++#endif
+ 
+ 	return fd;
+ }
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+index caef1deef..e173d0f97 100644
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -13,6 +13,7 @@
+ #include <kern_util.h>
+ #include <asm/futex.h>
+ #include <os.h>
++#include <as-layout.h>
+ 
+ pte_t *virt_to_pte(struct mm_struct *mm, unsigned long addr)
+ {
+@@ -74,9 +75,19 @@ static int do_op_one_page(unsigned long addr, int len, int is_write,
+ 
+ 	page = pte_page(*pte);
+ #ifdef CONFIG_64BIT
+-	pagefault_disable();
+-	addr = (unsigned long) page_address(page) +
+-		(addr & ~PAGE_MASK);
++	if (pte_val(*pte) >= HOSTMEM_BASE) {
++		void *host = hostmem_address ?
++			hostmem_address(pte_val(*pte) & PAGE_MASK) : NULL;
++
++		if (!host)
++			return -1;
++		pagefault_disable();
++		addr = (unsigned long) host + (addr & ~PAGE_MASK);
++	} else {
++		pagefault_disable();
++		addr = (unsigned long) page_address(page) +
++			(addr & ~PAGE_MASK);
++	}
+ #else
+ 	addr = (unsigned long) kmap_atomic(page) +
+ 		(addr & ~PAGE_MASK);
+diff --git a/arch/x86/Makefile.um b/arch/x86/Makefile.um
+index 31891b4ad..bdab68b3c 100644
+--- a/arch/x86/Makefile.um
++++ b/arch/x86/Makefile.um
+@@ -53,6 +53,12 @@ else
+ 
+ START := 0x60000000
+ 
++# Android's libc: see arch/arm64/Makefile.um.
++UM_BIONIC := $(shell echo | $(CC) $(CLANG_FLAGS) -dM -E - 2>/dev/null | grep -c __ANDROID__)
++ifeq ($(UM_BIONIC),1)
++export UM_REDEF_SYMS := $(srctree)/arch/arm64/um/bionic-syms.redef
++endif
++
+ # Moved here from arch/um/Makefile, where it was applied to every CONFIG_64BIT
+ # subarch. It is an x86-64 requirement, not a 64-bit one: aarch64's small code
+ # model already spans +/-4GB, and clang rejects -mcmodel=large together with the
+diff --git a/include/uapi/linux/hostlink.h b/include/uapi/linux/hostlink.h
+new file mode 100644
+index 000000000..28eb973af
+--- /dev/null
++++ b/include/uapi/linux/hostlink.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
++/* /dev/hostlink of User-Mode Linux: sockets, fds and memory of the host. */
++#ifndef _UAPI_LINUX_HOSTLINK_H
++#define _UAPI_LINUX_HOSTLINK_H
++#include <linux/ioctl.h>
++#include <linux/types.h>
++
++#define HOSTLINK_MAX_FDS 4
++
++struct hostlink_connect {
++	char name[60];		/* a socket in the folder hostlink= */
++	__u32 type;		/* SOCK_STREAM or SOCK_SEQPACKET */
++};
++
++/* One sendmsg or recvmsg. The fds are ones that hostlink made. */
++struct hostlink_msg {
++	__u64 data;
++	__u32 size;
++	__u32 fd_count;		/* receiving: room before, number after */
++	__s32 fds[HOSTLINK_MAX_FDS];
++	__u32 flags;		/* 1: do not wait */
++	__u32 reserved;
++};
++
++/* On /dev/hostlink; both return a new fd. */
++#define HOSTLINK_CONNECT	_IOW('h', 0xe0, struct hostlink_connect)
++#define HOSTLINK_MEMORY		_IOW('h', 0xe1, __u64)	/* shared memory of this size */
++/* On an fd of the host; both return the number of bytes. */
++#define HOSTLINK_SEND		_IOW('h', 0xe2, struct hostlink_msg)
++#define HOSTLINK_RECEIVE	_IOWR('h', 0xe3, struct hostlink_msg)
++#endif
+-- 
+2.56.1
+
