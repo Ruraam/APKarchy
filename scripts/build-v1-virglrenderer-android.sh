@@ -65,7 +65,49 @@ Version: 1.5.10
 Libs:
 Cflags: -I${includedir}
 PC
-touch "$WORK/prefix/include/epoxy/gl.h" "$WORK/prefix/include/epoxy/egl.h"
+cat > "$WORK/prefix/include/epoxy/gl.h" <<'H'
+#ifndef EPOXY_GL_H
+#define EPOXY_GL_H
+#include <stdint.h>
+#include <stddef.h>
+typedef unsigned int GLenum;
+typedef unsigned int GLuint;
+typedef int GLint;
+typedef int GLsizei;
+typedef unsigned char GLboolean;
+typedef signed char GLbyte;
+typedef short GLshort;
+typedef unsigned char GLubyte;
+typedef unsigned short GLushort;
+typedef unsigned long GLulong;
+typedef float GLfloat;
+typedef float GLclampf;
+typedef double GLdouble;
+typedef double GLclampd;
+typedef void GLvoid;
+typedef char GLchar;
+typedef int64_t GLint64;
+typedef uint64_t GLuint64;
+typedef struct __GLsync *GLsync;
+typedef intptr_t GLintptr;
+typedef ptrdiff_t GLsizeiptr;
+#define GL_FALSE 0
+#define GL_TRUE 1
+#endif
+H
+cat > "$WORK/prefix/include/epoxy/egl.h" <<'H'
+#ifndef EPOXY_EGL_H
+#define EPOXY_EGL_H
+#include <stdint.h>
+typedef void *EGLDisplay;
+typedef void *EGLContext;
+typedef void *EGLSurface;
+typedef void *EGLConfig;
+#define EGL_NO_CONTEXT ((EGLContext)0)
+#define EGL_NO_DISPLAY ((EGLDisplay)0)
+#define EGL_NO_SURFACE ((EGLSurface)0)
+#endif
+H
 
 echo "== build libdrm =="
 meson setup "$WORK/drm/build" "$WORK/drm" \
@@ -110,7 +152,7 @@ if ! setup_virgl; then
     -Dvideo=false \
     -Dvulkan-dload=true
 fi
-ninja -C "$WORK/virglrenderer/build" server/virgl_render_server || ninja -C "$WORK/virglrenderer/build"
+ninja -C "$WORK/virglrenderer/build" server/virgl_render_server || ninja -C "$WORK/virglrenderer/build" virgl_render_server
 # install may fail for partial build; copy binary directly below
 ninja -C "$WORK/virglrenderer/build" install || true
 
