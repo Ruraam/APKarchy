@@ -261,6 +261,22 @@ public final class MainActivity extends Activity {
                     }).show());
             root.addView(v0Hostlink);
 
+            Button v1Venus = new Button(this);
+            v1Venus.setText("V1 — Venus/Vulkan (expérimental)");
+            v1Venus.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Prototype V1 — Venus/Vulkan (hostlink)")
+                    .setMessage("Expérimental, désactivé par défaut. Arrêter toute session en cours. V1 démarre le noyau candidat hostlink (même base V0) et un serveur virglrenderer Venus hôte (nativeLibraryDir). Aucun X11, aucun Hyprland. ICD Venus stagé sur hostfs (hors rootfs, aucun /usr). Preuve V1 = vulkaninfo + rendu offscreen checksum (Xclipse/Venus, pas llvmpipe).")
+                    .setNegativeButton("Annuler", null)
+                    .setPositiveButton("Démarrer V1", (dialog, which) -> {
+                        Intent intent = new Intent(this, UmlService.class)
+                                .setAction(UmlService.ACTION_START)
+                                .putExtra(UmlService.EXTRA_KERNEL_VARIANT, UmlKernelCommand.KERNEL_V1_VENUS);
+                        startForegroundService(intent);
+                        followTail = true;
+                        refresh();
+                    }).show());
+            root.addView(v1Venus);
+
             Button mconsoleProbe = new Button(this);
             mconsoleProbe.setText("Probe mconsole (version+printk+cmdline)");
             mconsoleProbe.setOnClickListener(v -> {

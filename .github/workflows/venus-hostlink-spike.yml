@@ -21,8 +21,46 @@ jobs:
     steps:
       - run: echo "skipped"
 
+  build-mesa-venus-guest:
+    name: build-mesa-venus-guest (aarch64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      MESA_REPO: https://gitlab.freedesktop.org/mesa/mesa.git
+      MESA_COMMIT: 06f9e28304d5d3f109c33535c1c25b9df5769af2 # mesa-25.3.6
+    steps:
+      - name: Checkout spike branch
+        uses: actions/checkout@v4
+
+      - name: Build Mesa Venus guest ICD (aarch64, no X11)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git python3 python3-pip python3-mako python3-packaging python3-yaml \
+            meson ninja-build pkg-config ca-certificates \
+            build-essential bison flex \
+            libdrm-dev libexpat1-dev zlib1g-dev libwayland-dev wayland-protocols \
+            libxshmfence-dev libglvnd-dev glslang-tools
+          chmod +x scripts/build-v1-mesa-venus-guest.sh
+          ./scripts/build-v1-mesa-venus-guest.sh out/v1-mesa
+
+      - name: Upload Mesa V1 guest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkarchy-v1-mesa-venus-guest
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            out/v1-mesa/libvulkan_virtio.so
+            out/v1-mesa/virtio_icd.aarch64.json
+            out/v1-mesa/SHA256SUMS
+            out/v1-mesa/SOURCES.txt
+
   build-v0-apk:
     name: build-v0-apk
+    needs: [build-mesa-venus-guest]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -44,6 +82,12 @@ jobs:
           grep -Fq 'val guestImageSha256 = providers.gradleProperty("GUEST_IMAGE_SHA256").getOrElse("349f4a4922186f76d9a43bdbbeba44c6bde0ec46e35be5ddb5a76c28617f4937")' app/build.gradle.kts
           grep -Fq 'REQUIRED_ROOTFS_BYTES = 19793969152L' app/src/main/java/dev/ruraam/apkarchy/UmlService.java
           echo "APKARCHY_V0_ROOTFS_PIN=PASS tag=$GUEST_RELEASE_TAG sha256=$GUEST_IMAGE_SHA256"
+
+      - name: Download Mesa Venus guest ICD (V1, pinned)
+        uses: actions/download-artifact@v4
+        with:
+          name: apkarchy-v1-mesa-venus-guest
+          path: pre-v1-mesa
 
       - name: Download immutable K5 binaries (CI 293)
         uses: actions/download-artifact@v4
@@ -218,6 +262,19 @@ jobs:
           set -Eeuo pipefail
           python3 scripts/check-v0-hostlink-uapi.py
 
+      - name: Build virglrenderer Venus server (Android arm64, pinned) - V1
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config python3-mako python3-yaml
+          chmod +x scripts/build-v1-virglrenderer-android.sh
+          ./scripts/build-v1-virglrenderer-android.sh out/v1-android
+          test -s out/v1-android/virgl_render_server
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          install -m 755 out/v1-android/virgl_render_server app/src/main/jniLibs/arm64-v8a/libvirgl_render_server.so
+          echo "V1_VIRGL_SERVER_STAGED=1"
+
       - name: Build V0 hostlink test binaries (guest+host) - no X11
         shell: bash
         run: |
@@ -287,6 +344,23 @@ jobs:
           cp guest/v0-hostlink-test/hostlink_v0_host.c app/src/main/assets/v0-hostlink/hostlink_v0_host.c
           sha256sum app/src/main/assets/v0-hostlink/* out/v0/hostlink_v0_host_test > app/src/main/assets/v0-hostlink/SHA256SUMS
 
+      - name: Package V1 Venus assets (ICD staged to hostfs; server as jniLib)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p app/src/main/assets/v1-venus
+          test -s pre-v1-mesa/libvulkan_virtio.so
+          test -s pre-v1-mesa/virtio_icd.aarch64.json
+          install -m 755 pre-v1-mesa/libvulkan_virtio.so app/src/main/assets/v1-venus/libvulkan_virtio.so
+          install -m 644 pre-v1-mesa/virtio_icd.aarch64.json app/src/main/assets/v1-venus/virtio_icd.aarch64.json
+          install -m 755 guest/v1-venus/venus_v1_guest_test.sh app/src/main/assets/v1-venus/venus_v1_guest_test.sh
+          cp pre-v1-mesa/SOURCES.txt app/src/main/assets/v1-venus/SOURCES.txt
+          (cd app/src/main/assets/v1-venus && sha256sum libvulkan_virtio.so virtio_icd.aarch64.json venus_v1_guest_test.sh SOURCES.txt > SHA256SUMS)
+          # virglrenderer server already staged as jniLib by build step
+          test -s app/src/main/jniLibs/arm64-v8a/libvirgl_render_server.so
+          echo "V1_ASSETS_PACKAGED=1"
+
+
       - name: Build debug APK
         shell: bash
         run: |
@@ -306,6 +380,22 @@ jobs:
           ! grep -Fq 'v0-hostlink/hostlink_v0_host_test' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "FORBIDDEN_FILESDIR_HOST_TEST_REFERENCE"; exit 1; }
           ! grep -Fq 'new File(dir, "hostlink_v0_host_test")' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "FORBIDDEN_FILESDIR_HOST_TEST_PATH"; exit 1; }
           echo "V0_HOST_SERVER_EXEC_GUARD=PASS"
+
+      - name: Verify V1 Venus server + ICD packaged (no filesDir exec, no X11)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -Z1 "$APK" | grep -Fxq "lib/arm64-v8a/libvirgl_render_server.so" || { echo "MISSING_APK_JNILIB=libvirgl_render_server.so"; exit 1; }
+          unzip -Z1 "$APK" | grep -Fxq "assets/v1-venus/libvulkan_virtio.so" || { echo "MISSING_APK_ASSET=v1-venus/libvulkan_virtio.so"; exit 1; }
+          unzip -Z1 "$APK" | grep -Fxq "assets/v1-venus/virtio_icd.aarch64.json" || { echo "MISSING_APK_ASSET=v1-venus/virtio_icd.aarch64.json"; exit 1; }
+          unzip -Z1 "$APK" | grep -Fxq "assets/v1-venus/venus_v1_guest_test.sh" || { echo "MISSING_APK_ASSET=v1-venus/venus_v1_guest_test.sh"; exit 1; }
+          grep -Fq 'new File(getApplicationInfo().nativeLibraryDir, "libvirgl_render_server.so")' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "MISSING_V1_NATIVE_LIB_REF"; exit 1; }
+          ! grep -Fq 'new File(dir, "virgl_render_server")' app/src/main/java/dev/ruraam/apkarchy/UmlService.java || { echo "FORBIDDEN_FILESDIR_V1_SERVER"; exit 1; }
+          # No X11 in V1 wiring/assets (provenance text may mention "No X11" as constraint)
+          ! grep -RInE 'X11|xorg|libX11|Aurora' app/src/main/assets/v1-venus patches/venus/hostlink_client.h scripts/build-v1-virglrenderer-android.sh scripts/build-v1-mesa-venus-guest.sh app/src/main/java/dev/ruraam/apkarchy/UmlService.java | grep -vi 'no x11\|aucun x11' || { echo "X11_REFERENCE_FOUND"; exit 1; }
+          echo "V1_VENUS_GUARD=PASS"
 
       - name: Verify APK contains required startup/maintenance debai-wl assets
         shell: bash

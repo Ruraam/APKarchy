@@ -693,7 +693,13 @@ public final class UmlService extends Service {
     private static boolean isDebaiVariant(String kernelVariant) {
         return UmlKernelCommand.KERNEL_K5.equals(kernelVariant)
                 || UmlKernelCommand.KERNEL_M1.equals(kernelVariant)
-                || UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant);
+                || UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant)
+                || UmlKernelCommand.KERNEL_V1_VENUS.equals(kernelVariant);
+    }
+
+    private static boolean isHostlinkVariant(String kernelVariant) {
+        return UmlKernelCommand.KERNEL_V0_HOSTLINK.equals(kernelVariant)
+                || UmlKernelCommand.KERNEL_V1_VENUS.equals(kernelVariant);
     }
 
     private File v0HostlinkDir() {
@@ -779,6 +785,84 @@ public final class UmlService extends Service {
         if (p != null) {
             p.destroy();
             appendLogLine(log, "APKARCHY_V0_HOST_TEST_STOPPED");
+        }
+    }
+
+    // V1 Venus (hostlink transport) - separate experimental mode. No X11. No rootfs mutation.
+    private Process v1VenusProcess;
+    private void stageV1VenusAssets(File hostfsDir, File log) {
+        File dir = v0HostlinkDir(); // same dedicated hostlink dir (passed to kernel)
+        if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Cannot create V1 hostlink dir: " + dir);
+        File v1 = new File(hostfsDir, "v1-venus");
+        if (!v1.exists() && !v1.mkdirs()) throw new IllegalStateException("Cannot create V1 hostfs dir: " + v1);
+        String[] assets = {
+                "v1-venus/virtio_icd.aarch64.json",
+                "v1-venus/libvulkan_virtio.so",
+                "v1-venus/venus_v1_guest_test.sh",
+                "v1-venus/SHA256SUMS",
+                "v1-venus/SOURCES.txt"
+        };
+        int staged = 0;
+        for (String a : assets) {
+            File out = new File(v1, a.substring(a.indexOf('/') + 1));
+            try {
+                copyAssetToFile(a, out, log);
+                if (out.getName().endsWith(".so") || out.getName().endsWith(".sh")) makeExecutable(out);
+                staged++;
+            } catch (Exception e) {
+                if (a.endsWith("SOURCES.txt") || a.endsWith("SHA256SUMS")) {
+                    appendLogLine(log, "APKARCHY_V1_ASSET_OPTIONAL_MISSING asset=" + a);
+                } else {
+                    throw e;
+                }
+            }
+        }
+        appendLogLine(log, "APKARCHY_V1_VENUS_STAGED=1 hostfs=" + v1.getAbsolutePath() + " staged=" + staged
+                + " server=nativeLibraryDir/libvirgl_render_server.so socket=v1-venus");
+    }
+
+    private void startV1VenusServer(File log) {
+        stopV1VenusServer(log);
+        File dir = v0HostlinkDir();
+        File bin = new File(getApplicationInfo().nativeLibraryDir, "libvirgl_render_server.so");
+        if (!bin.canExecute()) {
+            appendLogLine(log, "APKARCHY_V1_VENUS_START_FAILED err=missing_or_not_executable path=" + bin.getAbsolutePath());
+            return;
+        }
+        try {
+            // virglrenderer render server (Venus). Socket created in app-private hostlink dir.
+            ProcessBuilder pb = new ProcessBuilder(
+                    bin.getAbsolutePath(),
+                    "--no-virgl", "--venus",
+                    "--socket-path", dir.getAbsolutePath(),
+                    "--socket-name", "v1-venus");
+            pb.redirectErrorStream(true);
+            pb.directory(dir);
+            pb.environment().put("VIRGL_LOG_LEVEL", "info");
+            v1VenusProcess = pb.start();
+            appendLogLine(log, "APKARCHY_V1_VENUS_STARTED pid=" + v1VenusProcess.hashCode()
+                    + " bin=" + bin.getAbsolutePath()
+                    + " socket=" + new File(dir, "v1-venus").getAbsolutePath());
+            final Process p = v1VenusProcess;
+            worker.execute(() -> {
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) appendLogLine(log, "APKARCHY_V1_VENUS " + line);
+                } catch (Exception ignored) {}
+                try { int rc = p.waitFor(); appendLogLine(log, "APKARCHY_V1_VENUS_EXIT rc=" + rc); }
+                catch (Exception ignored) {}
+            });
+        } catch (Exception e) {
+            appendLogLine(log, "APKARCHY_V1_VENUS_START_FAILED err=" + e);
+        }
+    }
+
+    private void stopV1VenusServer(File log) {
+        Process p = v1VenusProcess;
+        v1VenusProcess = null;
+        if (p != null) {
+            p.destroy();
+            appendLogLine(log, "APKARCHY_V1_VENUS_STOPPED");
         }
     }
 
@@ -1799,6 +1883,7 @@ public final class UmlService extends Service {
         debaiBackend = null;
         if (backend != null) backend.stop();
         stopV0HostTestServer(logFile());
+        stopV1VenusServer(logFile());
     }
 
     private static long mirrorDebaiAgentLog(File source, File destination, long offset) {

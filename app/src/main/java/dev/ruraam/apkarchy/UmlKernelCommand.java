@@ -21,6 +21,7 @@ final class UmlKernelCommand {
     static final String KERNEL_K5 = "K5";
     static final String KERNEL_M1 = "M1-PHYSMEM";
     static final String KERNEL_V0_HOSTLINK = "V0-HOSTLINK";
+    static final String KERNEL_V1_VENUS = "V1-VENUS-HOSTLINK";
     static final String DEBAI_WL_VIRTIO_ID = "3736735745";
 
     static final class Config {
@@ -176,7 +177,7 @@ final class UmlKernelCommand {
             // A null socket intentionally boots K5 without the optional device (offline maintenance).
             command.add("virtio_uml.device=" + config.vhostUserSocket + ":" + DEBAI_WL_VIRTIO_ID);
         }
-        if (KERNEL_V0_HOSTLINK.equals(config.kernelVariant) && config.hostlinkDir != null) {
+        if ((KERNEL_V0_HOSTLINK.equals(config.kernelVariant) || KERNEL_V1_VENUS.equals(config.kernelVariant)) && config.hostlinkDir != null) {
             if (!new File(config.hostlinkDir).isAbsolute() || config.hostlinkDir.indexOf('\n') >= 0
                     || config.hostlinkDir.indexOf(' ') >= 0) {
                 throw new IllegalArgumentException("V0 hostlink dir must be absolute and contain no whitespace");
